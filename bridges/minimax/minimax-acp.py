@@ -621,10 +621,7 @@ def main() -> None:
             reply(req_id, {"sessionId": sess_id, "modes": modes_block()})
         elif method == "session/prompt":
             if not MINIMAX_KEY_AVAILABLE:
-                key_name = MINIMAX_API_KEY_NAME
-                if key_name != "MINIMAX_API_KEY":
-                    key_name = f"{key_name} (MINIMAX_API_KEY)"
-                fail(req_id, f"{key_name} is not configured", -32002)
+                fail(req_id, "MINIMAX_API_KEY is not configured", -32002)
                 continue
             sess_id = str(params.get("sessionId") or "")
             record = sessions.setdefault(sess_id, {"cwd": os.getcwd(), "sessionId": sess_id})

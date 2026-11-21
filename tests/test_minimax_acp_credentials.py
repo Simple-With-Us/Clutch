@@ -143,13 +143,13 @@ class MiniMaxBridgeCredentialTests(unittest.TestCase):
                 self.assertIn("MINIMAX_API_KEY is not configured", reply)
                 self.assertNotIn("fleet-secrets", stdout + stderr)
 
-    def test_alternate_missing_key_names_the_configured_and_native_variable(self) -> None:
+    def test_alternate_missing_key_names_the_native_variable(self) -> None:
         _stdout, _stderr, reply, marker = self._run_bridge(
             key_name="CUSTOM_MINIMAX_KEY",
             dsh_file_text="OTHER_PROVIDER_KEY: unrelated\n",
         )
         self.assertFalse(marker.exists())
-        self.assertIn("CUSTOM_MINIMAX_KEY (MINIMAX_API_KEY) is not configured", reply)
+        self.assertIn("MINIMAX_API_KEY is not configured", reply)
 
 
 if __name__ == "__main__":
