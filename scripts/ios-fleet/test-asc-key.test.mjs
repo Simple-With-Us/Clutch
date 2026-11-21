@@ -44,16 +44,18 @@ function staged(name, content = keyPem, mode = 0o600) {
 }
 
 function run(args, stdin = "", env = undefined) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [helper, ...args], {
       ...(env ? { env } : {}),
-      stdio: ["pipe", "pipe", "pipe"]
+      stdio: ["pipe", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL"
     });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => { stdout += d; });
     child.stderr.on("data", (d) => { stderr += d; });
+    child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.on("error", reject);
     child.stdin.end(stdin);
   });
 }
@@ -65,12 +67,13 @@ function spawnNode(args, env) {
     assert.equal(target.protocol, "http:");
     assert.equal(target.hostname, "127.0.0.1", "fixture GET must target literal loopback before spawning");
   }
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => { stdout += d; });
     child.stderr.on("data", (d) => { stderr += d; });
+    child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
   });
 }
@@ -361,11 +364,12 @@ async function prepare(extra) {
     PATH: `${prepBin}:${safePath}`, HOME: join(temp, "home"), TMPDIR: temp, RUNNER_TEMP: temp,
     GITHUB_ENV: join(temp, "github-env"), FAKE_SIGNING_LOG: join(temp, "tools.log"), ...extra
   };
-  const result = await new Promise(resolve => {
-    const child = spawn("/bin/bash", [prep], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const result = await new Promise((resolve, reject) => {
+    const child = spawn("/bin/bash", [prep], { env, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
     let stdout = "", stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
     child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("error", reject);
     child.on("close", code => resolve({ code, stdout, stderr }));
   });
   assert.ok(!result.stdout.includes(keyPem.trim()) && !result.stderr.includes(keyPem.trim()));
@@ -437,13 +441,14 @@ test("actual ship entry uses producer outputs in dry-run and refuses missing inp
         APPLE_API_KEY_P8_BASE64: Buffer.from(otherPem).toString("base64")
       } : {})
     };
-    const result = await new Promise(resolve => {
+    const result = await new Promise((resolve, reject) => {
       const child = spawn("/bin/bash", [ship, "clutch", "--repo-root", join(here, "..", ".."),
         ...(planOnly ? ["--plan-build-only"] : ["--upload-only", ipa, "--dry-run", "--allow-dirty", "--force-ship"])],
-      { env, stdio: ["ignore", "pipe", "pipe"] });
+      { env, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
       let stdout = "", stderr = "";
       child.stdout.on("data", chunk => { stdout += chunk; });
       child.stderr.on("data", chunk => { stderr += chunk; });
+      child.on("error", reject);
       child.on("close", code => resolve({ code, stdout, stderr }));
     });
     assert.equal(result.code, present ? 0 : 1, result.stderr);
@@ -470,13 +475,14 @@ test("actual local ship plan permits only wholly absent credentials and never in
       IOS_FLEET_STATE_DIR: join(temp, "state"), IOS_FLEET_NODE: join(prepBin, "asc-query"),
       FAKE_SIGNING_LOG: join(temp, "tools.log"), ...extra
     };
-    const result = await new Promise(resolve => {
+    const result = await new Promise((resolve, reject) => {
       const child = spawn("/bin/bash", [ship, "clutch", "--repo-root", join(here, "..", ".."),
         "--dry-run", "--allow-dirty", "--force-ship", "--version", "9.9.8", "--build", "42"],
-      { env, stdio: ["ignore", "pipe", "pipe"] });
+      { env, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
       let stdout = "", stderr = "";
       child.stdout.on("data", chunk => { stdout += chunk; });
       child.stderr.on("data", chunk => { stderr += chunk; });
+      child.on("error", reject);
       child.on("close", code => resolve({ code, stdout, stderr }));
     });
     assert.equal(result.code, expected, result.stderr);
@@ -513,14 +519,15 @@ test("actual post-archive credential refusal reaches package-ready exit three be
       PATH: `${prepBin}:${safePath}`, HOME: join(temp, "home"), TMPDIR: temp,
       FLEET_DIR: here, FAKE_SIGNING_LOG: join(temp, "tools.log"), ...extra
     };
-    const result = await new Promise(resolve => {
+    const result = await new Promise((resolve, reject) => {
       const script = 'set -euo pipefail\nlog() { printf "%s\\n" "$*"; }\n' + credentials +
         (loseAfterStaging ? '\nload_secrets\nunset ASC_KEY_P8\n' : '') +
         '\nPACKAGE=fixture.ipa\nAPP_KEY=clutch\nBUNDLE_ID=fixture.bundle\n' + handoff + '\nexit 99\n';
-      const child = spawn("/bin/bash", ["-c", script], { env, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn("/bin/bash", ["-c", script], { env, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
       let stdout = "", stderr = "";
       child.stdout.on("data", chunk => { stdout += chunk; });
       child.stderr.on("data", chunk => { stderr += chunk; });
+      child.on("error", reject);
       child.on("close", code => resolve({ code, stdout, stderr }));
     });
     assert.equal(result.code, 3, result.stderr);
@@ -552,13 +559,14 @@ test("actual export-only permits absence while normal ships and staging failures
       FAKE_SIGNING_LOG: join(temp, "tools.log"), FAKE_ARCHIVE_LOG: join(temp, "archive.log"),
       ...(brokenStaging ? { ASC_KEY_ID: "RAWKEY01", ASC_ISSUER_ID: "raw-issuer", ASC_KEY_P8: keyPem } : {})
     };
-    const result = await new Promise(resolve => {
+    const result = await new Promise((resolve, reject) => {
       const child = spawn("/bin/bash", [ship, "clutch", "--repo-root", repo, "--allow-dirty", "--force-ship",
         "--skip-xcodegen", "--version", "9.9.8", "--build", "42", ...(localExport ? ["--export-only"] : [])],
-      { env, stdio: ["ignore", "pipe", "pipe"] });
+      { env, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000, killSignal: "SIGKILL" });
       let stdout = "", stderr = "";
       child.stdout.on("data", chunk => { stdout += chunk; });
       child.stderr.on("data", chunk => { stderr += chunk; });
+      child.on("error", reject);
       child.on("close", code => resolve({ code, stdout, stderr }));
     });
     assert.equal(result.code, 1, result.stderr);
