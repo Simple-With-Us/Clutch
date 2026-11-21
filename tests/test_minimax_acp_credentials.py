@@ -102,7 +102,7 @@ class MiniMaxBridgeCredentialTests(unittest.TestCase):
         stdout, stderr, reply, marker = self._run_bridge(
             environment_key=key,
             key_name="CUSTOM_MINIMAX_KEY",
-            dsh_file_text="export CUSTOM_MINIMAX_KEY: 'synthetic-dsh-key-do-not-print'\n",
+            dsh_file_text="export CUSTOM_MINIMAX_KEY: 'fixture-dsh'\n",
         )
         self.assertEqual(marker.read_text(encoding="utf-8"), "match")
         self.assertIn('"stopReason": "endTurn"', reply)
@@ -132,9 +132,9 @@ class MiniMaxBridgeCredentialTests(unittest.TestCase):
     def test_missing_key_rejects_prompt_without_starting_child(self) -> None:
         unusable_files = (
             "# comment only\n",
-            "OTHER_MINIMAX_API_KEY: unrelated-prefix\n",
+            "OTHER_MINIMAX_API_KEY: fixture-other\n",
             'MINIMAX_API_KEY: ""\n',
-            "DEEPSEEK_API_KEY=another-provider\n",
+            "DEEPSEEK_API_KEY=fixture-other\n",
         )
         for contents in unusable_files:
             with self.subTest(contents=contents):

@@ -103,21 +103,21 @@ describe("engine availability", () => {
     mkdirSync(join(host.home, ".clutch", "dsh"), { recursive: true });
     const contents = [
       "# MiniMax key is not configured",
-      "OTHER_MINIMAX_API_KEY: unrelated-prefix",
+      "OTHER_MINIMAX_API_KEY: fixture-other",
       "MINIMAX_API_KEY: \"\"",
-      "DEEPSEEK_API_KEY=another-provider",
+      "DEEPSEEK_API_KEY=fixture-other",
     ].join("\n");
     writeFileSync(host.credentialFile, `${contents}\n`);
     await expect(engineAvailability("minimax", host.context)).resolves.toMatchObject({ available: false });
 
-    writeFileSync(host.credentialFile, "export MINIMAX_API_KEY = 'fixture:key=with-separators'\n");
+    writeFileSync(host.credentialFile, "export MINIMAX_API_KEY = 'fixture:x=y'\n");
     await expect(engineAvailability("minimax", host.context)).resolves.toMatchObject({ available: true });
 
     const alternate = {
       ...host.context,
       env: { ...host.context.env, CLUTCH_MINIMAX_API_KEY_NAME: "CUSTOM_MINIMAX_KEY" },
     };
-    writeFileSync(host.credentialFile, "CUSTOM_MINIMAX_KEY: \"fixture-alternate\"\n");
+    writeFileSync(host.credentialFile, "CUSTOM_MINIMAX_KEY: \"fixture-alt\"\n");
     await expect(engineAvailability("minimax", alternate)).resolves.toMatchObject({ available: true });
   });
 
