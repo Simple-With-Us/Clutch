@@ -387,7 +387,8 @@ test("actual preparation preserves producer and direct tuples in private runner 
     });
     assert.equal(result.code, 0, result.stderr);
     const keyPath = join(result.temp, "ios-signing", `AuthKey_${producer ? "CIKEY01" : "RAWKEY01"}.p8`);
-    assert.equal(readFileSync(keyPath, "utf8").trim(), (producer ? otherPem : keyPem).trim());
+    assert.ok(readFileSync(keyPath, "utf8").trim() === (producer ? otherPem : keyPem).trim(),
+      "private staging differs from the selected synthetic fixture");
     assert.equal(statSync(keyPath).mode & 0o777, 0o600);
     assert.equal(statSync(dirname(keyPath)).mode & 0o777, 0o700);
     assert.equal(statSync(join(result.temp, "ios-signing", "ios-distribution.p12")).mode & 0o777, 0o600);

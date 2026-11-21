@@ -371,12 +371,12 @@ sentry_project_for_app() {
   esac
 }
 
-# Sentry is optional and uses only the existing signing export.
+# Sentry is optional and uses only its existing Infisical-synced environment binding.
 load_sentry_auth() {
   if [[ -n "${SENTRY_AUTH_TOKEN:-}" ]]; then
     return 0
   fi
-  log "SENTRY_AUTH_TOKEN missing from the signing export; optional upload skipped"
+  log "SENTRY_AUTH_TOKEN missing from the synced environment; optional upload skipped"
   return 0
 }
 
