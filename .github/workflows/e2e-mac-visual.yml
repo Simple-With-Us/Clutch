@@ -3,15 +3,13 @@ name: e2e-mac-visual
 # Manual Mac-runner Playwright capture (owner request 2026-10-20): renders
 # the web UI on macOS, refreshes the *-chromium-darwin.png baselines, and
 # uploads the screenshots as an artifact for review.  This is not a PR CI
-# signal; the required e2e job stays Linux-based in ci.yml.  The push
-# trigger is scoped to the branch that introduced this workflow so the
-# first capture runs without a dispatch; workflow_dispatch covers reruns
-# once it lands on main.
+# signal; the required e2e job stays Linux-based in ci.yml.  The original
+# push trigger was scoped to the branch that introduced this workflow so
+# the first capture could run without a dispatch; that branch is stale
+# (last commit 2026-10-20), so the push trigger was removed on 2026-12-02
+# and workflow_dispatch is the run path.
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - codex/cc-plan-metadata
 
 jobs:
   mac-visual:
