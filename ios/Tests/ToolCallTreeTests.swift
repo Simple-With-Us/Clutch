@@ -150,3 +150,23 @@ final class ToolStatusMappingTests: XCTestCase {
         XCTAssertEqual(ClutchStatus(toolStatus: "something-new"), .running)
     }
 }
+
+
+final class TurnMetricsWireTests: XCTestCase {
+    func testDecodesOptionalTurnMetricsWithoutInventingUsageOrRate() throws {
+        let event = ChatSessionClient.decode(
+            event: "turn_metrics",
+            payload: #"{"elapsedMs":1500,"firstVisibleTextMs":310,"toolCount":2,"approvalCount":1,"usageProvenance":"unavailable"}"#
+        )
+        guard case .turnMetrics(let metrics) = event else {
+            return XCTFail("Expected turn metrics")
+        }
+        XCTAssertEqual(metrics.elapsedMs, 1500)
+        XCTAssertEqual(metrics.firstVisibleTextMs, 310)
+        XCTAssertEqual(metrics.toolCount, 2)
+        XCTAssertEqual(metrics.approvalCount, 1)
+        XCTAssertNil(metrics.inputTokens)
+        XCTAssertNil(metrics.outputTokensPerSecond)
+        XCTAssertNil(metrics.approvalWaitMs)
+    }
+}

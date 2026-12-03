@@ -11,6 +11,7 @@ public struct CronsView: View {
 
     @State private var crons: [CronItem] = []
     @State private var phase: Phase = .idle
+    @State private var deletedDuringLoad: Set<String> = []
     @State private var showCreate = false
     @State private var actionError: String?
 
@@ -28,35 +29,42 @@ public struct CronsView: View {
 
     public var body: some View {
         Group {
-            switch phase {
-            case .idle, .loading:
-                ProgressView("Loading reminders…")
-            case .failed(let message):
-                ContentUnavailableView("Reminders Unavailable", systemImage: "clock.badge.exclamationmark", description: Text(message))
-            case .ready:
-                if crons.isEmpty {
+            if crons.isEmpty {
+                switch phase {
+                case .idle, .loading:
+                    ProgressView("Loading Reminders…")
+                case .failed(let message):
+                    ContentUnavailableView {
+                        Label("Reminders Unavailable", systemImage: "clock.badge.exclamationmark")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("Try Again") { Task { await load() } }
+                    }
+                case .ready:
                     ContentUnavailableView("No Reminders", systemImage: "clock", description: Text("Reminders a thread creates for itself will show here."))
-                } else {
-                    List {
-                        ForEach(crons) { cron in
-                            VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
-                                Text(cron.prompt)
-                                    .font(ClutchFont.body)
-                                HStack(spacing: ClutchSpacing.tight) {
-                                    Text(cron.ruleLabel)
-                                    Text("·")
-                                    Text(cron.state == "overdue" ? "Overdue" : "Scheduled")
-                                        .foregroundStyle(cron.state == "overdue" ? ClutchColor.warning : ClutchColor.textSecondary)
-                                }
-                                .font(ClutchFont.caption)
-                                .foregroundStyle(.secondary)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button("Delete", role: .destructive) {
-                                    Task { await delete(cron) }
-                                }
-                            }
+                }
+            } else {
+                List {
+                    if case .failed(let message) = phase {
+                        Section {
+                            Label("Showing Last Loaded Reminders", systemImage: "exclamationmark.triangle")
+                                .accessibilityHint(message)
+                            Button("Try Again") { Task { await load() } }
                         }
+                    }
+                    Section {
+                        ForEach(crons) { cron in
+                            reminderRow(cron)
+                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                    Button("Delete", role: .destructive) {
+                                        Task { await delete(cron) }
+                                    }
+                                    .disabled(phase != .ready)
+                                }
+                        }
+                    } footer: {
+                        Text("The host provides the schedule and current status.\u{00A0} Previous run results are unavailable.")
                     }
                 }
             }
@@ -65,7 +73,7 @@ public struct CronsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("New Reminder", systemImage: "plus") { showCreate = true }
-                    .disabled(sessions.isEmpty)
+                    .disabled(sessions.isEmpty || phase != .ready)
             }
         }
         .sheet(isPresented: $showCreate) {
@@ -82,12 +90,56 @@ public struct CronsView: View {
         .refreshable { await load() }
     }
 
+    private func reminderRow(_ cron: CronItem) -> some View {
+        let title = sessions.first { $0.sessionId == cron.sessionId }?.displayTitle ?? cron.sessionId
+        let isOverdue = cron.state == "overdue"
+        return VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+            Text(cron.prompt)
+                .font(ClutchFont.body)
+            Label(title, systemImage: "bubble.left")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Label(
+                isOverdue ? "Overdue" : "Scheduled",
+                systemImage: isOverdue ? "exclamationmark.triangle" : "clock"
+            )
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(isOverdue ? ClutchColor.warning : ClutchColor.textSecondary)
+            if let scheduled = cron.scheduledDate {
+                LabeledContent(isOverdue ? "Was Due" : "Next Run", value: Self.runDate.string(from: scheduled))
+                    .font(.caption)
+            }
+            Text(cron.ruleLabel)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, ClutchSpacing.tight)
+    }
+
+    private static let runDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.timeZone = TimeZone(identifier: "America/Chicago")
+        formatter.dateFormat = "MMM d, yyyy 'at' h:mm a"
+        return formatter
+    }()
+
     private func load() async {
+        guard phase != .loading else { return }
         phase = .loading
+        deletedDuringLoad = []
+        defer {
+            if Task.isCancelled, phase == .loading { phase = crons.isEmpty ? .idle : .ready }
+        }
         do {
-            crons = try await SessionsClient(host: host).crons()
+            let result = try await SessionsClient(host: host).crons()
+            guard !Task.isCancelled else { return }
+            crons = result.filter { !deletedDuringLoad.contains($0.id) }.sorted {
+                ($0.scheduledDate ?? .distantFuture) < ($1.scheduledDate ?? .distantFuture)
+            }
             phase = .ready
         } catch {
+            guard !Task.isCancelled else { return }
             phase = .failed(error.localizedDescription)
         }
     }
@@ -95,6 +147,7 @@ public struct CronsView: View {
     private func delete(_ cron: CronItem) async {
         do {
             try await SessionsClient(host: host).deleteCron(sessionId: cron.sessionId, id: cron.cronId)
+            if phase == .loading { deletedDuringLoad.insert(cron.id) }
             crons.removeAll { $0.id == cron.id }
         } catch {
             actionError = error.localizedDescription

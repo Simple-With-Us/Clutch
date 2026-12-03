@@ -67,6 +67,7 @@ public final class HostStore {
     public private(set) var activeHostID: UUID?
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var statusRequest = 0
     /// Whether this store writes the active host to the preferences.
     ///
     /// The preferences hold one active host for the whole app.  A thread window
@@ -108,10 +109,15 @@ public final class HostStore {
     @discardableResult
     public func pair(_ payload: PairingPayload) -> ClutchHost {
         if let index = hosts.firstIndex(where: { $0.isSameOrigin(payload.origin) }) {
+            let previous = hosts[index]
             if let launchToken = payload.launchToken { hosts[index].pendingLaunchToken = launchToken }
             if let chat = payload.chatToken { hosts[index].chatToken = chat }
             if let port = payload.chatPort { hosts[index].chatPort = port }
             if let kind = payload.kind { hosts[index].kind = kind }
+            if !Self.matchesProbeTarget(hosts[index], previous) {
+                hosts[index].status = .unknown
+                hosts[index].lastChecked = nil
+            }
             activeHostID = hosts[index].id
             save()
             return hosts[index]
@@ -165,6 +171,8 @@ public final class HostStore {
     public func refreshStatuses() async {
         let current = hosts
         guard !current.isEmpty else { return }
+        statusRequest += 1
+        let request = statusRequest
         let answers = await withTaskGroup(of: (UUID, HostStatus).self) { group in
             for host in current {
                 group.addTask { (host.id, await HostProbe.probe(host)) }
@@ -173,9 +181,12 @@ public final class HostStore {
             for await answer in group { collected.append(answer) }
             return collected
         }
+        guard !Task.isCancelled, statusRequest == request else { return }
         var changed = false
         for (hostID, status) in answers {
-            guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { continue }
+            guard let index = hosts.firstIndex(where: { $0.id == hostID }),
+                  let probed = current.first(where: { $0.id == hostID }),
+                  Self.matchesProbeTarget(hosts[index], probed) else { continue }
             // The check time always moves in memory; the archive is only
             // rewritten when a status actually flipped, so a quiet
             // foreground costs no write at all.
@@ -184,6 +195,11 @@ public final class HostStore {
             hosts[index].lastChecked = Date()
         }
         if changed { save() }
+    }
+
+    private static func matchesProbeTarget(_ current: ClutchHost, _ probed: ClutchHost) -> Bool {
+        current.pairingKey == probed.pairingKey && current.origin == probed.origin
+            && current.chatPort == probed.chatPort && current.kind == probed.kind
     }
 
     // MARK: - Persistence

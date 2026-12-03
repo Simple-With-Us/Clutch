@@ -1,7 +1,7 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ZCODE_ACP_SERVER,
@@ -14,6 +14,11 @@ import {
   zcodeSignedIn,
   zcodeSpawnEnv,
 } from "../src/web/zcode-acp.ts";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, accessSync: vi.fn(fs.accessSync) };
+});
 
 const temps: string[] = [];
 
@@ -51,10 +56,16 @@ describe("the zcode-acp-server launcher", () => {
   it("picks the first installed bridge, else the bare name for PATH", () => {
     const home = tempDir();
     const nodeBin = tempDir();
-    expect(defaultZcodeAcpServer({ HOME: home }, nodeBin)).toBe(ZCODE_ACP_SERVER);
+    let installed: string | undefined;
+    // This fixture owns the executables it can see, regardless of host installs.
+    vi.mocked(accessSync).withImplementation((path) => {
+      if (path !== installed) throw new Error("Executable is absent from the fixture");
+    }, () => {
+      expect(defaultZcodeAcpServer({ HOME: home }, nodeBin)).toBe(ZCODE_ACP_SERVER);
 
-    const installed = executable(join(nodeBin, ZCODE_ACP_SERVER));
-    expect(defaultZcodeAcpServer({ HOME: home }, nodeBin)).toBe(installed);
+      installed = executable(join(nodeBin, ZCODE_ACP_SERVER));
+      expect(defaultZcodeAcpServer({ HOME: home }, nodeBin)).toBe(installed);
+    });
   });
 
   it("lets CLUTCH_ZCODE_ACP_CLI name the bridge", () => {

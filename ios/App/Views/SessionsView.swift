@@ -16,7 +16,7 @@ final class SessionsModel {
     enum Phase: Equatable {
         case idle
         case loading
-        case loaded([AcpSessionInfo])
+        case loaded
         case failed(String)
     }
 
@@ -70,7 +70,8 @@ final class SessionsModel {
             guard ticket == generation else { return }
             limit = page.limit
             hasMore = page.hasMore
-            phase = .loaded(AcpSessionInfo.newestFirst(page.sessions))
+            sessions = AcpSessionInfo.newestFirst(page.sessions)
+            phase = .loaded
             // The project list rides its own answer; a host without the
             // metadata route simply offers no assignments.
             if let meta = try? await client.meta(), ticket == generation {
@@ -87,7 +88,7 @@ final class SessionsModel {
     /// The sidecar answers with the newest threads in one list, so a wider
     /// page holds every row already on screen and the older ones besides.
     func loadMore() async {
-        guard hasMore, !isLoadingMore else { return }
+        guard hasMore, !isLoadingMore, phase == .loaded else { return }
         guard let next = SessionsClient.SessionListLimit.next(after: limit) else { return }
         isLoadingMore = true
         // The ticket pins this answer to the engine and the load it belongs
@@ -101,9 +102,7 @@ final class SessionsModel {
             guard ticket == generation else { return }
             limit = page.limit
             hasMore = page.hasMore
-            if case .loaded(let shown) = phase {
-                phase = .loaded(AcpSessionInfo.newestFirst(page.merging(into: shown)))
-            }
+            sessions = AcpSessionInfo.newestFirst(page.merging(into: sessions))
         } catch {
             // The list on screen stays as it is, and the row stays with it,
             // so a retry is one tap away.
@@ -124,6 +123,7 @@ final class SessionsModel {
     func reloadForEngine() async {
         generation += 1
         if phase == .loading { phase = .idle }
+        sessions = []
         // A widened page belongs to the engine it was widened on; the new
         // engine starts again at its newest threads.
         limit = SessionsClient.SessionListLimit.initial
@@ -131,16 +131,14 @@ final class SessionsModel {
         await load()
     }
 
-    var sessions: [AcpSessionInfo] {
-        if case .loaded(let sessions) = phase { return sessions }
-        return []
-    }
+    private(set) var sessions: [AcpSessionInfo] = []
 
     /// Show or hide archived threads, reloading at the first page the way
     /// an engine switch does: the two lists are different answers.
     func setShowArchived(_ show: Bool) async {
         guard show != showArchived else { return }
         showArchived = show
+        if !show { sessions.removeAll { $0.archived == true } }
         generation += 1
         if phase == .loading { phase = .idle }
         limit = SessionsClient.SessionListLimit.initial
@@ -207,8 +205,8 @@ final class SessionsModel {
             )
             guard ticket == generation else { return }
             projects = meta.projects
-            if case .loaded(var rows) = phase,
-               let index = rows.firstIndex(where: { $0.sessionId == sessionId }) {
+            var rows = sessions
+            if let index = rows.firstIndex(where: { $0.sessionId == sessionId }) {
                 if let entry = meta.sessions[sessionId] {
                     if let storedTitle = entry.title { rows[index].title = storedTitle }
                     rows[index].projectId = entry.projectId
@@ -223,7 +221,7 @@ final class SessionsModel {
                 if rows[index].archived == true, !showArchived {
                     rows.remove(at: index)
                 }
-                phase = .loaded(rows)
+                sessions = rows
             }
         } catch {
             guard ticket == generation else { return }
@@ -317,7 +315,11 @@ public struct SessionsView: View {
     @State private var isShowingFiles = false
     @State private var isShowingHosts = false
     @State private var searchText = ""
+    @State private var preferredColumn: NavigationSplitViewColumn = .sidebar
+    @AppStorage("codes.clutch.workspace.saved-filters", store: HostStore.resolveDefaults())
+    private var savedFiltersData = Data()
     @State private var pinnedIds: Set<String> = []
+    @State private var projects = ThreadProjectStore.shared
     /// The row prompt on screen (rename or new Project), if any.
     @State private var rowPrompt: RowPrompt?
     @State private var promptText = ""
@@ -331,18 +333,34 @@ public struct SessionsView: View {
     @State private var isSettling = true
 
     private let onShowProjects: (() -> Void)?
+    private let onOpenProject: ((UUID) -> Void)?
+    private let hostStatus: HostStatus?
+    private let onCheckHost: (() -> Void)?
 
-    public init(host: ClutchHost, onShowProjects: (() -> Void)? = nil) {
+    public init(
+        host: ClutchHost,
+        onShowProjects: (() -> Void)? = nil,
+        onOpenProject: ((UUID) -> Void)? = nil,
+        hostStatus: HostStatus? = nil,
+        onCheckHost: (() -> Void)? = nil
+    ) {
         self.host = host
         self.onShowProjects = onShowProjects
+        self.onOpenProject = onOpenProject
+        self.hostStatus = hostStatus
+        self.onCheckHost = onCheckHost
         _model = State(initialValue: SessionsModel(host: host))
     }
 
     public var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(preferredCompactColumn: $preferredColumn) {
             sidebar
+                .navigationSplitViewColumnWidth(min: 260, ideal: 300, max: 380)
         } detail: {
             detail
+        }
+        .onChange(of: selection) { _, value in
+            preferredColumn = value == .none ? .sidebar : .detail
         }
         .onChange(of: threadLinkRouter.pending) { _, _ in
             openPendingThread()
@@ -365,7 +383,6 @@ public struct SessionsView: View {
             // reused: otherwise the list keeps showing the previous host's
             // threads.
             model = SessionsModel(host: host)
-            selection = .none
             pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
             // The list and the catalog are read together: the list must not
             // wait on a host that serves no catalog, and the catalog must not
@@ -375,6 +392,7 @@ public struct SessionsView: View {
             async let catalogTask = refreshCatalog(for: engine)
             await model.load()
             await catalogTask
+            guard !Task.isCancelled else { return }
             // The catalog says which engines this host runs, so the list
             // follows it: an engine that is not installed here cannot list
             // its threads.  The catalog stays authoritative whenever one is
@@ -403,28 +421,9 @@ public struct SessionsView: View {
 
     private var sidebar: some View {
         Group {
-            if let message = failureText {
-                ContentUnavailableView {
-                    Label("Couldn't Load Threads", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(message)
-                } actions: {
-                    Button("Try Again") { Task { await model.refresh() } }
-                }
-            } else if model.sessions.isEmpty && !hasActivity {
-                // Hold the spinner only for the first load.  A refresh over an
-                // empty list should land on the empty state, not spin forever,
-                // and a refresh with rows on screen keeps those rows visible.
-                if isInitialLoad {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ContentUnavailableView(
-                        "No Threads Yet",
-                        systemImage: "text.bubble",
-                        description: Text("Start one with the button above.")
-                    )
-                }
+            if isInitialLoad && model.sessions.isEmpty && !hasActivity {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 homeList
             }
@@ -548,6 +547,16 @@ public struct SessionsView: View {
             get: { selection == .none ? nil : selection },
             set: { selection = $0 ?? .none }
         )) {
+            if let message = failureText {
+                Section {
+                    Label(
+                        model.sessions.isEmpty ? "Couldn’t Load Threads" : "Showing Last Loaded Threads",
+                        systemImage: "exclamationmark.triangle"
+                    )
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                    Button("Try Again") { Task { await model.refresh() } }
+                }
+            }
             if !pendingApprovals.isEmpty {
                 Section("Needs You") {
                     ForEach(pendingApprovals) { approval in
@@ -557,10 +566,9 @@ public struct SessionsView: View {
                                 .foregroundStyle(ClutchColor.warning)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(approval.title)
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .lineLimit(1)
-                                Text("Wants approval")
-                                    .font(.system(size: 10))
+                                    .font(.subheadline.weight(.semibold))
+                                Text("Approval · \(EngineLabels.label(for: approval.engine))")
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 0)
@@ -578,9 +586,12 @@ public struct SessionsView: View {
                             ProgressView()
                                 .scaleEffect(0.7)
                                 .frame(width: 14, height: 14)
-                            Text(run.title)
-                                .font(.system(size: 12, weight: .semibold))
-                                .lineLimit(1)
+                            VStack(alignment: .leading) {
+                                Text(run.title).font(.subheadline.weight(.semibold))
+                                Text(EngineLabels.label(for: run.engine))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                             Spacer(minLength: 0)
                         }
                         .frame(minHeight: 44)
@@ -589,8 +600,17 @@ public struct SessionsView: View {
                     }
                 }
             }
-            if !pinnedIds.isEmpty {
-                Section("Pinned") {
+            if let onOpenProject, !projects.pinnedProjects.isEmpty {
+                Section("Pinned Projects") {
+                    ForEach(projects.pinnedProjects) { project in
+                        Button(project.name, systemImage: "folder") {
+                            onOpenProject(project.id)
+                        }
+                    }
+                }
+            }
+            if !pinnedSessions.isEmpty {
+                Section("Pinned Threads") {
                     ForEach(pinnedSessions) { session in
                         threadRow(session)
                     }
@@ -628,6 +648,18 @@ public struct SessionsView: View {
                 }
             }
 
+            if model.sessions.isEmpty && !hasActivity && failureText == nil {
+                Section {
+                    Label("No Threads Yet", systemImage: "text.bubble")
+                        .foregroundStyle(.secondary)
+                }
+            } else if visibleSessions.isEmpty && !searchText.isEmpty {
+                Section {
+                    Label("No Matching Threads", systemImage: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             // Reminders sit above Quick Chat: they are work the owner
             // scheduled, and Quick Chat stays last by the rule above it.
             Section {
@@ -655,11 +687,6 @@ public struct SessionsView: View {
         .listStyle(.plain)
         .searchable(text: $searchText, prompt: "Filter Threads")
         .refreshable { await model.refresh() }
-        .overlay {
-            if visibleSessions.isEmpty && !hasActivity && !model.sessions.isEmpty {
-                ContentUnavailableView.search(text: searchText)
-            }
-        }
     }
 
     /// The Quick Chat row: the conversation without a project, the one that
@@ -758,7 +785,7 @@ public struct SessionsView: View {
             onSelect: { _ in },
             isListSelectable: true
         )
-        .tag(HomeSelection.thread(session.sessionId, engine: nil))
+        .tag(HomeSelection.thread(session.sessionId, engine: engine))
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
                 Task { await model.setArchived(session, archived: session.archived != true) }
@@ -769,6 +796,7 @@ public struct SessionsView: View {
                 )
             }
             .tint(ClutchColor.warning)
+            .disabled(failureText != nil)
         }
         .contextMenu {
             Button {
@@ -786,6 +814,7 @@ public struct SessionsView: View {
             } label: {
                 Label("Rename Thread…", systemImage: "pencil")
             }
+            .disabled(failureText != nil)
             Menu {
                 ForEach(model.projects) { project in
                     Button {
@@ -815,6 +844,7 @@ public struct SessionsView: View {
             } label: {
                 Label("Move To Project", systemImage: "folder")
             }
+            .disabled(failureText != nil)
             Button {
                 Task { await model.setArchived(session, archived: session.archived != true) }
             } label: {
@@ -823,6 +853,7 @@ public struct SessionsView: View {
                     systemImage: session.archived == true ? "tray.and.arrow.up" : "archivebox"
                 )
             }
+            .disabled(failureText != nil)
             Divider()
             #if os(iOS)
             Button {
@@ -840,44 +871,48 @@ public struct SessionsView: View {
         AcpSessionInfo.filtered(AcpSessionInfo.newestFirst(model.sessions), query: searchText)
     }
 
-    /// The threads this list already shows, by the host, engine and id that
-    /// identify them.
-    ///
-    /// A listed thread of one engine does not hide another engine's thread
-    /// that happens to carry the same raw id:  the list on screen is one
-    /// engine's, and the other engine's approval still needs a row.
-    private var listedThreads: Set<TurnThreadKey> {
-        Set(visibleSessions.map {
-            TurnThreadKey(hostId: host.id, engine: engine, sessionId: $0.sessionId)
-        })
-    }
-
-    /// Approvals this device has seen on the host on screen, minus the ones
-    /// already listed as rows, so a thread never appears twice in one list.
-    ///
-    /// The activity store holds every host this device talks to, so it is
-    /// read by host: another host's approval is not this host's business.
+    /// Device-observed activity stays visible even when a search hides the thread.
     private var pendingApprovals: [TurnActivityApproval] {
-        TurnActivity.approvalsForHomeList(
-            TurnActivity.shared.approvals,
-            hostId: host.id,
-            listed: listedThreads
-        )
+        TurnActivity.approvalsForHomeList(TurnActivity.shared.approvals, hostId: host.id, listed: [])
     }
 
-    /// Runs this device is streaming on the host on screen, minus the ones
-    /// already listed.
     private var runningTurns: [TurnActivityRun] {
-        let listed = listedThreads
-        return TurnActivity.shared.runs.filter { $0.hostId == host.id && !listed.contains($0.thread) }
+        let waiting = Set(pendingApprovals.map(\.thread))
+        return TurnActivity.shared.runs.filter { $0.hostId == host.id && !waiting.contains($0.thread) }
     }
 
     private var hasActivity: Bool {
         !pendingApprovals.isEmpty || !runningTurns.isEmpty
     }
 
+    private var inactiveSessions: [AcpSessionInfo] {
+        let active = Set(pendingApprovals.map(\.thread) + runningTurns.map(\.thread))
+        return visibleSessions.filter {
+            !active.contains(TurnThreadKey(hostId: host.id, engine: engine, sessionId: $0.sessionId))
+        }
+    }
+
     private var pinnedSessions: [AcpSessionInfo] {
-        visibleSessions.filter { pinnedIds.contains($0.sessionId) }
+        inactiveSessions.filter { pinnedIds.contains($0.sessionId) }
+    }
+
+    private var filterKey: String { "\(host.id.uuidString)/\(engine)" }
+
+    private var savedFilters: [String: [String]] {
+        (try? JSONDecoder().decode([String: [String]].self, from: savedFiltersData)) ?? [:]
+    }
+
+    private func setSavedFilter(_ value: String, saved: Bool) {
+        var filters = savedFilters
+        var current = filters[filterKey] ?? []
+        if saved {
+            guard !current.contains(value) else { return }
+            current.append(value)
+        } else {
+            current.removeAll { $0 == value }
+        }
+        filters[filterKey] = current
+        if let data = try? JSONEncoder().encode(filters) { savedFiltersData = data }
     }
 
     /// One group per working folder, the folder's leaf name as the title,
@@ -885,7 +920,7 @@ public struct SessionsView: View {
     /// folder lands in "No Folder" rather than vanishing.
     private var folderGroups: [HomeFolderGroup] {
         let pinned = Set(pinnedIds)
-        let unpinned = visibleSessions.filter { !pinned.contains($0.sessionId) }
+        let unpinned = inactiveSessions.filter { !pinned.contains($0.sessionId) }
         // The bucket key is the whole path: two folders that end in the
         // same name are two folders, and merging them would file a thread
         // under a path it does not work in.
@@ -975,13 +1010,30 @@ public struct SessionsView: View {
             Spacer(minLength: 0)
             // The server picker sits beside the engine picker: both answer
             // "which threads am I looking at".
-            HostSwitcher(host: host, store: HostStore.shared, compact: true)
+            HostSwitcher(
+                host: host, store: HostStore.shared, compact: true, status: hostStatus,
+                onCheckStatus: onCheckHost
+            )
             Menu {
                 Toggle(isOn: Binding(
                     get: { model.showArchived },
                     set: { show in Task { await model.setShowArchived(show) } }
                 )) {
                     Label("Show Archived", systemImage: "archivebox")
+                }
+                let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let filters = savedFilters[filterKey] ?? []
+                if !filters.isEmpty {
+                    Menu("Saved Filters") {
+                        ForEach(filters, id: \.self) { filter in
+                            Button(filter) { searchText = filter }
+                        }
+                    }
+                }
+                if !query.isEmpty {
+                    Button(filters.contains(query) ? "Remove Saved Filter" : "Save Current Filter") {
+                        setSavedFilter(query, saved: !filters.contains(query))
+                    }
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -1003,6 +1055,8 @@ public struct SessionsView: View {
         guard id != engine else { return }
         engine = id
         model.engine = id
+        searchText = ""
+        rowPrompt = nil
         // The open thread is dropped, because a thread belongs to the engine
         // that made it and another engine's transcript is a different thing.
         selection = .none
@@ -1019,8 +1073,8 @@ public struct SessionsView: View {
         let ticket = catalogRequestGeneration
         let requestedHost = host
         let loaded = try? await EngineCatalogClient(host: requestedHost).fetch(engine: requestedEngine)
-        guard ticket == catalogRequestGeneration,
-              requestedHost.id == host.id,
+        guard !Task.isCancelled, ticket == catalogRequestGeneration,
+              requestedHost.pairingKey == host.pairingKey,
               engine == requestedEngine else { return }
         if let loaded { catalog = loaded }
         isSettling = false
@@ -1050,7 +1104,9 @@ public struct SessionsView: View {
     /// The link is taken rather than read, so the thread is opened once and
     /// not again by whatever surface happens to be on screen next.
     private func openPendingThread() {
-        guard let link = threadLinkRouter.take() else { return }
+        guard HostStore.shared.activeHost?.id == host.id || HostStore.shared.activeHost == nil,
+              let pending = threadLinkRouter.pending, pending.hostId == nil || pending.hostId == host.id,
+              let link = threadLinkRouter.take() else { return }
         // A link that names an engine this host does not offer is dropped
         // here rather than opened, because opening its id on the sidebar's
         // engine would open a different thread than the one it named.  A
@@ -1123,7 +1179,10 @@ public struct SessionsView: View {
                 selection = .thread(thread.sessionId, engine: thread.engine)
             }
         case .crons:
-            CronsView(host: host, sessions: visibleSessions)
+            CronsView(
+                host: host,
+                sessions: engine == "deepseek" || engine == "minimax" ? model.sessions : []
+            )
         case .none:
             ContentUnavailableView(
                 "Pick A Thread",
@@ -1176,7 +1235,6 @@ struct NewThreadSheet: View {
     /// Folders the caller already knows, such as the host's threads' working
     /// folders, offered as recents when the owner picked none yet.
     private let seedFolders: [String]
-    let onCreated: (AcpSessionInfo) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var model: NewThreadModel
@@ -1198,6 +1256,7 @@ struct NewThreadSheet: View {
         host: ClutchHost,
         engine: String = "mcode",
         initialFolder: String = "",
+        initialDraft: String = "",
         seedFolders: [String] = [],
         onCreated: @escaping (AcpSessionInfo) -> Void
     ) {
@@ -1205,8 +1264,10 @@ struct NewThreadSheet: View {
         self.engine = engine
         self.initialFolder = initialFolder
         self.seedFolders = seedFolders
-        self.onCreated = onCreated
-        _model = State(initialValue: NewThreadModel(host: host, engine: engine))
+        let model = NewThreadModel(host: host, engine: engine)
+        model.draft = initialDraft
+        model.onCreated = onCreated
+        _model = State(initialValue: model)
     }
 
     var body: some View {
@@ -1694,13 +1755,213 @@ struct NewThreadSheet: View {
 
 /// Sends the opening turn with no session id, then reports the session the
 /// sidecar created so the sidebar can adopt and select it.
+struct ClutchThreadHandoffSheet: View {
+    var sourceHost: ClutchHost
+    var hosts: [ClutchHost]
+    var sourceEngine: String
+    var sourceFolder: String?
+    var entries: [ClutchHandoffMessage]
+    var mode: ClutchHandoffMode
+    var onCreated: (ClutchHost, String, AcpSessionInfo) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var destinationID: UUID?
+    @State private var engineID: String?
+    @State private var catalog: EngineCatalog?
+    @State private var issue: String?
+    @State private var isLoading = false
+    @State private var request = UUID()
+    @State private var selectedMessages: Set<String> = []
+    @State private var summary = ""
+    @State private var draft: Draft?
+
+    private var destinations: [ClutchHost] {
+        [sourceHost] + hosts.filter { $0.id != sourceHost.id }
+    }
+
+    private var destination: ClutchHost {
+        destinations.first { $0.id == destinationID } ?? sourceHost
+    }
+
+    private var engines: [EngineDescriptor] {
+        (catalog?.engines ?? []).filter { engine in
+            guard engine.available && engine.supportsThreads else { return false }
+            if mode == .fork { return engine.id == sourceEngine }
+            return engine.id != sourceEngine || destination.id != sourceHost.id
+        }
+    }
+
+    private var candidates: [ClutchHandoffMessage] {
+        Array(entries.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.suffix(8))
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Destination") {
+                    if mode == .handoff && destinations.count > 1 {
+                        Picker("Host", selection: $destinationID) {
+                            ForEach(destinations) { host in
+                                Text(host.name).tag(Optional(host.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    } else {
+                        LabeledContent("Host", value: destination.name)
+                    }
+                    if isLoading {
+                        ProgressView("Checking Available Engines…")
+                    } else if let issue {
+                        Label(issue, systemImage: "exclamationmark.triangle")
+                        Button("Retry") { request = UUID() }
+                    } else if engines.isEmpty {
+                        Text(mode == .fork ? "This engine cannot start a thread on the selected host." : "Choose a host with another available coding engine.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Engine", selection: $engineID) {
+                            Text("Choose an Engine").tag(nil as String?)
+                            ForEach(engines) { engine in
+                                Text(engine.label).tag(Optional(engine.id))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                    }
+                    if mode == .fork {
+                        Text("Opens a new thread using the text you choose below.")
+                            .font(ClutchFont.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section("Context To Include") {
+                    TextField("Write a Summary", text: $summary, axis: .vertical)
+                        .lineLimit(2...5)
+                    ForEach(candidates) { message in
+                        Toggle(isOn: selection(for: message.id)) {
+                            VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                                Text(message.role)
+                                    .font(ClutchFont.captionStrong)
+                                Text(message.excerpt)
+                                    .font(ClutchFont.caption)
+                                    .lineLimit(5)
+                            }
+                            .padding(.vertical, ClutchSpacing.hair)
+                        }
+                    }
+                    Text("The next screen shows the complete draft before you send it.")
+                        .font(ClutchFont.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle(mode == .handoff ? "Continue With Another Engine" : "Fork As New Thread")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Review Draft") { reviewDraft() }
+                        .disabled(engineID == nil || isLoading)
+                }
+            }
+            .task(id: LoadKey(host: destination.id, request: request)) {
+                await loadCatalog(for: destination)
+            }
+            .onAppear {
+                if destinationID == nil { destinationID = sourceHost.id }
+            }
+            .sheet(item: $draft) { selected in
+                NewThreadSheet(host: selected.host, engine: selected.engine, initialFolder: selected.folder, initialDraft: selected.text) { session in
+                    draft = nil
+                    dismiss()
+                    onCreated(selected.host, selected.engine, session)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, idealWidth: 560, minHeight: 440, idealHeight: 560)
+        #endif
+    }
+
+    private func selection(for id: String) -> Binding<Bool> {
+        Binding(
+            get: { selectedMessages.contains(id) },
+            set: { enabled in
+                if enabled {
+                    selectedMessages.insert(id)
+                } else {
+                    selectedMessages.remove(id)
+                }
+            }
+        )
+    }
+
+    private func loadCatalog(for host: ClutchHost) async {
+        catalog = nil
+        engineID = nil
+        issue = nil
+        isLoading = true
+        do {
+            let catalog = try await EngineCatalogClient(host: host).fetch()
+            guard !Task.isCancelled, destination.id == host.id else { return }
+            self.catalog = catalog
+            if engines.count == 1 { engineID = engines.first?.id }
+            isLoading = false
+        } catch {
+            guard !Task.isCancelled, destination.id == host.id else { return }
+            issue = "Could Not Check Engines On \(host.name)"
+            isLoading = false
+        }
+    }
+
+    private func reviewDraft() {
+        guard let engineID, engines.contains(where: { $0.id == engineID }) else { return }
+        let notes = String(summary.trimmingCharacters(in: .whitespacesAndNewlines).prefix(4_000))
+        let messages = candidates
+            .filter { selectedMessages.contains($0.id) }
+            .map { "\($0.role)\n\($0.excerpt)" }
+        let text = ([notes] + messages).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        draft = Draft(
+            host: destination, engine: engineID,
+            folder: destination.id == sourceHost.id ? sourceFolder ?? "" : "",
+            text: text
+        )
+    }
+
+    private struct LoadKey: Hashable {
+        var host: UUID
+        var request: UUID
+    }
+
+    private struct Draft: Identifiable {
+        let id = UUID()
+        var host: ClutchHost
+        var engine: String
+        var folder: String
+        var text: String
+    }
+}
+
+struct ClutchHandoffMessage: Identifiable {
+    var id: String
+    var role: String
+    var text: String
+
+    var excerpt: String { String(text.prefix(2_000)) }
+}
+
+enum ClutchHandoffMode: String, Identifiable {
+    case handoff
+    case fork
+
+    var id: String { rawValue }
+}
+
 @MainActor
 @Observable
 final class NewThreadModel {
     private let host: ClutchHost
     /// The engine the new thread runs on.
     private let engine: String
-    private var remoteSessionId: String?
     var onCreated: ((AcpSessionInfo) -> Void)?
 
     var draft = ""
@@ -1720,6 +1981,7 @@ final class NewThreadModel {
     var chatId: String?
     var canAnswerPermissions: Bool { chatId != nil }
     private var sendTask: Task<Void, Never>?
+    private var sendID = UUID()
     /// Images attached to the first turn, the way the thread surface
     /// attaches files to a message.
     var attachments: [ChatAttachment] = []
@@ -1789,7 +2051,10 @@ final class NewThreadModel {
         draft = ""
         errorText = nil
         reply = nil
+        chatId = nil
         isSending = true
+        let id = UUID()
+        sendID = id
 
         let client = ChatSessionClient(
             host: host,
@@ -1808,8 +2073,11 @@ final class NewThreadModel {
         attachments = []
         sendTask = Task {
             var text = ""
+            var remoteSessionId: String?
+            var metrics: AcpTurnMetrics?
             do {
                 for try await event in client.stream(prompt: prompt) {
+                    guard !Task.isCancelled, sendID == id else { return }
                     switch event {
                     case .capabilities:
                         break
@@ -1842,6 +2110,8 @@ final class NewThreadModel {
                         )
                     case .plan(let entries):
                         plan = entries
+                    case .turnMetrics(let report):
+                        metrics = report
                     case .done(_, _, let remote):
                         if let remote { remoteSessionId = remote }
                         pendingPermissions.clearAll()
@@ -1860,16 +2130,22 @@ final class NewThreadModel {
             } catch {
                 // A stopped turn is not a failure: the owner asked for it,
                 // so the sheet says nothing about it.
-                if !Task.isCancelled {
+                if !Task.isCancelled, sendID == id {
                     errorText = error.localizedDescription
                     ErrorReporting.turnTransportFailed(engine: engine, error: error)
                 }
             }
+            guard !Task.isCancelled, sendID == id else { return }
+            sendTask = nil
             isSending = false
             // Only adopt once the engine has actually minted an id, otherwise
             // the sidebar would select a row that does not exist.
             if let remoteSessionId {
-                onCreated?(AcpSessionInfo(sessionId: remoteSessionId, cwd: workingFolder.isEmpty ? nil : workingFolder))
+                onCreated?(AcpSessionInfo(
+                    sessionId: remoteSessionId,
+                    cwd: workingFolder.isEmpty ? nil : workingFolder,
+                    initialTurnMetrics: metrics
+                ))
             }
         }
     }
@@ -1883,6 +2159,7 @@ final class NewThreadModel {
             let host = self.host
             Task { await ChatSessionClient.cancel(host: host, sessionId: chatId) }
         }
+        sendID = UUID()
         sendTask?.cancel()
         sendTask = nil
         pendingPermissions.clearAll()

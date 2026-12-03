@@ -228,6 +228,14 @@ public struct ChatView: View {
     /// Newest real usage record for the open thread, pushed by the sidecar's
     /// SSE stream.  Nil until the engine reports one.
     @State private var activeUsage: AcpSessionUsage?
+    @State private var turnMetrics: [String: AcpTurnMetrics] = [:]
+    @State private var latestTurnMetrics: AcpTurnMetrics?
+    @State private var runningModel: String?
+    @State private var handoffMode: ClutchHandoffMode?
+    @State private var showingQuickOpen = false
+    @State private var quickOpenQuery = ""
+    @State private var scrollingTranscript = false
+    @State private var nearTranscriptEnd = true
     @State private var activeContextControls: MuseContextControls?
     @State private var contextControlsRevision = UUID()
     @State private var draft: String = ""
@@ -591,12 +599,7 @@ public struct ChatView: View {
         let parents = toolParents
         model.history = codeLoaded.enumerated().map { index, entry in
             MacTranscriptModel.HistoryEntry(
-                id: MacTranscriptModel.stableIdentifier([
-                    entry.sessionId,
-                    entry.toolCallId ?? "entry",
-                    String(index),
-                    entry.at.map { String($0) } ?? "",
-                ]),
+                id: Self.historyRowID(entry, at: index),
                 text: entry.text,
                 at: entry.at.map { Date(timeIntervalSince1970: $0 / 1000) },
                 fromAgent: entry.kind != "user_message_chunk",
@@ -628,6 +631,15 @@ public struct ChatView: View {
             running: sending
         )
         return model
+    }
+
+    private static func historyRowID(_ entry: AcpHistoryEntry, at index: Int) -> String {
+        MacTranscriptModel.stableIdentifier([
+            entry.sessionId,
+            entry.toolCallId ?? "entry",
+            String(index),
+            entry.at.map { String($0) } ?? "",
+        ])
     }
 
     /// The rows the transcript shows.
@@ -827,6 +839,9 @@ public struct ChatView: View {
                 MacInspector(
                     plan: plan,
                     usage: activeUsage,
+                    lastTurn: latestTurnMetrics,
+                    changes: threadChanges,
+                    onShowChange: showTranscriptRow,
                     contextLabel: currentContextOccupancyLabel,
                     pendingApproval: pendingPermission,
                     onAnswer: { answerPermission($0) }
@@ -854,6 +869,23 @@ public struct ChatView: View {
                     .help("Export Transcript")
                     if isWorkspace {
                         Button {
+                            quickOpenQuery = ""
+                            showingQuickOpen = true
+                        } label: {
+                            Image(systemName: "text.magnifyingglass")
+                        }
+                        .accessibilityLabel("Quick Open Thread")
+                        .help("Quick Open Thread (⌘K)")
+                        .keyboardShortcut("k", modifiers: .command)
+                        Menu {
+                            Button("Continue With…") { handoffMode = .handoff }
+                            Button("Fork As New Thread…") { handoffMode = .fork }
+                        } label: {
+                            Image(systemName: "arrow.triangle.branch")
+                        }
+                        .accessibilityLabel("Conversation Actions")
+                        .disabled(sending || activeHost == nil || handoffEntries.isEmpty)
+                        Button {
                             filesBrowseRoot = nil
                             showingFiles = true
                         } label: {
@@ -863,7 +895,7 @@ public struct ChatView: View {
                         .help("Browse the files in the working folder")
                         .keyboardShortcut("f", modifiers: [.command, .option])
                         Button {
-                            withAnimation(reduceMotion ? nil : ClutchMotion.quick) { showingSidebar.toggle() }
+                            withAnimation(reduceMotion ? nil : .snappy) { showingSidebar.toggle() }
                         } label: {
                             Image(systemName: "sidebar.leading")
                         }
@@ -900,6 +932,29 @@ public struct ChatView: View {
         // threads until the app was quit and reopened.
         .task(id: "\(activeHost?.pairingKey ?? "unpaired")|\(engine.sidecarId)") {
             if isWorkspace { await loadSidebarSessions() }
+        }
+        .sheet(isPresented: $showingQuickOpen) {
+            quickOpenSheet
+        }
+        .sheet(item: $handoffMode) { mode in
+            if let host = activeHost {
+                ClutchThreadHandoffSheet(
+                    sourceHost: host,
+                    hosts: store?.hosts ?? [host],
+                    sourceEngine: engine.sidecarId,
+                    sourceFolder: previewSession?.cwd ?? codeCwd,
+                    entries: handoffEntries,
+                    mode: mode
+                ) { destination, engineID, session in
+                    openWindow(value: MacThreadWindowRequest(
+                        hostID: destination.id,
+                        engineID: engineID,
+                        sessionID: session.sessionId,
+                        cwd: session.cwd,
+                        title: session.title
+                    ))
+                }
+            }
         }
         .sheet(isPresented: $showingMuseSignIn) {
             if let host = activeHost {
@@ -990,6 +1045,85 @@ public struct ChatView: View {
         }
     }
 
+    private var quickOpenSheet: some View {
+        let matches = AcpSessionInfo.filtered(sidebarSessions, query: quickOpenQuery)
+        return VStack(alignment: .leading, spacing: ClutchSpacing.snug) {
+            Text("Open a Thread")
+                .font(ClutchFont.bodyStrong)
+            TextField("Search Loaded Threads", text: $quickOpenQuery)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    if let session = matches.first { openFromQuickSearch(session) }
+                }
+            if matches.isEmpty {
+                ContentUnavailableView.search(text: quickOpenQuery)
+            } else {
+                List(matches) { session in
+                    Button {
+                        openFromQuickSearch(session)
+                    } label: {
+                        VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                            Text(session.displayTitle)
+                            if let folder = session.cwd {
+                                Text(folder)
+                                    .font(ClutchFont.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listStyle(.plain)
+            }
+            Button("Cancel", role: .cancel) { showingQuickOpen = false }
+                .keyboardShortcut(.cancelAction)
+        }
+        .padding(ClutchSpacing.base)
+        .frame(minWidth: 440, idealWidth: 520, minHeight: 340, idealHeight: 420)
+    }
+
+    private func openFromQuickSearch(_ session: AcpSessionInfo) {
+        showingQuickOpen = false
+        selectSidebarSession(session)
+    }
+
+    private var handoffEntries: [ClutchHandoffMessage] {
+        let history = previewSession?.history ?? codeLoaded
+        return history.suffix(100).enumerated().compactMap { index, entry in
+            guard entry.isVisible else { return nil }
+            return ClutchHandoffMessage(id: String(index), role: entry.isUser ? "You" : "Assistant", text: entry.text)
+        }
+    }
+
+    private var threadChanges: [MacInspector.ThreadChange] {
+        guard showingInspector, !isPreviewingThread else { return [] }
+        var changes: [MacInspector.ThreadChange] = []
+        var seenPaths: Set<String> = []
+        for (index, entry) in codeLoaded.enumerated().reversed() where entry.isTool {
+            let details = TypedToolCard.make(name: entry.text, status: entry.toolStatus, input: entry.toolInput, output: entry.toolOutput)
+            guard details.kind == .fileEdit, let path = details.path, seenPaths.insert(path).inserted else { continue }
+            changes.append(MacInspector.ThreadChange(
+                id: Self.historyRowID(entry, at: index),
+                path: path
+            ))
+            if changes.count >= 24 { break }
+        }
+        return changes
+    }
+
+    private func showTranscriptRow(_ id: String) {
+        guard !isPreviewingThread else { return }
+        verbosity = .verbose
+        if let turn = derivedTranscript.turns.first(where: { $0.rowIDs.contains(id) }) {
+            collapsedTurns.remove(turn.id)
+        }
+        followLatest = false
+        findFocusId = id
+        findNonce += 1
+    }
+
     private var chatPane: some View {
         VStack(spacing: 0) {
             // Browsing another host or tool must not require starting a thread.
@@ -1043,6 +1177,17 @@ public struct ChatView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
+            }
+            if let host = activeHost, !isPreviewingThread {
+                ClutchExecutionSummary(
+                    host: host.name,
+                    engine: engineName(engine),
+                    model: runningModel ?? displayModel,
+                    status: sending ? "Running" : (selectedModel == nil ? nil : "Next Turn")
+                )
+                .padding(.horizontal, ClutchSpacing.base)
+                .padding(.top, ClutchSpacing.tight)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             MacChatInputBar(
                 draft: $draft,
@@ -1526,9 +1671,9 @@ public struct ChatView: View {
                         } label: {
                             pickerLabel(entryLabel: displayModel, symbol: "cpu")
                         }
-                        .accessibilityLabel(selectedModel.map { "Model: \($0)" } ?? "Model: engine default")
+                        .accessibilityLabel("Next Turn Model, \(displayModel)")
                         .menuIndicator(.hidden)
-                        .help(selectedModel ?? "Choose a model; the default keeps the engine's thread model")
+                        .help("Model changes apply to the next turn. The active turn keeps its request.")
                     }
 
                     if !engineEfforts.isEmpty {
@@ -1900,20 +2045,45 @@ public struct ChatView: View {
                                 ForEach(ledger) { item in
                                     switch item {
                                     case .header(let turn):
-                                        MacTurnHeader(
-                                            turn: turn,
-                                            isCollapsed: collapsedTurns.contains(turn.id),
-                                            onToggle: { toggleTurn(turn.id) }
-                                        )
+                                        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+                                            MacTurnHeader(
+                                                turn: turn,
+                                                isCollapsed: collapsedTurns.contains(turn.id),
+                                                onToggle: { toggleTurn(turn.id) }
+                                            )
+                                            if !collapsedTurns.contains(turn.id),
+                                               let firstRowID = turn.rowIDs.first,
+                                               let metrics = turnMetrics[firstRowID] {
+                                                ClutchTurnMetricsDisclosure(metrics: metrics)
+                                            }
+                                        }
                                     case .row(let row):
                                         MacChatRow(row: row, isMatch: showFind && !findText.isEmpty && row.text.lowercased().contains(findText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()))
                                             .id(row.id)
                                     }
                                 }
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, ClutchSpacing.cozy)
+                            .padding(.vertical, ClutchSpacing.snug)
+                            .frame(maxWidth: ClutchMetric.readableWidth)
+                            .frame(maxWidth: .infinity)
                             Color.clear.frame(height: 1).id("transcript-end")
+                        }
+                        .modifier(MacTranscriptScrollObserver(
+                            scrolling: $scrollingTranscript,
+                            nearEnd: $nearTranscriptEnd,
+                            followLatest: $followLatest
+                        ))
+                        .overlay(alignment: .bottomTrailing) {
+                            if !followLatest {
+                                Button("Jump To Latest", systemImage: "arrow.down") {
+                                    followLatest = true
+                                    proxy.scrollTo("transcript-end", anchor: .bottom)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .padding(ClutchSpacing.cozy)
+                                .accessibilityIdentifier("clutch-transcript-jump-latest")
+                            }
                         }
                         .contextMenu {
                             Toggle("Follow Latest Activity", isOn: $followLatest)
@@ -1922,13 +2092,19 @@ public struct ChatView: View {
                             if followLatest { proxy.scrollTo("transcript-end", anchor: .bottom) }
                         }
                         .onChange(of: liveTools) {
-                            if followLatest { proxy.scrollTo("transcript-end", anchor: .bottom) }
+                            if followLatest && !scrollingTranscript { proxy.scrollTo("transcript-end", anchor: .bottom) }
+                        }
+                        .onChange(of: streamingText.utf8.count / 120) {
+                            if followLatest && !scrollingTranscript { proxy.scrollTo("transcript-end", anchor: .bottom) }
                         }
                         .onChange(of: codeLoaded) {
                             if followLatest { proxy.scrollTo("transcript-end", anchor: .bottom) }
                         }
                         .onChange(of: findNonce) {
-                            if let focus = findFocusId { proxy.scrollTo(focus, anchor: .center) }
+                            if let focus = findFocusId {
+                                followLatest = false
+                                proxy.scrollTo(focus, anchor: .center)
+                            }
                         }
                         .onAppear {
                             if let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
@@ -2614,6 +2790,10 @@ public struct ChatView: View {
         steeringSupported = false
         liveTurn = ChatTurnBuffer()
         activeUsage = nil
+        turnMetrics.removeAll()
+        latestTurnMetrics = nil
+        runningModel = nil
+        followLatest = true
         thoughtLine = nil
         sendError = nil
     }
@@ -2660,10 +2840,14 @@ public struct ChatView: View {
                     return
                 }
                 didConsumeInitialThreadRequest = true
-                if let requestedEngine = ChatEngine(rawValue: request.engineID), offeredEngines.contains(requestedEngine) {
-                    engine = requestedEngine
-                    await loadCatalog(expectedGeneration: generation, for: requestedEngine)
+                guard let requestedEngine = ChatEngine(rawValue: request.engineID),
+                      offeredEngines.contains(requestedEngine) else {
+                    phase = .failed("The requested engine is unavailable on \(host.name).")
+                    return
                 }
+                engine = requestedEngine
+                await loadCatalog(expectedGeneration: generation, for: requestedEngine)
+                guard turnGeneration == generation, activeHost?.id == host.id else { return }
                 codeCwd = request.cwd
                 phase = .ready
                 if let sessionID = request.sessionID {
@@ -2856,7 +3040,7 @@ public struct ChatView: View {
             do {
                 try await ChatSessionClient.steer(host: host, sessionId: chatId, text: text)
                 guard generation == turnGeneration, sending else { return }
-                retainTurnOutput(finishing: false)
+                retainTurnOutput(finishing: false, includeInHandoff: false)
                 if isWorkspace {
                     codeLoaded.append(AcpHistoryEntry(sessionId: "local", kind: "user_message_chunk", text: text))
                 } else {
@@ -2909,16 +3093,24 @@ public struct ChatView: View {
         turnGeneration = UUID()
         let generation = turnGeneration
         plan = []
-        if isWorkspace {
-            codePending.append(LocalPrompt(text: prompt, at: Date()))
-        } else {
-            localPrompts.append(LocalPrompt(text: prompt, at: Date()))
-            MacChatStore.savePrompts(localPrompts)
-        }
+        let localPrompt = LocalPrompt(text: prompt, at: Date())
         let currentTurnHistoryStartIndex = codeLoaded.count
+        let reportRowID: String
+        if isWorkspace {
+            codePending.append(localPrompt)
+            reportRowID = Self.historyRowID(Self.localHistory(for: localPrompt), at: currentTurnHistoryStartIndex)
+        } else {
+            localPrompts.append(localPrompt)
+            MacChatStore.savePrompts(localPrompts)
+            reportRowID = localPrompt.id.uuidString
+        }
+        let requestedModel = queued?.model ?? selectedModel ?? ""
+        runningModel = requestedModel.isEmpty
+            ? (activeUsage?.model ?? "Engine Default")
+            : (engineModels.first(where: { $0.id == requestedModel })?.displayLabel ?? requestedModel)
         let client = ChatSessionClient(
             host: host,
-            model: queued?.model ?? selectedModel ?? "",
+            model: requestedModel,
             sessionId: isWorkspace ? codeChatId : sessionId,
             relayReceiverUid: deviceUid,
             // The engine always rides along: without it the sidecar routes
@@ -2988,7 +3180,7 @@ public struct ChatView: View {
                         } else {
                             sessionId = id
                         }
-                        retainTurnOutput()
+                        retainTurnOutput(includeInHandoff: stop == "endTurn" || stop == "end_turn")
                         TurnNotifier.turnFinished(threadTitle: isWorkspace ? (sidebarSessions.first(where: { $0.sessionId == codeRemoteId })?.displayTitle ?? engine.label) : (selectedModel ?? engine.label))
                         if stop != "endTurn" && stop != "end_turn" && stop != "cancelled" {
                             sendError = "Turn ended: \(stop)"
@@ -3001,6 +3193,9 @@ public struct ChatView: View {
                             queuePaused = true
                         }
                         return
+                    case .turnMetrics(let report):
+                        latestTurnMetrics = report
+                        turnMetrics[reportRowID] = report
                     case .usage(let usage):
                         activeUsage = usage
                         if engine == .muse, var controls = activeContextControls {
@@ -3014,7 +3209,7 @@ public struct ChatView: View {
                             sidebarSessions[index].provider = usage.provider ?? sidebarSessions[index].provider
                         }
                     case .failed(let message):
-                        retainTurnOutput()
+                        retainTurnOutput(includeInHandoff: false)
                         queuePaused = true
                         sendError = message
                         ErrorReporting.turnFailed(engine: engine.sidecarId, message: message)
@@ -3023,13 +3218,13 @@ public struct ChatView: View {
                     }
                 }
                 guard !Task.isCancelled, turnGeneration == generation else { return }
-                retainTurnOutput()
+                retainTurnOutput(includeInHandoff: false)
                 queuePaused = true
                 sendError = "The connection closed before a completion update arrived."
                 ErrorReporting.turnTransportFailed(engine: engine.sidecarId, reason: "stream-closed-before-completion")
             } catch {
                 guard !Task.isCancelled, turnGeneration == generation else { return }
-                retainTurnOutput()
+                retainTurnOutput(includeInHandoff: false)
                 queuePaused = true
                 sendError = error.localizedDescription
                 ErrorReporting.turnTransportFailed(engine: engine.sidecarId, error: error)
@@ -3037,7 +3232,16 @@ public struct ChatView: View {
         }
     }
 
-    private func retainTurnOutput(finishing: Bool = true) {
+    private static func localHistory(for prompt: LocalPrompt) -> AcpHistoryEntry {
+        AcpHistoryEntry(
+            sessionId: "local",
+            kind: "user_message_chunk",
+            text: prompt.text,
+            at: prompt.at.timeIntervalSince1970 * 1_000
+        )
+    }
+
+    private func retainTurnOutput(finishing: Bool = true, includeInHandoff: Bool = true) {
         if finishing {
             runningSessionRegistry.release(owner: runningRegistryOwner)
         }
@@ -3049,9 +3253,7 @@ public struct ChatView: View {
             output = liveTurn.drain()
         }
         if isWorkspace {
-            codeLoaded += codePending.map {
-                AcpHistoryEntry(sessionId: "local", kind: "user_message_chunk", text: $0.text)
-            }
+            codeLoaded += codePending.map(Self.localHistory(for:))
             codePending = []
             for tool in output.tools {
                 // The relation and the input travel with the call, so a turn
@@ -3063,11 +3265,16 @@ public struct ChatView: View {
                     toolCallId: tool.id,
                     toolStatus: tool.status,
                     parentToolCallId: tool.parentId,
-                    toolInput: tool.input
+                    toolInput: tool.input,
+                    toolOutput: tool.output
                 ))
             }
             if !output.text.isEmpty {
-                codeLoaded.append(AcpHistoryEntry(sessionId: "local", kind: "agent_message_chunk", text: output.text))
+                codeLoaded.append(AcpHistoryEntry(
+                    sessionId: "local",
+                    kind: includeInHandoff ? "agent_message_chunk" : "agent_partial_message_chunk",
+                    text: output.text
+                ))
             }
         } else if !output.text.isEmpty {
             agentBubbles.append(ThreadBubble(id: "local-\(turnGeneration)", senderUid: "agent", text: output.text, sentAt: Date().timeIntervalSince1970 * 1000, kind: "text"))
@@ -3075,6 +3282,7 @@ public struct ChatView: View {
         if finishing {
             sending = false
             steering = false
+            runningModel = nil
             turnGeneration = UUID()
             thoughtLine = nil
             pendingPermissions.clearAll()
@@ -3169,7 +3377,7 @@ public struct ChatView: View {
         }
         sendTask?.cancel()
         sendTask = nil
-        retainTurnOutput()
+        retainTurnOutput(includeInHandoff: false)
         turnGeneration = UUID()
         // A stopped turn cannot answer a question any more, so the card goes
         // with it rather than sitting there inviting an answer that lands
@@ -3695,17 +3903,16 @@ struct MacChatRow: View {
     private var liveRow: some View {
         HStack(alignment: .bottom, spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
-                ClutchMarkdownText(text: row.text, font: .system(size: 13))
+                ClutchMarkdownText(text: row.text, font: ClutchFont.body)
                 if row.text == "Working…" {
                     ProgressView()
                         .scaleEffect(0.6)
                         .frame(width: 16, height: 8, alignment: .leading)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: 12))
-            Spacer(minLength: 48)
+            .padding(.horizontal, ClutchSpacing.base)
+            .padding(.vertical, ClutchSpacing.snug)
+            Spacer(minLength: ClutchSpacing.base)
         }
     }
 
@@ -3731,17 +3938,15 @@ struct MacChatRow: View {
                 copyButton
             }
             VStack(alignment: row.fromAgent ? .leading : .trailing, spacing: 3) {
-                ClutchMarkdownText(text: row.text, font: .system(size: 13))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                ClutchMarkdownText(text: row.text, font: ClutchFont.body)
+                    .padding(.horizontal, ClutchSpacing.base)
+                    .padding(.vertical, ClutchSpacing.snug)
                     .background(
-                        row.fromAgent
-                            ? Color.clutchSecondaryBackground
-                            : Color.accentColor.opacity(0.15),
-                        in: RoundedRectangle(cornerRadius: 12)
+                        row.fromAgent ? Color.clear : ClutchColor.accentWash,
+                        in: RoundedRectangle(cornerRadius: ClutchRadius.bubble)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: ClutchRadius.bubble)
                             .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: 2)
                     )
                 HStack(spacing: 6) {
@@ -3899,6 +4104,34 @@ enum MacChatStore {
         let capped = Array(prompts.suffix(cap))
         if let data = try? JSONEncoder().encode(capped) {
             UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}
+
+private struct MacTranscriptScrollObserver: ViewModifier {
+    @Binding var scrolling: Bool
+    @Binding var nearEnd: Bool
+    @Binding var followLatest: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting || phase == .decelerating || phase == .tracking {
+                        scrolling = true
+                    } else if phase == .idle, scrolling {
+                        scrolling = false
+                        followLatest = nearEnd
+                    }
+                }
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.visibleRect.maxY + 36 >= geometry.contentSize.height
+                } action: { _, isNearEnd in
+                    nearEnd = isNearEnd
+                    if scrolling { followLatest = isNearEnd }
+                }
+        } else {
+            content
         }
     }
 }

@@ -39,6 +39,7 @@ struct ThreadProject: Codable, Identifiable, Equatable, Sendable {
     let id: UUID
     var name: String
     var threads: [ProjectThread] = []
+    var pinned: Bool? = nil
 }
 
 /// The local device can organize references from several hosts without
@@ -92,6 +93,16 @@ final class ThreadProjectStore {
         guard let i = projects.firstIndex(where: { $0.id == projectID }) else { return false }
         var next = projects
         next[i].threads.removeAll { $0.id == threadID }
+        return save(next)
+    }
+
+    var pinnedProjects: [ThreadProject] { projects.filter { $0.pinned == true } }
+
+    @discardableResult
+    func togglePin(_ projectID: UUID) -> Bool {
+        guard let i = projects.firstIndex(where: { $0.id == projectID }) else { return false }
+        var next = projects
+        next[i].pinned = next[i].pinned == true ? nil : true
         return save(next)
     }
 

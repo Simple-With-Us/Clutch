@@ -14,8 +14,12 @@ struct RootView: View {
     /// cannot be reached gets a card over the app instead of an empty
     /// screen, which is what the web canvas used to draw for it.
     @State private var gate: HostGateState = .ready
+    @State private var gateTarget: WorkspaceHostIdentity?
+    @State private var gateRequest = 0
+    @State private var unavailableThreadLink = false
     @State private var isShowingHosts = false
     @State private var isShowingProjects = false
+    @State private var initialProject: UUID?
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -43,10 +47,10 @@ struct RootView: View {
                     // The statuses and the gate are read separately: the
                     // probe of the web origin can take seconds, and the gate
                     // must not wait for it.
-                    .task(id: host.pairingKey) {
+                    .task(id: WorkspaceHostIdentity(host)) {
                         await store.refreshStatuses()
                     }
-                    .task(id: host.pairingKey) {
+                    .task(id: WorkspaceHostIdentity(host)) {
                         await checkGate(host)
                     }
                     .onChange(of: scenePhase) { _, phase in
@@ -55,15 +59,26 @@ struct RootView: View {
                         // read again when it comes forward.
                         guard phase == .active else { return }
                         Task {
-                            await store.refreshStatuses()
+                            async let statuses: Void = store.refreshStatuses()
                             await checkGate(host)
+                            await statuses
                         }
                     }
                 #else
                 // The phone has no tab bar: one surface, one detail.  The
                 // Host console and Fleet Recall live in Hosts and Settings,
                 // reachable from the home list's gear.
-                gated(SessionsView(host: host, onShowProjects: { isShowingProjects = true }), host: host)
+                gated(
+                    SessionsView(
+                        host: host,
+                        onShowProjects: { showProjects() },
+                        onOpenProject: { showProjects($0) },
+                        hostStatus: gateTarget == WorkspaceHostIdentity(host) && gate.isReady ? .online : .unknown,
+                        onCheckHost: { Task { await checkGate(host) } }
+                    )
+                    .id(WorkspaceHostIdentity(host)),
+                    host: host
+                )
                     .sheet(isPresented: $isShowingHosts) {
                         HostsSheet(store: store)
                     }
@@ -72,17 +87,18 @@ struct RootView: View {
                         // nothing reads it on this platform.
                         selectedTab = HostTabs.clamp(selectedTab, for: host)
                     }
-                    .task(id: host.pairingKey) {
+                    .task(id: WorkspaceHostIdentity(host)) {
                         await store.refreshStatuses()
                     }
-                    .task(id: host.pairingKey) {
+                    .task(id: WorkspaceHostIdentity(host)) {
                         await checkGate(host)
                     }
                     .onChange(of: scenePhase) { _, phase in
                         guard phase == .active else { return }
                         Task {
-                            await store.refreshStatuses()
+                            async let statuses: Void = store.refreshStatuses()
                             await checkGate(host)
+                            await statuses
                         }
                         // The engines may have worked while the app was
                         // away, so the island and the Lock Screen count are
@@ -97,14 +113,22 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $isShowingProjects) {
-            ThreadProjectsView(hosts: store)
+            ThreadProjectsView(hosts: store, initialProject: initialProject)
+        }
+        .alert("Thread Host Not Paired", isPresented: $unavailableThreadLink) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Pair the host that owns this thread to open it here.")
         }
         .onOpenURL { url in
             if let link = ThreadLink.parse(url) {
                 // A link that names a thread opens that thread, and the host
                 // it belongs to when the link names one.
-                if let hostId = link.hostId,
-                   let host = store.hosts.first(where: { $0.id == hostId }) {
+                if let hostId = link.hostId {
+                    guard let host = store.hosts.first(where: { $0.id == hostId }) else {
+                        unavailableThreadLink = true
+                        return
+                    }
                     store.activate(host)
                 }
                 ThreadLinkRouter.shared.request(link)
@@ -191,7 +215,9 @@ struct RootView: View {
     private func gated<Content: View>(_ content: Content, host: ClutchHost) -> some View {
         ZStack {
             content
-            if !gate.isReady {
+                .allowsHitTesting(gateTarget != WorkspaceHostIdentity(host) || gate.isReady)
+                .accessibilityHidden(gateTarget == WorkspaceHostIdentity(host) && !gate.isReady)
+            if gateTarget == WorkspaceHostIdentity(host), !gate.isReady {
                 HostGateView(
                     host: host,
                     store: store,
@@ -210,11 +236,16 @@ struct RootView: View {
     }
 
     private var projectsButton: some View {
-        Button { isShowingProjects = true } label: {
+        Button { showProjects() } label: {
             Label("Projects", systemImage: "folder.badge.plus")
         }
         .accessibilityLabel("Projects")
         .accessibilityIdentifier("clutch-projects")
+    }
+
+    private func showProjects(_ project: UUID? = nil) {
+        initialProject = project
+        isShowingProjects = true
     }
 
     /// Asks the sidecar whether it will talk to this device.
@@ -223,10 +254,29 @@ struct RootView: View {
     /// unreachable and then came back, or was paired afresh, opens on its own.
     @MainActor
     private func checkGate(_ host: ClutchHost) async {
+        let target = WorkspaceHostIdentity(host)
+        guard store.activeHost.map(WorkspaceHostIdentity.init) == target else { return }
+        gateRequest += 1
+        let request = gateRequest
         let state = await HostGate.check(host: host)
         // A check that was cancelled, or that belongs to a host the owner has
         // since left, must not answer for the host on screen.
-        guard !Task.isCancelled, store.activeHost?.id == host.id else { return }
+        guard !Task.isCancelled, request == gateRequest,
+              store.activeHost.map(WorkspaceHostIdentity.init) == target else { return }
+        gateTarget = target
         gate = state
+    }
+}
+
+/// Fingerprint of the host target a workspace and health request were built for.
+struct WorkspaceHostIdentity: Hashable {
+    private let pairingKey: String
+    private let chatPort: Int
+    private let kind: HostKind
+
+    init(_ host: ClutchHost) {
+        pairingKey = host.pairingKey
+        chatPort = host.chatPort
+        kind = host.kind
     }
 }

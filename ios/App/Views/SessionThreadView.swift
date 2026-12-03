@@ -25,6 +25,8 @@ struct ThreadBubbleItem: Identifiable, Equatable {
     var toolInput: String? = nil
     /// What the tool answered, as the engine wrote it.
     var toolOutput: String? = nil
+    var recordedAt: Date? = nil
+    var toolResultAt: Date? = nil
 }
 
 @MainActor
@@ -57,6 +59,7 @@ final class SessionThreadModel {
 
     var phase: Phase = .idle
     var bubbles: [ThreadBubbleItem] = []
+    private(set) var committedMessageIDs: Set<String> = []
     /// The next message being composed.  Changes are kept behind a short
     /// debounce, so leaving the thread or relaunching the app finds the
     /// words still there without table work on every keystroke; clearing
@@ -100,6 +103,10 @@ final class SessionThreadModel {
         DraftStore.save(draft, hostId: host.id, sessionId: session.sessionId, in: draftDirectory, generation: draftSaveGeneration)
     }
     var isSending = false
+    var activeReplyId: String?
+    var runStartedAt: Date?
+    private(set) var turnMetrics: [String: AcpTurnMetrics] = [:]
+    private(set) var latestTurnMetrics: AcpTurnMetrics?
     var thoughtLine: String?
     var sendError: String?
     /// The engine's execution plan, as it last reported it.
@@ -201,6 +208,7 @@ final class SessionThreadModel {
         self.engine = engine
         self.remoteSessionId = session.sessionId
         self.cwd = session.cwd
+        self.latestUsage = session.usage
         self.draftDirectory = draftDirectory
         self.draft = DraftStore.draft(hostId: host.id, sessionId: session.sessionId, in: draftDirectory)
     }
@@ -215,16 +223,16 @@ final class SessionThreadModel {
         catalog?.descriptor(engine)?.effortLevels ?? []
     }
 
-    /// What the model picker shows: the picked model, or the engine itself.
-    /// Naming a model here would claim the thread runs it, and an untouched
-    /// thread keeps whatever model it was created with — which the client
-    /// does not know.
+    /// A requested override takes precedence in the picker. The details retain the last reported model.
     var pickerLabel: String {
         if let modelId {
             return catalog?.model(engineId: engine, modelId: modelId)?.displayLabel ?? modelId
         }
-        return engineLabel
+        return reportedModel ?? "Session Model"
     }
+
+    var reportedModel: String? { latestTurnMetrics?.model ?? latestUsage?.model ?? session.model }
+    var reportedProvider: String? { latestTurnMetrics?.provider ?? latestUsage?.provider ?? session.provider }
 
     /// Load the catalog so the pickers can show what this host really
     /// offers.  A failure is not fatal: the thread still works, the pickers
@@ -262,6 +270,15 @@ final class SessionThreadModel {
             cwd = loaded.cwd
             remoteSessionId = loaded.remoteSessionId
             bubbles = Self.bubbles(from: loaded.history)
+            committedMessageIDs = Set(bubbles.filter { $0.role != .tool }.map(\.id))
+            turnMetrics = turnMetrics.filter { committedMessageIDs.contains($0.key) }
+            if let report = session.initialTurnMetrics {
+                let prompts = bubbles.filter { $0.role == .user }
+                if prompts.count == 1, let first = prompts.first {
+                    turnMetrics[first.id] = report
+                    if latestTurnMetrics == nil { latestTurnMetrics = report }
+                }
+            }
             if let carriedControls = loaded.contextControls { contextControls = carriedControls }
             historyCount = loaded.history.count
             // The plan is a state, not a line of the transcript: the last
@@ -278,17 +295,21 @@ final class SessionThreadModel {
         }
     }
 
-    func send() {
-        let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    func send() { send(queuedText: nil) }
+
+    private func send(queuedText: String?) {
+        let prompt = queuedText ?? draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, !isSending, phase == .ready else { return }
-        draft = ""
+        if queuedText == nil { draft = "" }
         sendError = nil
         isSending = true
+        runStartedAt = .now
         thoughtLine = nil
         // The capabilities belong to the turn that reported them, so a new
         // turn starts without steering until the sidecar says otherwise.
         supportsSteering = false
-        bubbles.append(ThreadBubbleItem(id: UUID().uuidString, role: .user, text: prompt))
+        let promptId = UUID().uuidString
+        bubbles.append(ThreadBubbleItem(id: promptId, role: .user, text: prompt, recordedAt: runStartedAt))
         TurnActivity.shared.runStarted(hostId: host.id, engine: engine, sessionId: session.sessionId, title: session.displayTitle)
 
         // relayReceiverUid is empty: an unpaired CometChat thread has no sink
@@ -305,15 +326,17 @@ final class SessionThreadModel {
             effort: effort,
             museOptions: engine == "muse" ? MuseLaunchPreferences.options(for: host) : nil,
             contextPolicy: engine == "muse" ? MuseContextPreferences.policy(for: host) : nil,
-            images: attachments
+            images: queuedText == nil ? attachments : []
         )
-        attachments = []
+        if queuedText == nil { attachments = [] }
         let replyId = UUID().uuidString
+        activeReplyId = replyId
         var reply = ""
         var didFinish = false
         sendTask = Task {
             do {
                 for try await event in client.stream(prompt: prompt) {
+                    guard !Task.isCancelled else { return }
                     switch event {
                     case .capabilities(let steering):
                         supportsSteering = steering
@@ -366,7 +389,11 @@ final class SessionThreadModel {
                         )
                     case .plan(let entries):
                         plan = entries
-                    case .done(_, _, let remote):
+                    case .done(let stopReason, _, let remote):
+                        if stopReason != "cancelled" {
+                            committedMessageIDs.insert(promptId)
+                            if !reply.isEmpty { committedMessageIDs.insert(replyId) }
+                        }
                         if let remote { remoteSessionId = remote }
                         pendingPermissions.clearAll()
                         TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
@@ -374,6 +401,9 @@ final class SessionThreadModel {
                         turnTick += 1
                         TurnNotifier.turnFinished(threadTitle: session.displayTitle)
                         didFinish = true
+                    case .turnMetrics(let metrics):
+                        latestTurnMetrics = metrics
+                        if let lastId = bubbles.last?.id { turnMetrics[lastId] = metrics }
                     case .usage(let usage):
                         latestUsage = usage
                     case .contextControls(let controls):
@@ -391,23 +421,23 @@ final class SessionThreadModel {
             } catch {
                 // A stopped turn is not a failure: the owner asked for it,
                 // so the surface says nothing about it.
-                if !Task.isCancelled {
-                    sendError = error.localizedDescription
-                    ErrorReporting.turnTransportFailed(engine: engine, error: error)
-                }
+                guard !Task.isCancelled else { return }
+                sendError = error.localizedDescription
+                ErrorReporting.turnTransportFailed(engine: engine, error: error)
                 TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
                 TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
             }
+            guard !Task.isCancelled else { return }
             if !reply.isEmpty { upsert(replyId, text: reply) }
             thoughtLine = nil
+            clearActiveRun()
             isSending = false
             // A prompt held back while the turn ran goes out now: the turn
             // has ended, so sending again is allowed and the queue cannot
             // chain inside the stream loop.
             if didFinish, let queued = queuedPrompt, phase == .ready {
                 queuedPrompt = nil
-                draft = queued
-                send()
+                send(queuedText: queued)
             }
         }
     }
@@ -535,7 +565,13 @@ final class SessionThreadModel {
         TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
         TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
         turnTick += 1
+        clearActiveRun()
         isSending = false
+    }
+
+    private func clearActiveRun() {
+        runStartedAt = nil
+        activeReplyId = nil
     }
 
     /// Tool updates rewrite the card minted for that call, so a long-running
@@ -575,7 +611,7 @@ final class SessionThreadModel {
         if let index = bubbles.firstIndex(where: { $0.id == id }) {
             bubbles[index].text = text
         } else {
-            bubbles.append(ThreadBubbleItem(id: id, role: .assistant, text: text))
+            bubbles.append(ThreadBubbleItem(id: id, role: .assistant, text: text, recordedAt: .now))
         }
     }
 
@@ -616,24 +652,27 @@ final class SessionThreadModel {
     /// A tool card keeps the call it ran under and what it was asked, so a
     /// reloaded thread shows the same tree the live turn did.
     static func bubbles(from history: [AcpHistoryEntry]) -> [ThreadBubbleItem] {
-        history.compactMap { entry in
+        history.enumerated().compactMap { index, entry in
             if entry.isTool {
                 return ThreadBubbleItem(
-                    id: "tool-\(entry.toolCallId ?? entry.text)-\(entry.text.hashValue)",
+                    id: "history-\(index)-tool-\(entry.toolCallId ?? entry.text)",
                     role: .tool,
                     text: entry.text,
                     toolStatus: entry.toolStatus ?? "completed",
                     toolParentId: entry.parentToolCallId,
                     toolCallId: entry.toolCallId,
                     toolInput: entry.toolInput,
-                    toolOutput: entry.toolOutput
+                    toolOutput: entry.toolOutput,
+                    recordedAt: entry.recordedDate,
+                    toolResultAt: entry.recordedToolResultDate
                 )
             }
             guard entry.isVisible else { return nil }
             return ThreadBubbleItem(
-                id: "\(entry.sessionId)-\(entry.kind)-\(entry.text.hashValue)",
+                id: "history-\(index)-\(entry.sessionId)-\(entry.kind)",
                 role: entry.isUser ? .user : .assistant,
-                text: entry.text
+                text: entry.text,
+                recordedAt: entry.recordedDate
             )
         }
     }
@@ -660,8 +699,10 @@ public struct SessionThreadView: View {
     @State private var model: SessionThreadModel
     @State private var showFind = DebugLaunch.showsFind
     @State private var findText = DebugLaunch.findText ?? ""
-    /// Which match the find arrows are on, an index into `matchOrder`.
-    @State private var findSelection = 0
+    /// Keep the selected result by identity while a turn streams.
+    @State private var selectedMatch: String?
+    @FocusState private var findFocused: Bool
+    @FocusState private var composerFocused: Bool
     /// Whether the transcript should chase the stream.  It turns off the
     /// moment the user scrolls up to read, and the jump-to-latest pill
     /// turns it back on.
@@ -682,6 +723,9 @@ public struct SessionThreadView: View {
     /// Whether a drag is hovering the composer.
     @State private var isDropTargeted = false
     @State private var showMuseSignIn = false
+    @State private var handoffMode: ClutchHandoffMode = .handoff
+    @State private var showsHandoff = false
+    @State private var destination: ThreadHandoffDestination?
     /// Whether the user asked for reduced motion.  The scroll to the latest
     /// turn is the one animation here, and it is skipped when it is on.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -695,7 +739,6 @@ public struct SessionThreadView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            modelBar
             // The plan is the cockpit's header, not a strip under the
             // transcript: "what is it doing now" is the first question a
             // supervisor asks, so it stays pinned above the reading pane.
@@ -711,6 +754,9 @@ public struct SessionThreadView: View {
             }
             transcript
             Divider()
+            if let started = model.runStartedAt {
+                activeRun(started: started)
+            }
             // The approval sits directly above the composer, so the question
             // the engine is asking is answered where the next turn is
             // written — and it can never scroll out of the conversation.
@@ -747,6 +793,7 @@ public struct SessionThreadView: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
             }
+            modelBar
             composer
         }
         .navigationTitle(session.displayTitle)
@@ -756,13 +803,24 @@ public struct SessionThreadView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    showFind.toggle()
-                    if !showFind { findText = "" }
+                    if showFind { closeFind() } else { openFind() }
                 } label: {
                     Image(systemName: "magnifyingglass")
                 }
                 .accessibilityLabel(showFind ? "Hide Find" : "Find In Thread")
                 if !model.bubbles.isEmpty {
+                    Menu {
+                        Button("Continue With…", systemImage: "arrow.right.circle") {
+                            reviewHandoff(.handoff)
+                        }
+                        Button("Fork Thread…", systemImage: "arrow.triangle.branch") {
+                            reviewHandoff(.fork)
+                        }
+                    } label: {
+                        Label("Continue Or Fork", systemImage: "ellipsis")
+                            .labelStyle(.iconOnly)
+                    }
+                    .disabled(model.isSending || model.phase != .ready || model.committedMessageIDs.isEmpty)
                     ShareLink(item: exportMarkdown) {
                         Image(systemName: "square.and.arrow.up")
                     }
@@ -771,6 +829,24 @@ public struct SessionThreadView: View {
             }
         }
         .task { await model.load() }
+        .sheet(isPresented: $showsHandoff) {
+            ClutchThreadHandoffSheet(
+                sourceHost: host,
+                hosts: HostStore.shared.hosts,
+                sourceEngine: engine,
+                sourceFolder: session.cwd,
+                entries: handoffEntries,
+                mode: handoffMode
+            ) { destinationHost, destinationEngine, destinationSession in
+                showsHandoff = false
+                destination = ThreadHandoffDestination(
+                    host: destinationHost, engine: destinationEngine, session: destinationSession
+                )
+            }
+        }
+        .navigationDestination(item: $destination) { target in
+            SessionThreadView(host: target.host, session: target.session, engine: target.engine)
+        }
         .sheet(isPresented: $showMuseSignIn) {
             EngineSignInView(host: host) { Task { await model.load() } }
         }
@@ -783,165 +859,206 @@ public struct SessionThreadView: View {
             model.pendingRestore = nil
             applyRestore(pending)
         }
-        .onDisappear { model.flushDraft() }
+        .onDisappear {
+            model.flushDraft()
+            scrollTask?.cancel()
+            scrollTask = nil
+        }
         // Haptics keyed on counters so each event lands once.
         .sensoryFeedback(.success, trigger: model.turnTick)
         .sensoryFeedback(.warning, trigger: model.permissionTick)
         .sensoryFeedback(.error, trigger: model.sendError)
     }
 
-    /// The model and effort pickers, straight from the host's catalog.
-    ///
-    /// This is the web canvas's model picker, reduced to what a phone can
-    /// show: the engine's own models and the effort levels it accepts, so
-    /// a new provider model appears here without an app release.
     private var modelBar: some View {
-        HStack(spacing: 8) {
-            Menu {
-                if model.models.isEmpty {
-                    Text("No Models Advertised")
-                } else {
-                    ForEach(model.models) { entry in
-                        Button {
-                            model.modelId = entry.id
-                        } label: {
-                            if entry.id == model.modelId {
-                                Label(entry.displayLabel, systemImage: "checkmark")
-                            } else {
-                                Text(entry.displayLabel)
-                            }
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "cpu")
-                        .font(ClutchFont.micro)
-                    // What the engine will run: the picked model, or the
-                    // catalog's first row, which is only shown — an
-                    // untouched thread keeps the model it was created with.
-                    Text(model.pickerLabel)
-                        .font(ClutchFont.captionStrong)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(ClutchFont.microStrong)
-                }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: ClutchSpacing.snug) {
+                routeLabel
+                Spacer(minLength: ClutchSpacing.tight)
+                modelMenu
+                runDetails
             }
-            .disabled(model.models.isEmpty)
-
-            if !model.effortLevels.isEmpty {
-                Menu {
-                    ForEach(model.effortLevels, id: \.self) { level in
-                        Button {
-                            model.effort = level
-                        } label: {
-                            if level == model.effort {
-                                Label(level.capitalized, systemImage: "checkmark")
-                            } else {
-                                Text(level.capitalized)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "gauge.with.dots.needle.50percent")
-                            .font(ClutchFont.micro)
-                        Text((model.effort ?? "default").capitalized)
-                            .font(ClutchFont.captionStrong)
-                        Image(systemName: "chevron.down")
-                            .font(ClutchFont.microStrong)
-                    }
+            VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+                routeLabel
+                HStack(spacing: ClutchSpacing.snug) {
+                    modelMenu
+                    runDetails
                 }
-            }
-
-            Spacer(minLength: 0)
-
-            if let note = model.catalog?.descriptor(model.engine)?.note {
-                Image(systemName: "info.circle")
-                    .font(ClutchFont.micro)
-                    .foregroundStyle(.secondary)
-                    .help(note)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.clutchSecondaryBackground.opacity(0.6))
+        .font(.caption)
+        .padding(.horizontal, ClutchSpacing.base)
+        .padding(.vertical, ClutchSpacing.tight)
+        .background(Color.clutchSecondaryBackground)
         .task { await model.loadCatalog() }
     }
 
-    /// The find bar with navigation: matches are counted in thread order and
-    /// the arrows walk them, so "1 match" is a place, not a dead end.
+    private var routeLabel: some View {
+        Label("\(host.name) · \(model.engineLabel)", systemImage: "desktopcomputer")
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var modelMenu: some View {
+        Menu {
+            Picker("Model For Next Turn", selection: $model.modelId) {
+                Text("Keep Session Model").tag(nil as String?)
+                ForEach(model.models) { entry in
+                    Text(entry.displayLabel).tag(Optional(entry.id))
+                }
+            }
+            if !model.effortLevels.isEmpty {
+                Picker("Reasoning Effort", selection: $model.effort) {
+                    Text("Keep Session Effort").tag(nil as String?)
+                    ForEach(model.effortLevels, id: \.self) { level in
+                        Text(level.capitalized).tag(Optional(level))
+                    }
+                }
+            }
+        } label: {
+            Label(model.pickerLabel, systemImage: "cpu")
+                .fontWeight(.semibold)
+                .lineLimit(2)
+        }
+        .disabled(model.models.isEmpty && model.effortLevels.isEmpty)
+        .accessibilityLabel(model.modelId == nil ? "Session Model, \(model.pickerLabel)" : "Next Turn Model, \(model.pickerLabel)")
+    }
+
+    private var runDetails: some View {
+        Menu {
+            Text("Session Model: \(model.reportedModel ?? "Unreported")")
+            Text("Provider: \(model.reportedProvider ?? "Unreported")")
+            Text("Account: Unreported")
+            Text("Effort Override: \(model.effort?.capitalized ?? "None")")
+            if let modelId = model.modelId,
+               let images = model.catalog?.model(engineId: model.engine, modelId: modelId)?.images {
+                Text(images ? "Selected Model Supports Images" : "Selected Model Does Not Support Images")
+            } else {
+                Text("Image Support: Unreported")
+            }
+            if model.isSending {
+                Text(model.supportsSteering ? "Steering Available" : "Messages Queue For Next Turn")
+            }
+            if let note = model.catalog?.descriptor(model.engine)?.note {
+                Text(note)
+            }
+        } label: {
+            Image(systemName: "info.circle")
+        }
+        .accessibilityLabel("Model And Engine Details")
+        .clutchTapTarget()
+    }
+
+    private func activeRun(started: Date) -> some View {
+        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+            HStack(alignment: .firstTextBaseline, spacing: ClutchSpacing.snug) {
+                Label(
+                    model.pendingPermission == nil ? "Turn In Progress" : "Waiting For Approval",
+                    systemImage: model.pendingPermission == nil ? "bolt.horizontal" : "hand.raised"
+                )
+                .font(.caption.weight(.semibold))
+                Spacer()
+                Text(started, style: .timer)
+                    .font(.caption.monospacedDigit())
+                    .accessibilityLabel("Elapsed \(started, style: .timer)")
+            }
+            if let thought = model.thoughtLine, !thought.isEmpty {
+                Text(thought)
+                    .font(.caption)
+                    .lineLimit(2, reservesSpace: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, ClutchSpacing.base)
+        .padding(.vertical, ClutchSpacing.snug)
+    }
+
+    private func openFind() {
+        followLatest = false
+        showFind = true
+        findFocused = true
+    }
+
+    private func closeFind() {
+        findFocused = false
+        showFind = false
+        findText = ""
+        selectedMatch = nil
+    }
+
     private var findBar: some View {
-        HStack(spacing: 8) {
+        let matches = matchOrder
+        let index = selectedMatch.flatMap { matches.firstIndex(of: $0) }
+        return HStack(spacing: ClutchSpacing.tight) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             TextField("Find In Thread", text: $findText)
                 .textFieldStyle(.plain)
                 .autocorrectionDisabled()
-            if matchOrder.count > 0 {
-                Button {
-                    findSelection = (clampedSelection - 1 + matchOrder.count) % matchOrder.count
-                } label: {
-                    Image(systemName: "chevron.up")
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Previous Match")
-                Text("\(clampedSelection + 1) of \(matchOrder.count)")
+                .focused($findFocused)
+                .submitLabel(.search)
+                .onSubmit { selectMatch(by: 1, in: matches) }
+            if !findText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(matches.isEmpty ? "No Matches" : "\((index ?? 0) + 1) of \(matches.count)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
-                Button {
-                    findSelection = (clampedSelection + 1) % matchOrder.count
-                } label: {
-                    Image(systemName: "chevron.down")
+            }
+            if !matches.isEmpty {
+                Button("Previous Match", systemImage: "chevron.up") {
+                    selectMatch(by: -1, in: matches)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Next Match")
-            } else {
-                Text(matchLabel)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .labelStyle(.iconOnly)
+                .clutchTapTarget()
+                Button("Next Match", systemImage: "chevron.down") {
+                    selectMatch(by: 1, in: matches)
+                }
+                .labelStyle(.iconOnly)
+                .clutchTapTarget()
             }
-            Button {
-                showFind = false
-                findText = ""
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close Find")
+            Button("Close Find", systemImage: "xmark") { closeFind() }
+                .labelStyle(.iconOnly)
+                .clutchTapTarget()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(Color.clutchSecondaryBackground.opacity(0.6))
-        // A new search starts at the first match.
-        .onChange(of: findText) { _, _ in
-            findSelection = 0
-        }
+        .padding(.horizontal, ClutchSpacing.base)
+        .background(Color.clutchSecondaryBackground)
+        .onChange(of: findText) { _, _ in selectedMatch = matchOrder.first }
     }
 
-    /// The match the arrows are on, kept inside the list.
-    ///
-    /// The transcript grows while the owner reads it, so a selection that
-    /// was in range can fall outside it: the counter would then name a
-    /// match that is not there.
-    private var clampedSelection: Int {
-        guard !matchOrder.isEmpty else { return 0 }
-        return min(max(findSelection, 0), matchOrder.count - 1)
+    private func selectMatch(by offset: Int, in matches: [String]) {
+        guard !matches.isEmpty else { return }
+        guard let selectedMatch, let index = matches.firstIndex(of: selectedMatch) else {
+            self.selectedMatch = offset < 0 ? matches.last : matches.first
+            return
+        }
+        self.selectedMatch = matches[(index + offset + matches.count) % matches.count]
     }
 
-    /// Matches in thread order, so the arrows can walk them.
     private var matchOrder: [String] {
-        let needle = findText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard showFind else { return [] }
+        let needle = findText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !needle.isEmpty else { return [] }
-        return model.bubbles.filter { $0.text.lowercased().contains(needle) }.map(\.id)
+        return model.bubbles.filter { bubble in
+            [bubble.text, bubble.toolInput, bubble.toolOutput].contains {
+                $0?.localizedStandardContains(needle) == true
+            }
+        }.map(\.id)
     }
 
-    private var matchLabel: String {
-        let needle = findText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if needle.isEmpty { return "" }
-        let count = matchOrder.count
-        return count == 1 ? "1 match" : "\(count) matches"
+    private func reviewHandoff(_ mode: ClutchHandoffMode) {
+        handoffMode = mode
+        showsHandoff = true
+    }
+
+    private var handoffEntries: [ClutchHandoffMessage] {
+        model.bubbles.compactMap { bubble in
+            guard model.committedMessageIDs.contains(bubble.id),
+                  !bubble.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return ClutchHandoffMessage(id: bubble.id, role: bubble.role == .user ? "You" : "Assistant", text: bubble.text)
+        }
     }
 
     private var exportMarkdown: String {
@@ -993,17 +1110,14 @@ public struct SessionThreadView: View {
                                 ThreadBubbleRow(
                                     bubble: bubble,
                                     isMatch: matched.contains(bubble.id),
+                                    isSelectedMatch: selectedMatch == bubble.id,
                                     depth: model.toolDepth(of: bubble, parents: parents),
-                                    isStreamingTail: model.isSending && bubble.role == .assistant && bubble.id == model.bubbles.last?.id
+                                    isStreamingTail: model.isSending && bubble.id == model.activeReplyId
                                 )
                                     .id(bubble.id)
-                            }
-                            if let thought = model.thoughtLine, !thought.isEmpty {
-                                Text(thought)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 12)
-                                    .id("thought")
+                                if let metrics = model.turnMetrics[bubble.id] {
+                                    ClutchTurnMetricsDisclosure(metrics: metrics)
+                                }
                             }
                             if let error = model.sendError {
                                 Label(error, systemImage: "exclamationmark.triangle")
@@ -1029,43 +1143,46 @@ public struct SessionThreadView: View {
                         }
                         // A readable line length on iPad: the bubbles cap
                         // where a book would, and centre as one column.
-                        .frame(maxWidth: 720, alignment: .leading)
+                        .frame(maxWidth: ClutchMetric.readableWidth, alignment: .leading)
                         .frame(maxWidth: .infinity)
                         .padding(12)
                     }
                     .coordinateSpace(name: "threadScroll")
+                    .simultaneousGesture(
+                        DragGesture().onChanged { gesture in
+                            if gesture.translation.height > 0,
+                               abs(gesture.translation.height) > abs(gesture.translation.width) {
+                                followLatest = false
+                            }
+                        }
+                    )
                     .onPreferenceChange(TranscriptBottomVisibility.self) { bottomY in
-                        // The sentinel rides at the content's end: near the
-                        // viewport's own height means the user is at the
-                        // bottom; anything beyond means they scrolled up.
-                        let atBottom = bottomY <= outer.size.height + 120
-                        if atBottom != followLatest { followLatest = atBottom }
-                    }
-                    .onChange(of: model.scrollKey) { _, _ in
-                        // One coalesced scroll behind the stream: the key
-                        // moves on tail growth and reasoning alike, and
-                        // the scroll itself lands at most every 100ms, so
-                        // following never yanks the reader per chunk.
-                        guard followLatest else { return }
-                        scrollTask?.cancel()
-                        scrollTask = Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(100))
-                            // The reader may have scrolled up during the
-                            // sleep; a pending follow must not yank them
-                            // back down after the fact.
-                            guard !Task.isCancelled, followLatest else { return }
-                            proxy.scrollTo("bottom", anchor: .bottom)
+                        if followLatest && bottomY > outer.size.height + ClutchMetric.minTapTarget {
+                            scheduleFollow(using: proxy)
                         }
                     }
-                    .onChange(of: findSelection) { _, selection in
-                        let order = matchOrder
-                        guard order.indices.contains(selection) else { return }
-                        proxy.scrollTo(order[selection], anchor: .center)
+                    .onAppear {
+                        if showFind {
+                            followLatest = false
+                            selectedMatch = matchOrder.first
+                        } else {
+                            scheduleFollow(using: proxy)
+                        }
+                    }
+                    .onChange(of: model.scrollKey) { _, _ in scheduleFollow(using: proxy) }
+                    .onChange(of: matchOrder) { _, matches in
+                        guard showFind, selectedMatch == nil else { return }
+                        selectedMatch = matches.first
+                    }
+                    .onChange(of: selectedMatch, initial: true) { _, selection in
+                        guard showFind, let selection else { return }
+                        proxy.scrollTo(selection, anchor: .center)
                     }
                     .refreshable { await model.reload() }
                     .overlay(alignment: .bottomTrailing) {
                         if !followLatest {
                             Button {
+                                closeFind()
                                 followLatest = true
                                 withAnimation(reduceMotion ? nil : ClutchMotion.quick) {
                                     proxy.scrollTo("bottom", anchor: .bottom)
@@ -1083,6 +1200,16 @@ public struct SessionThreadView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func scheduleFollow(using proxy: ScrollViewProxy) {
+        guard followLatest, !showFind, !composerFocused, scrollTask == nil else { return }
+        scrollTask = Task { @MainActor in
+            defer { scrollTask = nil }
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled, followLatest, !showFind, !composerFocused else { return }
+            proxy.scrollTo("bottom", anchor: .bottom)
         }
     }
 
@@ -1121,6 +1248,10 @@ public struct SessionThreadView: View {
             .accessibilityLabel("Attach Image Or File")
             TextField("Message", text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain)
+                .focused($composerFocused)
+                .onChange(of: composerFocused) { _, focused in
+                    if focused && model.isSending { followLatest = false }
+                }
                 .lineLimit(1...6)
                 .autocorrectionDisabled()
                 .padding(.horizontal, 10)
@@ -1149,6 +1280,8 @@ public struct SessionThreadView: View {
                 .accessibilityLabel(model.supportsSteering ? "Steer" : "Queue")
             } else {
                 Button {
+                    composerFocused = false
+                    if !showFind { followLatest = true }
                     model.send()
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
@@ -1374,6 +1507,22 @@ public struct SessionThreadView: View {
     }
 }
 
+private struct ThreadHandoffDestination: Hashable {
+    var host: ClutchHost
+    var engine: String
+    var session: AcpSessionInfo
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.host.id == rhs.host.id && lhs.engine == rhs.engine && lhs.session.id == rhs.session.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(host.id)
+        hasher.combine(engine)
+        hasher.combine(session.id)
+    }
+}
+
 /// The sentinel's distance from the viewport top, reported so the
 /// transcript can tell "user is at the bottom" from "user scrolled up"
 /// without polling scroll offsets.
@@ -1388,6 +1537,7 @@ struct TranscriptBottomVisibility: PreferenceKey {
 struct ThreadBubbleRow: View {
     let bubble: ThreadBubbleItem
     var isMatch: Bool = false
+    var isSelectedMatch: Bool = false
     /// How deep the call sits under the call that made it.
     var depth: Int = 0
     /// Whether this bubble is the reply still streaming.  Its markdown
@@ -1395,6 +1545,7 @@ struct ThreadBubbleRow: View {
     /// would make a long reply quadratic; the settled text parses fully.
     var isStreamingTail: Bool = false
     @State private var renderedText: String?
+    @State private var pendingText: String?
     @State private var renderTask: Task<Void, Never>?
 
     private var shownText: String {
@@ -1408,15 +1559,18 @@ struct ThreadBubbleRow: View {
                 status: bubble.toolStatus ?? "completed",
                 depth: depth,
                 input: bubble.toolInput,
-                output: bubble.toolOutput
+                output: bubble.toolOutput,
+                recordedAt: bubble.recordedAt,
+                resultAt: bubble.toolResultAt,
+                revealDetails: isSelectedMatch
             )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: 2)
+                    RoundedRectangle(cornerRadius: ClutchRadius.control)
+                        .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: isSelectedMatch ? 2 : 1)
                 )
         } else {
-            HStack {
-                if bubble.role == .user { Spacer(minLength: 40) }
+            VStack(alignment: bubble.role == .user ? .trailing : .leading, spacing: ClutchSpacing.tight) {
+                rowHeader
                 // Assistant prose renders as markdown, like the Mac: a
                 // coding client that shows literal backticks and hashes
                 // makes the agent's answer harder to read than it was.
@@ -1428,40 +1582,58 @@ struct ThreadBubbleRow: View {
                     }
                 }
                     .textSelection(.enabled)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, ClutchSpacing.base)
+                    .padding(.vertical, ClutchSpacing.snug)
                     .background(bubble.role == .user ? Color.accentColor.opacity(0.18) : Color.clutchSecondaryBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: ClutchRadius.bubble))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: 2)
+                        RoundedRectangle(cornerRadius: ClutchRadius.bubble)
+                            .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: isSelectedMatch ? 2 : 1)
                     )
-                if bubble.role == .assistant { Spacer(minLength: 40) }
             }
+            .frame(maxWidth: .infinity, alignment: bubble.role == .user ? .trailing : .leading)
             // VoiceOver needs to know who is speaking: the role was only
             // ever a background colour, which reads as nothing.
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(bubble.role == .user ? "You said: \(bubble.text)" : "Agent said: \(bubble.text)")
             .onAppear {
                 if isStreamingTail, renderedText == nil { renderedText = bubble.text }
             }
             .onChange(of: bubble.text) { _, newText in
                 guard isStreamingTail else { return }
-                renderTask?.cancel()
-                renderTask = Task {
-                    try? await Task.sleep(for: .milliseconds(250))
-                    guard !Task.isCancelled else { return }
-                    renderedText = newText
-                }
+                pendingText = newText
+                scheduleRender()
             }
             .onChange(of: isStreamingTail) { _, streaming in
                 if !streaming {
                     renderTask?.cancel()
+                    pendingText = nil
                     renderedText = bubble.text
                 } else if renderedText == nil {
                     renderedText = bubble.text
                 }
             }
+        }
+    }
+    private var rowHeader: some View {
+        HStack {
+            Text(bubble.role == .user ? "You" : "Agent")
+                .font(.caption.weight(.semibold))
+            if let time = bubble.recordedAt {
+                Text(time, style: .time)
+                    .font(.caption)
+                    .environment(\.timeZone, TimeZone(identifier: "America/Chicago") ?? .current)
+            }
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    private func scheduleRender() {
+        guard renderTask == nil else { return }
+        renderTask = Task { @MainActor in
+            defer { renderTask = nil }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let pendingText else { return }
+            renderedText = pendingText
         }
     }
 }

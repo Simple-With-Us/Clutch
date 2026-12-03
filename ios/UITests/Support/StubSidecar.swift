@@ -465,6 +465,11 @@ final class StubSidecar {
         )
         write(event: "message", data: #"{"text":"Fixture finished."}"#, to: fd)
         write(
+            event: "turn_metrics",
+            data: #"{"elapsedMs":2400,"firstVisibleTextMs":400,"toolCount":1,"toolActiveMs":900,"approvalCount":1,"model":"fixture-model","provider":"fixture-provider","usageProvenance":"provider_reported_turn","inputTokens":120,"outputTokens":32,"outputTokensPerSecond":40}"#,
+            to: fd
+        )
+        write(
             event: "done",
             data: #"{"stopReason":"endTurn","sessionId":"stub-chat","remoteSessionId":"c-137-mac-fixture"}"#,
             to: fd

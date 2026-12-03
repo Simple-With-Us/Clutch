@@ -16,6 +16,9 @@ public struct ThreadToolCard: View {
     public var input: String?
     /// What the tool answered, as the engine wrote it.
     public var output: String?
+    public var recordedAt: Date?
+    public var resultAt: Date?
+    public var revealDetails: Bool
     @State private var expanded = false
     @State private var showsRaw = false
 
@@ -24,13 +27,19 @@ public struct ThreadToolCard: View {
         status: String,
         depth: Int = 0,
         input: String? = nil,
-        output: String? = nil
+        output: String? = nil,
+        recordedAt: Date? = nil,
+        resultAt: Date? = nil,
+        revealDetails: Bool = false
     ) {
         self.name = name
         self.status = status
         self.depth = depth
         self.input = input
         self.output = output
+        self.recordedAt = recordedAt
+        self.resultAt = resultAt
+        self.revealDetails = revealDetails
     }
 
     public var body: some View {
@@ -45,6 +54,7 @@ public struct ThreadToolCard: View {
                 header(typed)
             }
             .buttonStyle(.plain)
+            .clutchTapTarget()
             .accessibilityLabel(accessibilitySummary(typed))
             // The tool's own name is the call's name, so a surface test can
             // ask for the exact call the engine made without reading the
@@ -58,8 +68,14 @@ public struct ThreadToolCard: View {
         .padding(.horizontal, ClutchSpacing.base)
         .padding(.vertical, ClutchSpacing.snug)
         // The tree: a call that ran other tools holds them under itself.
-        .padding(.leading, ClutchSpacing.base + CGFloat(depth) * 14)
+        .padding(.leading, ClutchSpacing.base + CGFloat(min(depth, 3)) * ClutchSpacing.base)
         .background(ClutchColor.surface, in: RoundedRectangle(cornerRadius: ClutchRadius.control))
+        .onChange(of: revealDetails, initial: true) { _, reveal in
+            if reveal {
+                expanded = true
+                showsRaw = true
+            }
+        }
     }
 
     /// What the call was, read into the shape the card draws.
@@ -76,6 +92,14 @@ public struct ThreadToolCard: View {
     @ViewBuilder
     private func detail(_ typed: TypedToolCard) -> some View {
         VStack(alignment: .leading, spacing: ClutchSpacing.snug) {
+            if let recordedAt {
+                LabeledContent("Recorded") { Text(recordedAt, style: .time) }
+                    .font(.caption)
+            }
+            if let resultAt {
+                LabeledContent("Result") { Text(resultAt, style: .time) }
+                    .font(.caption)
+            }
             switch typed.kind {
             case .fileRead:
                 if let output, !output.isEmpty {
@@ -166,25 +190,26 @@ public struct ThreadToolCard: View {
     }
 
     private func header(_ typed: TypedToolCard) -> some View {
-        HStack(spacing: 7) {
+        HStack(alignment: .top, spacing: ClutchSpacing.snug) {
             Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                .font(ClutchFont.microStrong)
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Image(systemName: symbol)
-                .font(ClutchFont.microStrong)
+                .font(.caption)
                 .foregroundStyle(color)
-            Text(typed.headline)
-                .font(ClutchFont.monoMicro)
-                .lineLimit(1)
-            if let detail = typed.detail {
-                Text(detail)
-                    .font(ClutchFont.monoMicro)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+                Text(typed.headline)
+                    .font(.subheadline.weight(.medium))
+                if let detail = typed.detail {
+                    Text(detail)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Text(statusLabel)
-                .font(ClutchFont.sectionLabel)
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(color)
         }
         .contentShape(Rectangle())

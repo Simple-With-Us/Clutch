@@ -47,6 +47,11 @@ public struct ChatView: View {
     @State private var attachments: [ChatAttachment] = []
     @State private var sessionId: String?
     @State private var sending: Bool = false
+    @State private var runStartedAt: Date?
+    @State private var activeRunEngine: String?
+    @State private var activeRunModel: String?
+    @State private var latestMetrics: AcpTurnMetrics?
+    @State private var latestUsage: AcpSessionUsage?
     @State private var thoughtLine: String?
     @State private var sendError: String?
     /// The permission request the engine is waiting on, when it asked for
@@ -245,6 +250,7 @@ public struct ChatView: View {
                             if let queued = queuedPrompt {
                                 queuedPromptPill(queued)
                             }
+                            executionDetails
                             ChatInputBar(
                                 draft: $draft,
                                 sending: sending,
@@ -286,6 +292,8 @@ public struct ChatView: View {
                 catalogError = nil
                 selectedModel = nil
                 selectedEffort = nil
+                latestMetrics = nil
+                latestUsage = nil
                 // The catalog comes first: the strip is on screen while the
                 // chat connects, and a failed read is worth saying early.
                 await loadCatalog(for: selectedEngine)
@@ -306,6 +314,51 @@ public struct ChatView: View {
             } message: {
                 Text(cardAlert ?? "")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var executionDetails: some View {
+        HStack(spacing: ClutchSpacing.snug) {
+            if let activeHost {
+                VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+                    Label("\(activeHost.name) · \(sending ? activeRunEngine ?? engineLabel : engineLabel)", systemImage: "desktopcomputer")
+                    if sending {
+                        Label(pendingPermission == nil ? "Turn In Progress" : "Waiting For Approval",
+                              systemImage: pendingPermission == nil ? "bolt.horizontal" : "hand.raised")
+                            .fontWeight(.semibold)
+                    } else {
+                        Text(modelLabel)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if sending, let runStartedAt {
+                Text(runStartedAt, style: .timer)
+                    .monospacedDigit()
+            }
+            Menu {
+                Text("Requested Model: \(sending ? activeRunModel ?? "Engine Default" : modelLabel)")
+                Text("Reported Model: \(latestMetrics?.model ?? latestUsage?.model ?? "Unreported")")
+                Text("Provider: \(latestMetrics?.provider ?? latestUsage?.provider ?? "Unreported")")
+                Text("Account: Unreported")
+                if sending {
+                    Text(supportsSteering ? "Steering Available" : "Messages Queue For Next Turn")
+                }
+            } label: {
+                Image(systemName: "info.circle")
+            }
+            .accessibilityLabel("Model And Engine Details")
+            .clutchTapTarget()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, ClutchSpacing.base)
+        .overlay(alignment: .top) { Divider() }
+        if let latestMetrics, !sending {
+            ClutchTurnMetricsDisclosure(metrics: latestMetrics)
+                .padding(.horizontal, ClutchSpacing.base)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -398,12 +451,12 @@ public struct ChatView: View {
     private func stripLabel(symbol: String, text: String) -> some View {
         HStack(spacing: 4) {
             Image(systemName: symbol)
-                .font(.system(size: 10))
+                .font(.caption2)
             Text(text)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .lineLimit(1)
             Image(systemName: "chevron.down")
-                .font(.system(size: 8, weight: .bold))
+                .font(.caption2.weight(.semibold))
                 .foregroundColor(.secondary)
         }
         .padding(.horizontal, 8)
@@ -503,7 +556,7 @@ public struct ChatView: View {
            let entry = engineModels.first(where: { $0.id == picked }) {
             return entry.displayLabel
         }
-        return engineModels.first?.displayLabel ?? "Default Model"
+        return engineModels.first?.displayLabel ?? "Engine Default"
     }
 
     /// What the effort picker shows when the owner has not picked one.
@@ -590,6 +643,10 @@ public struct ChatView: View {
         selectedEngine = id
         selectedModel = nil
         selectedEffort = nil
+        if !sending {
+            latestMetrics = nil
+            latestUsage = nil
+        }
         applyCatalogChoices()
         Task { await loadCatalog(for: id) }
     }
@@ -676,6 +733,11 @@ public struct ChatView: View {
         draft = ""
         sendError = nil
         sending = true
+        runStartedAt = .now
+        activeRunEngine = engineLabel
+        activeRunModel = modelLabel
+        latestMetrics = nil
+        latestUsage = nil
         // The capabilities belong to the turn that reported them, so a new
         // turn starts without steering until the sidecar says otherwise.
         supportsSteering = false
@@ -780,8 +842,10 @@ public struct ChatView: View {
                         } else if stop != "cancelled" {
                             endedNormally = true
                         }
-                    case .usage:
-                        break // live usage strip is Mac-only
+                    case .usage(let usage):
+                        latestUsage = usage
+                    case .turnMetrics(let metrics):
+                        latestMetrics = metrics
                     case .contextControls:
                         break // compaction controls are shown on the Mac workspace
                     case .failed(let message):
@@ -1073,37 +1137,37 @@ struct ChatInputBar: View {
                     showAttachMenu = true
                 } label: {
                     Image(systemName: "paperclip")
-                        .frame(minWidth: 32, minHeight: 44)
+                        .frame(minWidth: ClutchMetric.minTapTarget, minHeight: ClutchMetric.minTapTarget)
                 }
                 .accessibilityLabel("Attach Image Or File")
                 TextField("Message the agent…", text: $draft, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                 Button(action: onVoice) {
                     Image(systemName: isDictating ? "mic.fill" : "mic")
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(minWidth: ClutchMetric.minTapTarget, minHeight: ClutchMetric.minTapTarget)
                 }
                 .accessibilityLabel(isDictating ? "Stop Dictation" : "Dictate")
                 if sending {
                     Button(action: onStop) {
                         Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 22))
+                            .font(.title2)
                             .foregroundStyle(ClutchColor.danger)
                     }
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: ClutchMetric.minTapTarget, minHeight: ClutchMetric.minTapTarget)
                     .accessibilityLabel("Stop")
                     Button(action: canSteer ? onSteer : onQueue) {
                         Image(systemName: canSteer ? "paperplane.circle.fill" : "tray.and.arrow.down.circle.fill")
-                            .font(.system(size: 22))
+                            .font(.title2)
                     }
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: ClutchMetric.minTapTarget, minHeight: ClutchMetric.minTapTarget)
                     .accessibilityLabel(canSteer ? "Steer" : "Queue")
                 } else {
                     Button(action: onSend) {
                         Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 22))
+                            .font(.title2)
                     }
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: ClutchMetric.minTapTarget, minHeight: ClutchMetric.minTapTarget)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("Send Message")
                 }

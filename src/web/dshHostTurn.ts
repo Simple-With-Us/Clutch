@@ -19,6 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { DshHostClient } from "./dshHostClient.ts";
 import { dshHostEventToUpdate } from "./dshHostSessions.ts";
+import { accountDshTurn, DSH_ACCOUNTING_EVENTS, type DshTurnAccounting } from "./dsh-host-turn-accounting.ts";
 import type { SessionUpdate } from "./sessionUpdates.ts";
 
 /** One image to send with a prompt. */
@@ -31,6 +32,7 @@ export interface DshHostImage {
 /** How a turn ended, in the vocabulary the clients already speak. */
 export interface DshHostTurnResult {
   readonly stopReason: string;
+  readonly accounting?: DshTurnAccounting;
 }
 
 /** The provider that runs one of Clutch's engines, and the models under it. */
@@ -182,10 +184,22 @@ export async function runDshHostTurn(
     readonly prompt: string;
     readonly images?: readonly DshHostImage[];
     readonly onUpdate: (update: SessionUpdate) => void;
+    readonly onPromptObserved?: () => void;
+    readonly onTurnEnded?: () => void;
     readonly signal?: AbortSignal;
   },
 ): Promise<DshHostTurnResult> {
   const { sessionId, prompt, onUpdate } = options;
+  const requestId = `clutch-${randomUUID()}`;
+  const trackPrompt = options.onPromptObserved !== undefined;
+  let observedTurn: number | undefined;
+  let matchingPrompt = false;
+  let overlappingPrompt = false;
+  let accountingRecords: Record<string, unknown>[] | undefined;
+  const streamAbort = new AbortController();
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, streamAbort.signal])
+    : streamAbort.signal;
   const stream = client.stream(
     "session/follow",
     {
@@ -202,10 +216,12 @@ export async function runDshHostTurn(
     },
     // A cancelled turn must not leave the host holding the session open for
     // a stream nobody reads.
-    options.signal ? { signal: options.signal } : {},
+    { signal },
   );
   const iterator = stream[Symbol.asyncIterator]();
 
+  let resolveSnapshot!: (ready: boolean) => void;
+  const snapshotReady = new Promise<boolean>((resolve) => { resolveSnapshot = resolve; });
   let settleTurn!: (reason: string) => void;
   let failure: Error | null = null;
   const finished = new Promise<string>((resolve) => {
@@ -220,13 +236,49 @@ export async function runDshHostTurn(
         const frame = readRecord(step.value);
         if (!frame) continue;
         // The opening snapshot is the thread's history, not this turn.
-        if (frame["type"] === "snapshot") continue;
+        if (frame["type"] === "snapshot") {
+          resolveSnapshot(true);
+          continue;
+        }
         const inner = frame["type"] === "event" ? readRecord(frame["event"]) : frame;
         const type = inner?.["type"];
+        const data = readRecord(inner?.["data"]);
+        if (trackPrompt && type === "turn/start" && typeof data?.["turn"] === "number") {
+          observedTurn = data["turn"];
+          matchingPrompt = false;
+          overlappingPrompt = false;
+          accountingRecords = [];
+        }
+        if (type === "user/message" && observedTurn !== undefined) {
+          const source = readRecord(data?.["source"]);
+          if (source?.["kind"] === "user" && source["rpcId"] === requestId) {
+            if (!overlappingPrompt) options.onPromptObserved?.();
+            matchingPrompt = true;
+          } else if (source?.["kind"] === "user") {
+            // A turn can consume multiple queued user messages. Its provider
+            // totals cannot be charged to just this prompt if that happens.
+            overlappingPrompt = true;
+            accountingRecords = undefined;
+          }
+        }
+        if (inner && typeof type === "string" && DSH_ACCOUNTING_EVENTS.has(type) && accountingRecords) {
+          if (accountingRecords.length < 256) accountingRecords.push(inner);
+          else accountingRecords = undefined;
+        }
         if (type === "turn/end") {
-          settleTurn(turnEndReason(readRecord(inner?.["data"])?.["reason"]));
+          if (trackPrompt && typeof data?.["turn"] === "number" &&
+              (data["turn"] !== observedTurn || (!matchingPrompt && overlappingPrompt))) {
+            observedTurn = undefined;
+            accountingRecords = undefined;
+            continue;
+          }
+          options.onTurnEnded?.();
+          settleTurn(turnEndReason(data?.["reason"]));
           return;
         }
+        // Older event producers may omit prompt source metadata. Keep their
+        // visible conversation while leaving turn accounting unavailable.
+        if (trackPrompt && !matchingPrompt && (observedTurn === undefined || overlappingPrompt)) continue;
         const update = dshHostEventToUpdate(sessionId, inner);
         if (update) onUpdate(update);
       }
@@ -248,12 +300,30 @@ export async function runDshHostTurn(
     });
   }
 
-  const abort = (): void => settleTurn("cancelled");
+  const abort = (): void => {
+    resolveSnapshot(false);
+    settleTurn("cancelled");
+  };
   options.signal?.addEventListener("abort", abort, { once: true });
   try {
+    if (options.signal?.aborted) return { stopReason: "cancelled" };
+    if (trackPrompt) {
+      // Wait for the baseline before submitting. An immediate turn can
+      // otherwise land inside the snapshot and never appear in the live feed.
+      const ready = await Promise.race([
+        snapshotReady,
+        finished.then(() => false),
+        deadline(10_000).then(() => false),
+      ]);
+      if (!ready || options.signal?.aborted) {
+        if (failure) throw failure;
+        if (options.signal?.aborted) return { stopReason: "cancelled" };
+        throw new Error("the host did not open the turn stream before the prompt");
+      }
+    }
     await client.call("session/prompt", {
       request: {
-        requestId: `clutch-${randomUUID()}`,
+        requestId,
         sessionId,
         mode: "queue",
         content,
@@ -261,9 +331,13 @@ export async function runDshHostTurn(
     });
     const stopReason = await finished;
     if (failure) throw failure;
-    return { stopReason };
+    const accounting = accountingRecords && matchingPrompt && !overlappingPrompt
+      ? await accountDshTurn(accountingRecords)
+      : undefined;
+    return { stopReason, ...(accounting ? { accounting } : {}) };
   } finally {
     options.signal?.removeEventListener("abort", abort);
+    streamAbort.abort();
     // Stops the host from holding the session open for a stream nobody
     // reads.  The wait is bounded: a stream that does not end on its own
     // must not hold the turn open after the owner stopped it.
