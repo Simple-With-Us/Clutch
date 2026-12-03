@@ -114,6 +114,35 @@ import { compactToolHistory, toolStatusOf, type PlanEntry, type SessionUpdate } 
 export { compactToolHistory, toolStatusOf };
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** The repo-vendored Muse ACP adapter forwards the native launch options; its marker file ships in the repo. */
+function vendoredAdapterSupportsLaunchOptions(): boolean {
+  return existsSync(join(ROOT, "scripts", "vendor", "muse-code-acp", "dist", "clutch-launch-options.js"));
+}
+
+/** The launcher's support marker: dist/clutch-launch-options.js next to the adapter's bin/ entry. */
+function adapterBinSupportsLaunchOptions(binPath: string): boolean {
+  return existsSync(join(dirname(binPath), "..", "dist", "clutch-launch-options.js"));
+}
+
+/**
+ * Whether the adapter scripts/muse-code-acp.sh will actually resolve forwards
+ * the native launch options.  Mirrors find_adapter: an explicit
+ * MUSE_CODE_ACP_BIN wins; an explicit MUSE_CODE_ACP_SEARCH_PATHS is searched
+ * alone; otherwise the repo-vendored adapter is used.
+ */
+function resolvedAdapterSupportsLaunchOptions(env: NodeJS.ProcessEnv): boolean {
+  const explicitBin = env.MUSE_CODE_ACP_BIN?.trim();
+  if (explicitBin) return adapterBinSupportsLaunchOptions(explicitBin);
+  const searchPaths = env.MUSE_CODE_ACP_SEARCH_PATHS?.trim();
+  if (searchPaths) {
+    for (const dir of searchPaths.split(":").filter(Boolean)) {
+      if (existsSync(join(dir, "muse-code-acp"))) return adapterBinSupportsLaunchOptions(join(dir, "muse-code-acp"));
+    }
+    return false;
+  }
+  return vendoredAdapterSupportsLaunchOptions();
+}
 const HOST = "127.0.0.1";
 const PORT = Number(clutchChatPort());
 const CLUTCH_HOME = process.env.CLUTCH_HOME ?? join(homedir(), ".clutch");
@@ -1897,7 +1926,7 @@ export class Bridge implements MuseAuthBridge {
 
   configureMuseLaunch(options: MuseLaunchOptions | null): Promise<boolean> {
     if (this.engine !== "muse") return Promise.resolve(false);
-    if (options && this.baseEnv.MUSE_CODE_ACP_BACKEND === "adapter") return Promise.reject(new MuseSettingsError("native"));
+    if (options && this.baseEnv.MUSE_CODE_ACP_BACKEND === "adapter" && !resolvedAdapterSupportsLaunchOptions(this.baseEnv)) return Promise.reject(new MuseSettingsError("native"));
     if (this.reconfiguration) return Promise.reject(new MuseSettingsError("busy"));
     if (this.matchesMuseLaunchOptions(options)) return Promise.resolve(false);
     if (this.pending.size > 0) return Promise.reject(new MuseSettingsError("busy"));

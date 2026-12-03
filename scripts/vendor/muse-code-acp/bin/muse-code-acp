@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Repo-vendored @bex-co/muse-code-acp entry point (see VENDORING.md).
+set -euo pipefail
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+exec node "$HERE/../dist/index.js" "$@"
