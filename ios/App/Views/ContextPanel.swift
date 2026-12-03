@@ -122,7 +122,12 @@ struct ClutchTurnMetricsDisclosure: View {
                 if let provider = metrics.provider {
                     detail("Provider", provider)
                 }
-                detail("Elapsed", duration(metrics.elapsedMs))
+                if let setup = metrics.setupMs {
+                    detail("Setup And Queue", duration(setup))
+                }
+                if let elapsed = metrics.elapsedMs {
+                    detail("Execution", duration(elapsed))
+                }
                 if let firstText = metrics.firstVisibleTextMs {
                     detail("First Visible Text", duration(firstText))
                 }
@@ -158,7 +163,7 @@ struct ClutchTurnMetricsDisclosure: View {
             .font(ClutchFont.caption)
             .padding(.vertical, ClutchSpacing.tight)
         } label: {
-            Label("Turn Details · \(duration(metrics.elapsedMs))", systemImage: "chart.bar.xaxis")
+            Label(metrics.elapsedMs.map { "Turn Details · \(duration($0))" } ?? "Turn Details", systemImage: "chart.bar.xaxis")
                 .font(ClutchFont.caption)
                 .foregroundStyle(.secondary)
         }

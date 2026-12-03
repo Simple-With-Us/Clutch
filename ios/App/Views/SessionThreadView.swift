@@ -107,6 +107,7 @@ final class SessionThreadModel {
     var runStartedAt: Date?
     private(set) var turnMetrics: [String: AcpTurnMetrics] = [:]
     private(set) var latestTurnMetrics: AcpTurnMetrics?
+    private var didLoadInitialTurnMetrics = false
     var thoughtLine: String?
     var sendError: String?
     /// The engine's execution plan, as it last reported it.
@@ -118,6 +119,7 @@ final class SessionThreadModel {
     /// How many history entries the sidecar replayed.  At the client's
     /// load cap this is also the "earlier history isn't loaded" flag.
     var historyCount = 0
+    fileprivate static let historyLimit = 200
     /// Bumped on turn end and on permission arrival, so haptics have a
     /// value to fire on.
     var turnTick = 0
@@ -261,24 +263,39 @@ final class SessionThreadModel {
     }
 
     private func fetch() async {
+        guard phase != .loading else { return }
         phase = .loading
         do {
-            let loaded = try await client.load(sessionId: remoteSessionId, cwd: session.cwd, engine: engine)
+            let loaded = try await client.load(
+                sessionId: remoteSessionId, cwd: session.cwd, engine: engine, limit: Self.historyLimit
+            )
+            let replay = Self.bubbles(from: loaded.history)
+            let historyMayBeTruncated = loaded.history.count >= Self.historyLimit
+            if loaded.remoteSessionId == remoteSessionId {
+                turnMetrics = Self.metricsAfterReload(
+                    turnMetrics, previous: bubbles, replay: replay,
+                    historyMayBeTruncated: historyMayBeTruncated || historyCount >= Self.historyLimit
+                )
+            } else {
+                turnMetrics.removeAll()
+                latestTurnMetrics = nil
+            }
+            if !didLoadInitialTurnMetrics, let report = session.initialTurnMetrics {
+                let prompts = replay.filter { $0.role == .user }
+                didLoadInitialTurnMetrics = true
+                if loaded.remoteSessionId == session.sessionId, !historyMayBeTruncated,
+                   prompts.count == 1, let first = prompts.first {
+                    turnMetrics[first.id] = report
+                    if latestTurnMetrics == nil { latestTurnMetrics = report }
+                }
+            }
             chatId = loaded.chatId
             // The sidecar does not echo cwd back, so keep the one we asked
             // for; a reload without it fails every thread outside $HOME.
             cwd = loaded.cwd
             remoteSessionId = loaded.remoteSessionId
-            bubbles = Self.bubbles(from: loaded.history)
-            committedMessageIDs = Set(bubbles.filter { $0.role != .tool }.map(\.id))
-            turnMetrics = turnMetrics.filter { committedMessageIDs.contains($0.key) }
-            if let report = session.initialTurnMetrics {
-                let prompts = bubbles.filter { $0.role == .user }
-                if prompts.count == 1, let first = prompts.first {
-                    turnMetrics[first.id] = report
-                    if latestTurnMetrics == nil { latestTurnMetrics = report }
-                }
-            }
+            bubbles = replay
+            committedMessageIDs = Set(replay.filter { $0.role != .tool }.map(\.id))
             if let carriedControls = loaded.contextControls { contextControls = carriedControls }
             historyCount = loaded.history.count
             // The plan is a state, not a line of the transcript: the last
@@ -334,6 +351,7 @@ final class SessionThreadModel {
         var reply = ""
         var didFinish = false
         sendTask = Task {
+            var pendingTurnMetrics: AcpTurnMetrics?
             do {
                 for try await event in client.stream(prompt: prompt) {
                     guard !Task.isCancelled else { return }
@@ -394,7 +412,14 @@ final class SessionThreadModel {
                             committedMessageIDs.insert(promptId)
                             if !reply.isEmpty { committedMessageIDs.insert(replyId) }
                         }
-                        if let remote { remoteSessionId = remote }
+                        if let remote, remote != remoteSessionId {
+                            remoteSessionId = remote
+                            turnMetrics.removeAll()
+                            latestTurnMetrics = pendingTurnMetrics
+                        }
+                        if stopReason == "endTurn" || stopReason == "end_turn", let pendingTurnMetrics {
+                            turnMetrics[promptId] = pendingTurnMetrics
+                        }
                         pendingPermissions.clearAll()
                         TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
                         TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
@@ -403,7 +428,7 @@ final class SessionThreadModel {
                         didFinish = true
                     case .turnMetrics(let metrics):
                         latestTurnMetrics = metrics
-                        if let lastId = bubbles.last?.id { turnMetrics[lastId] = metrics }
+                        pendingTurnMetrics = metrics
                     case .usage(let usage):
                         latestUsage = usage
                     case .contextControls(let controls):
@@ -675,6 +700,81 @@ final class SessionThreadModel {
                 recordedAt: entry.recordedDate
             )
         }
+    }
+
+    /// ACP replay has no prompt IDs. A real tool call ID can identify its turn
+    /// across both streams. Without one, require a one-to-one match on the
+    /// prompt and full reply, and only use a replay that includes the full history.
+    static func metricsAfterReload(
+        _ reports: [String: AcpTurnMetrics],
+        previous: [ThreadBubbleItem],
+        replay: [ThreadBubbleItem],
+        historyMayBeTruncated: Bool
+    ) -> [String: AcpTurnMetrics] {
+        guard !reports.isEmpty else { return [:] }
+        let previousByPrompt = Dictionary(grouping: transcriptTurns(previous), by: \.prompt.text)
+        let replayedByPrompt = Dictionary(grouping: transcriptTurns(replay), by: \.prompt.text)
+        var retained: [String: AcpTurnMetrics] = [:]
+        for (prompt, sources) in previousByPrompt {
+            guard let candidates = replayedByPrompt[prompt] else { continue }
+            for source in sources {
+                guard let report = reports[source.prompt.id] else { continue }
+                let byTool = candidates.filter { source.sharesToolCall(with: $0) }
+                if !byTool.isEmpty {
+                    if byTool.count == 1, let match = byTool.first,
+                       sources.filter({ match.sharesToolCall(with: $0) }).count == 1 {
+                        retained[match.prompt.id] = report
+                    }
+                    continue
+                }
+                // An interrupted or remote turn can repeat the prompt without
+                // replaying the same reply. Only compare text when both prompts
+                // are unique and neither turn names a different tool call.
+                if !historyMayBeTruncated, sources.count == 1, candidates.count == 1,
+                   let match = candidates.first, source.hasSameReply(as: match) {
+                    retained[match.prompt.id] = report
+                }
+            }
+        }
+        return retained
+    }
+
+    private struct TranscriptTurn {
+        var prompt: ThreadBubbleItem
+        var reply = ""
+        var toolCallIDs: Set<String> = []
+
+        func sharesToolCall(with other: Self) -> Bool {
+            !toolCallIDs.isDisjoint(with: other.toolCallIDs)
+        }
+
+        func hasSameReply(as other: Self) -> Bool {
+            reply == other.reply &&
+                !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                (toolCallIDs.isEmpty || other.toolCallIDs.isEmpty)
+        }
+    }
+
+    private static func transcriptTurns(_ transcript: [ThreadBubbleItem]) -> [TranscriptTurn] {
+        var turns: [TranscriptTurn] = []
+        for bubble in transcript {
+            if bubble.role == .user {
+                turns.append(TranscriptTurn(prompt: bubble))
+                continue
+            }
+            guard let index = turns.indices.last else { continue }
+            switch bubble.role {
+            case .user:
+                break
+            case .assistant:
+                turns[index].reply += bubble.text
+            case .tool:
+                if let id = bubble.toolCallId, !id.isEmpty {
+                    turns[index].toolCallIDs.insert(id)
+                }
+            }
+        }
+        return turns
     }
 
     /// How deep one bubble's call sits under the call that made it.
@@ -1097,7 +1197,7 @@ public struct SessionThreadView: View {
                         LazyVStack(alignment: .leading, spacing: 10) {
                             // A capped load used to look like a thread that
                             // simply began mid-sentence; say so instead.
-                            if model.historyCount >= 200 {
+                            if model.historyCount >= SessionThreadModel.historyLimit {
                                 Text(Copy.gap(
                                     "This thread has more history than the app loads.",
                                     "Showing the most recent \(model.historyCount) events."

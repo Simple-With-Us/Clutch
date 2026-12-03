@@ -273,6 +273,41 @@ describe("running a turn in the host", () => {
     });
   });
 
+  it("streams a correlated prompt in a turn already open at the snapshot", async () => {
+    const host = new FakeHost();
+    const observed: string[] = [];
+    host.onPrompt = (requestId) => [
+      event("step/start", { turn: 7, step: 1 }),
+      event("user/message", {
+        source: { kind: "user", rpcId: requestId },
+        content: [{ type: "text", text: "Queued prompt" }],
+      }),
+      event("assistant/message", {
+        turn: 7,
+        step: 1,
+        message: {
+          source: { provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+          content: [{ type: "text", text: "Queued reply." }],
+        },
+        stream: [{ type: "text-chunks", time0: -500, index: 0, dt: [0], texts: ["Queued reply."] }],
+        usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
+      }),
+      event("step/end", { turn: 7, step: 1 }),
+      event("turn/end", { turn: 7, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "Queued prompt",
+      onPromptObserved: () => observed.push("matched"),
+      onTurnEnded: () => observed.push("ended"),
+      onUpdate: (update) => observed.push(update.text),
+    });
+
+    expect(observed).toEqual(["matched", "Queued prompt", "Queued reply.", "ended"]);
+    expect(result).toEqual({ stopReason: "end_turn" });
+  });
+
   it("keeps a visible host reply when its producer omitted prompt attribution", async () => {
     const host = new FakeHost();
     const updates: SessionUpdate[] = [];
@@ -296,11 +331,15 @@ describe("running a turn in the host", () => {
 
   it("withholds token counts when one host turn batches multiple clients' prompts", async () => {
     const host = new FakeHost();
+    const observed: string[] = [];
     host.onPrompt = (requestId) => [
       event("turn/start", { turn: 1 }),
       event("step/start", { turn: 1, step: 1 }),
+      event("user/message", {
+        source: { kind: "user", rpcId: "another-client" },
+        content: [{ type: "text", text: "Another prompt" }],
+      }),
       event("user/message", { source: { kind: "user", rpcId: requestId } }),
-      event("user/message", { source: { kind: "user", rpcId: "another-client" } }),
       event("assistant/message", {
         turn: 1,
         step: 1,
@@ -318,9 +357,10 @@ describe("running a turn in the host", () => {
     const result = await runDshHostTurn(host.asClient(), {
       sessionId: "host-session-1",
       prompt: "One of two prompts",
-      onPromptObserved: () => undefined,
-      onUpdate: () => undefined,
+      onPromptObserved: () => observed.push("matched"),
+      onUpdate: (update) => observed.push(update.text),
     });
+    expect(observed).toEqual(["matched", "Shared reply."]);
     expect(result).toEqual({ stopReason: "end_turn" });
   });
 

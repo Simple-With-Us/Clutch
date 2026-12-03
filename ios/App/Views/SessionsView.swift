@@ -2112,7 +2112,10 @@ final class NewThreadModel {
                         plan = entries
                     case .turnMetrics(let report):
                         metrics = report
-                    case .done(_, _, let remote):
+                    case .done(let stop, _, let remote):
+                        if stop != "endTurn" && stop != "end_turn" {
+                            metrics = nil
+                        }
                         if let remote { remoteSessionId = remote }
                         pendingPermissions.clearAll()
                         // The folder worked, so the next New Thread starts here.

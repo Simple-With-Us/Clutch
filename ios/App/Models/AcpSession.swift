@@ -428,7 +428,8 @@ public struct PermissionRequests: Equatable, Sendable {
 
 /// Observations for one live prompt. Missing fields were not measured by the host.
 public struct AcpTurnMetrics: Decodable, Equatable, Sendable {
-    public var elapsedMs: Int
+    public var elapsedMs: Int?
+    public var setupMs: Int?
     public var firstVisibleTextMs: Int?
     public var toolCount: Int
     public var toolActiveMs: Int?

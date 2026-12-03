@@ -2,12 +2,17 @@ import { describe, expect, it } from "vitest";
 import { collectTurnMetrics } from "../src/web/turn-metrics.ts";
 
 describe("request-local turn metrics", () => {
-  it("records only the earliest visible text and holds elapsed time at completion", () => {
-    let time = 100;
+  it("separates preparation from execution and freezes timing at completion", () => {
+    let time = 80;
     const metrics = collectTurnMetrics(() => time);
+    time = 90;
+    metrics.visibleText("A replay event during setup");
+    time = 100;
+    metrics.beginPrompt();
     time = 112;
     metrics.visibleText(" \n");
     time = 136;
+    metrics.beginPrompt();
     metrics.visibleText("Hello");
     time = 160;
     metrics.visibleText(" again");
@@ -16,6 +21,7 @@ describe("request-local turn metrics", () => {
 
     expect(metrics.snapshot()).toMatchObject({
       elapsedMs: 60,
+      setupMs: 20,
       firstVisibleTextMs: 36,
       toolCount: 0,
       approvalCount: 0,
@@ -27,6 +33,7 @@ describe("request-local turn metrics", () => {
   it("deduplicates parallel tools and approvals and measures their wall-time unions", () => {
     let time = 0;
     const metrics = collectTurnMetrics(() => time);
+    metrics.beginPrompt();
     metrics.tool("parent", "pending");
     time = 5;
     metrics.tool("parent", "in_progress");
@@ -53,6 +60,7 @@ describe("request-local turn metrics", () => {
 
   it("leaves time and usage unknown when a lifecycle boundary is absent", () => {
     const metrics = collectTurnMetrics(() => 0);
+    metrics.beginPrompt();
     metrics.tool("finished-before-observation", "completed");
     metrics.tool("interrupted", "running");
     metrics.approval("unanswered");
@@ -61,5 +69,15 @@ describe("request-local turn metrics", () => {
     expect(metrics.snapshot().toolActiveMs).toBeUndefined();
     expect(metrics.snapshot().approvalWaitMs).toBeUndefined();
     expect(metrics.snapshot().inputTokens).toBeUndefined();
+  });
+
+  it("does not report execution time when the prompt never starts", () => {
+    const metrics = collectTurnMetrics(() => 0);
+    metrics.complete();
+    metrics.beginPrompt();
+    metrics.visibleText("An unrelated update");
+    expect(metrics.snapshot().elapsedMs).toBeUndefined();
+    expect(metrics.snapshot().setupMs).toBeUndefined();
+    expect(metrics.snapshot().firstVisibleTextMs).toBeUndefined();
   });
 });

@@ -4255,6 +4255,10 @@ async function main(): Promise<void> {
       });
       const turnMetrics = collectTurnMetrics();
       let measuringPrompt = false;
+      const beginPrompt = () => {
+        turnMetrics.beginPrompt();
+        measuringPrompt = true;
+      };
       let reportedTurnModel: SessionModelMetadata | undefined;
       let turnAccounting: DshTurnAccounting | undefined;
       const turnDiagnostics = diagnostics.start({ engine });
@@ -4522,7 +4526,7 @@ async function main(): Promise<void> {
                 ...(image.name ? { name: image.name } : {}),
               })),
               onUpdate: (update) => active.stream?.(update),
-              onPromptObserved: () => { measuringPrompt = true; },
+              onPromptObserved: beginPrompt,
               onTurnEnded: () => {
                 turnMetrics.complete();
                 measuringPrompt = false;
@@ -4726,7 +4730,7 @@ async function main(): Promise<void> {
         }
         if (settled) return;
         reportedTurnModel = bridge.modelMetadata(active.bridgeSessionId) ?? undefined;
-        measuringPrompt = true;
+        beginPrompt();
         const result = await bridge.prompt(active.bridgeSessionId, prompt, images, active.cwd);
         turnMetrics.complete();
         measuringPrompt = false;

@@ -44,15 +44,19 @@ class ActivityWindows {
 
 /** Request-local observations from the sidecar's live prompt stream. */
 export function collectTurnMetrics(now = () => performance.now()) {
-  const startedAt = now();
+  const requestOpenedAt = now();
   const tools = new ActivityWindows();
+  let startedAt: number | undefined;
   const approvals = new ActivityWindows();
   let firstVisibleTextMs: number | undefined;
   let finishedAt: number | undefined;
 
   return {
+    beginPrompt(): void {
+      if (finishedAt === undefined) startedAt ??= now();
+    },
     visibleText(text: string): void {
-      if (firstVisibleTextMs === undefined && text.trim().length > 0) {
+      if (startedAt !== undefined && finishedAt === undefined && firstVisibleTextMs === undefined && text.trim().length > 0) {
         firstVisibleTextMs = Math.round(now() - startedAt);
       }
     },
@@ -85,7 +89,8 @@ export function collectTurnMetrics(now = () => performance.now()) {
     complete(): void { finishedAt ??= now(); },
     snapshot(metadata?: { model?: string; provider?: string }, accounting?: DshTurnAccounting) {
       return {
-        elapsedMs: Math.round((finishedAt ?? now()) - startedAt),
+        elapsedMs: startedAt === undefined ? undefined : Math.round((finishedAt ?? now()) - startedAt),
+        setupMs: startedAt === undefined ? undefined : Math.round(startedAt - requestOpenedAt),
         firstVisibleTextMs,
         toolCount: tools.count,
         toolActiveMs: tools.duration,

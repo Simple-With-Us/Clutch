@@ -7,8 +7,8 @@
  * the same turn the web canvas sees, and the two are one interface rather
  * than two.
  *
- * The event stream is opened before the prompt is sent, so no event of the
- * turn is missed, and the turn ends with the host's own `turn/end` event.
+ * The host can consume a prompt in a turn already open at the stream's
+ * snapshot boundary, even when the stream opens before the prompt is sent.
  *
  * The host's descriptors put each endpoint's business object under one wire
  * key, and the gateway refuses an argument set that does not match the
@@ -243,21 +243,27 @@ export async function runDshHostTurn(
         const inner = frame["type"] === "event" ? readRecord(frame["event"]) : frame;
         const type = inner?.["type"];
         const data = readRecord(inner?.["data"]);
-        if (trackPrompt && type === "turn/start" && typeof data?.["turn"] === "number") {
-          observedTurn = data["turn"];
+        const turn = data?.["turn"];
+        if (trackPrompt && type === "turn/start" && typeof turn === "number") {
+          observedTurn = turn;
           matchingPrompt = false;
           overlappingPrompt = false;
           accountingRecords = [];
         }
-        if (type === "user/message" && observedTurn !== undefined) {
+        if (trackPrompt && type === "user/message") {
           const source = readRecord(data?.["source"]);
           if (source?.["kind"] === "user" && source["rpcId"] === requestId) {
-            if (!overlappingPrompt) options.onPromptObserved?.();
+            // The request ID identifies our prompt even if its turn started
+            // before the live feed could begin accounting.
+            if (!matchingPrompt) options.onPromptObserved?.();
             matchingPrompt = true;
           } else if (source?.["kind"] === "user") {
-            // A turn can consume multiple queued user messages. Its provider
-            // totals cannot be charged to just this prompt if that happens.
+            // Provider totals belong to the whole turn, which can consume
+            // messages from multiple users.
             overlappingPrompt = true;
+            accountingRecords = undefined;
+          } else if (!source) {
+            // An unattributed message could also belong to another user.
             accountingRecords = undefined;
           }
         }
@@ -266,11 +272,16 @@ export async function runDshHostTurn(
           else accountingRecords = undefined;
         }
         if (type === "turn/end") {
-          if (trackPrompt && typeof data?.["turn"] === "number" &&
-              (data["turn"] !== observedTurn || (!matchingPrompt && overlappingPrompt))) {
-            observedTurn = undefined;
-            accountingRecords = undefined;
-            continue;
+          if (trackPrompt && typeof turn === "number") {
+            if (observedTurn !== undefined && turn !== observedTurn) continue;
+            // A matched prompt can claim the end of the feed's only open
+            // turn even if its start predates the feed.
+            if (!matchingPrompt && (observedTurn === undefined || overlappingPrompt)) {
+              observedTurn = undefined;
+              overlappingPrompt = false;
+              accountingRecords = undefined;
+              continue;
+            }
           }
           options.onTurnEnded?.();
           settleTurn(turnEndReason(data?.["reason"]));
