@@ -47,7 +47,7 @@ class FakeHost {
   private readonly waiters: Array<() => void> = [];
 
   /** The frames the host sends once the prompt is acknowledged. */
-  onPrompt: unknown[] = [];
+  onPrompt: unknown[] | ((requestId: string) => unknown[]) = [];
 
   async *stream(
     endpoint: string,
@@ -64,6 +64,7 @@ class FakeHost {
     };
     options.signal?.addEventListener("abort", onAbort, { once: true });
     try {
+      yield { type: "snapshot" };
       for (;;) {
         while (this.queue.length > 0) yield this.queue.shift();
         if (cancelled) return;
@@ -88,7 +89,10 @@ class FakeHost {
       return { selected: { provider: request["provider"], model } };
     }
     if (endpoint === "session/prompt") {
-      for (const frame of this.onPrompt) this.push(frame);
+      const frames = typeof this.onPrompt === "function"
+        ? this.onPrompt(String(business(args)["requestId"]))
+        : this.onPrompt;
+      for (const frame of frames) this.push(frame);
     }
     return undefined;
   }
@@ -104,8 +108,8 @@ class FakeHost {
 }
 
 /** One host event, in the shape the host's stream carries. */
-function event(type: string, data: unknown): unknown {
-  return { type: "event", event: { type, seq: 1, time: 0, data } };
+function event(type: string, data: unknown, time: unknown = 0): unknown {
+  return { type: "event", event: { type, seq: 1, time, data } };
 }
 
 /**
@@ -223,6 +227,228 @@ describe("running a turn in the host", () => {
       { content: "Read the test", priority: "medium", status: "in_progress" },
     ]);
     expect(result.stopReason).toBe("end_turn");
+  });
+
+  it("attributes exact usage to the correlated host prompt and skips an overlapping earlier turn", async () => {
+    const host = new FakeHost();
+    const updates: SessionUpdate[] = [];
+    host.onPrompt = (requestId) => [
+      event("turn/start", { turn: 7 }),
+      event("user/message", { source: { kind: "user", rpcId: "another-client" } }),
+      event("assistant/message", { message: { content: [{ type: "text", text: "Earlier turn." }] } }),
+      event("turn/end", { turn: 7, reason: { kind: "completed" } }),
+      event("turn/start", { turn: 8 }),
+      event("step/start", { turn: 8, step: 1 }),
+      event("user/message", { source: { kind: "user", rpcId: requestId } }),
+      event("assistant/message", {
+        turn: 8,
+        step: 1,
+        message: {
+          source: { provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+          content: [{ type: "text", text: "This turn." }],
+        },
+        stream: [{ type: "text-chunks", time0: -500, index: 0, dt: [], texts: ["This turn."] }],
+        usage: { inputTokens: 12, outputTokens: 8, totalTokens: 25 },
+      }),
+      event("step/end", { turn: 8, step: 1 }),
+      event("turn/end", { turn: 8, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "Measure this turn",
+      onPromptObserved: () => undefined,
+      onUpdate: (update) => updates.push(update),
+    });
+    expect(updates.map((update) => update.text)).toEqual(["This turn."]);
+    expect(result).toEqual({
+      stopReason: "end_turn",
+      accounting: {
+        inputTokens: 17,
+        outputTokens: 8,
+        outputTokensPerSecond: 16,
+        provider: "deepseek-official",
+        model: "DeepSeek-V4.1-Pro",
+      },
+    });
+  });
+
+  it("streams a correlated prompt in a turn already open at the snapshot", async () => {
+    const host = new FakeHost();
+    const observed: string[] = [];
+    host.onPrompt = (requestId) => [
+      event("step/start", { turn: 7, step: 1 }),
+      event("user/message", {
+        source: { kind: "user", rpcId: requestId },
+        content: [{ type: "text", text: "Queued prompt" }],
+      }),
+      event("assistant/message", {
+        turn: 7,
+        step: 1,
+        message: {
+          source: { provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+          content: [{ type: "text", text: "Queued reply." }],
+        },
+        stream: [{ type: "text-chunks", time0: -500, index: 0, dt: [], texts: ["Queued reply."] }],
+        usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
+      }),
+      event("step/end", { turn: 7, step: 1 }),
+      event("turn/end", { turn: 7, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "Queued prompt",
+      onPromptObserved: () => observed.push("matched"),
+      onTurnEnded: () => observed.push("ended"),
+      onUpdate: (update) => observed.push(update.text),
+    });
+
+    expect(observed).toEqual(["matched", "Queued prompt", "Queued reply.", "ended"]);
+    expect(result).toEqual({ stopReason: "end_turn" });
+  });
+
+  it("keeps a visible host reply when its producer omitted prompt attribution", async () => {
+    const host = new FakeHost();
+    const updates: SessionUpdate[] = [];
+    host.onPrompt = [
+      event("turn/start", { turn: 1 }),
+      event("user/message", { content: [{ type: "text", text: "Hello" }] }),
+      event("assistant/message", { message: { content: [{ type: "text", text: "Still visible." }] } }),
+      event("turn/end", { turn: 1, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "Hello",
+      onPromptObserved: () => { throw new Error("unattributed prompt must not start timing"); },
+      onUpdate: (update) => updates.push(update),
+    });
+
+    expect(updates.map((update) => update.text)).toEqual(["Hello", "Still visible."]);
+    expect(result).toEqual({ stopReason: "end_turn" });
+  });
+
+  it("withholds token counts when one host turn batches multiple clients' prompts", async () => {
+    const host = new FakeHost();
+    const observed: string[] = [];
+    host.onPrompt = (requestId) => [
+      event("turn/start", { turn: 1 }),
+      event("step/start", { turn: 1, step: 1 }),
+      event("user/message", {
+        source: { kind: "user", rpcId: "another-client" },
+        content: [{ type: "text", text: "Another prompt" }],
+      }),
+      event("user/message", { source: { kind: "user", rpcId: requestId } }),
+      event("assistant/message", {
+        turn: 1,
+        step: 1,
+        message: {
+          source: { provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+          content: [{ type: "text", text: "Shared reply." }],
+        },
+        usage: { inputTokens: 20, outputTokens: 8, totalTokens: 28 },
+        stream: [],
+      }),
+      event("step/end", { turn: 1, step: 1 }),
+      event("turn/end", { turn: 1, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "One of two prompts",
+      onPromptObserved: () => observed.push("matched"),
+      onUpdate: (update) => observed.push(update.text),
+    });
+    expect(observed).toEqual(["matched", "Shared reply."]);
+    expect(result).toEqual({ stopReason: "end_turn" });
+  });
+
+  it("ignores a malformed turn end and keeps the correlated reply without accounting", async () => {
+    const host = new FakeHost();
+    const updates: SessionUpdate[] = [];
+    host.onPrompt = (requestId) => [
+      event("turn/start", { turn: 1 }),
+      event("user/message", { source: { kind: "user", rpcId: requestId } }),
+      event("turn/end", { turn: 1, reason: { kind: 17 } }),
+      event("assistant/message", { message: { content: [{ type: "text", text: "Complete reply." }] } }),
+      event("turn/end", { turn: 1, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "Hello",
+      onPromptObserved: () => undefined,
+      onUpdate: (update) => updates.push(update),
+    });
+
+    expect(updates.map((update) => update.text)).toEqual(["Complete reply."]);
+    expect(result).toEqual({ stopReason: "end_turn" });
+  });
+
+  it("keeps exact counts without a rate when the compact model stream is malformed", async () => {
+    const host = new FakeHost();
+    host.onPrompt = (requestId) => [
+      event("turn/start", { turn: 1 }),
+      event("user/message", { source: { kind: "user", rpcId: requestId } }),
+      event("step/start", { turn: 1, step: 1 }),
+      event("assistant/message", {
+        turn: 1,
+        step: 1,
+        message: { source: { provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" } },
+        usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14 },
+        stream: [{ type: "text-chunks", time0: -500, index: 0, dt: [], texts: [42] }],
+      }),
+      event("step/end", { turn: 1, step: 1 }),
+      event("turn/end", { turn: 1, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "Hello",
+      onPromptObserved: () => undefined,
+      onUpdate: () => undefined,
+    });
+
+    expect(result).toEqual({
+      stopReason: "end_turn",
+      accounting: { inputTokens: 10, outputTokens: 4, provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+    });
+  });
+
+  it("streams text and keeps exact counts when the host sends an invalid settlement timestamp", async () => {
+    const host = new FakeHost();
+    const updates: SessionUpdate[] = [];
+    host.onPrompt = (requestId) => [
+      event("turn/start", { turn: 1 }),
+      event("user/message", { source: { kind: "user", rpcId: requestId } }),
+      event("step/start", { turn: 1, step: 1 }),
+      event("assistant/message", {
+        turn: 1,
+        step: 1,
+        message: {
+          source: { provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+          content: [{ type: "text", text: "Still visible." }],
+        },
+        usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14 },
+        stream: [{ type: "text-chunks", time0: -500, index: 0, dt: [], texts: ["Still visible."] }],
+      }, "wrong clock"),
+      event("step/end", { turn: 1, step: 1 }),
+      event("turn/end", { turn: 1, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "Hello",
+      onPromptObserved: () => undefined,
+      onUpdate: (update) => updates.push(update),
+    });
+
+    expect(updates.map((update) => update.text)).toEqual(["Still visible."]);
+    expect(result).toEqual({
+      stopReason: "end_turn",
+      accounting: { inputTokens: 10, outputTokens: 4, provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+    });
   });
 
   it("reads a turn the host aborted as a cancellation", async () => {

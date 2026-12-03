@@ -85,6 +85,16 @@ struct HostsSheet: View {
                     Text("This signs this device out of the host and drops its saved tokens.")
                 }
 
+                if let host = store.activeHost, host.chatToken?.isEmpty == false {
+                    Section("Usage") {
+                        NavigationLink {
+                            HostQuotaView(host: host)
+                        } label: {
+                            Label("Account Quotas", systemImage: "gauge.with.dots.needle.50percent")
+                        }
+                    }
+                }
+
                 Section("Appearance") {
                     Picker("Theme", selection: $themePreference) {
                         Text("Light").tag("light")
@@ -344,6 +354,125 @@ private struct HostRow: View {
         case .notClutch: return .orange
         case .offline: return .red
         case .unknown: return .secondary
+        }
+    }
+}
+
+struct HostQuotaView: View {
+    var host: ClutchHost
+    @State private var phase: Phase = .loading
+    @State private var loadID = UUID()
+
+    private enum Phase {
+        case loading
+        case ready(SessionsClient.AccountQuotaSnapshot)
+        case failed
+    }
+
+    var body: some View {
+        Group {
+            switch phase {
+            case .loading:
+                ProgressView("Loading Account Quotas…")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .failed:
+                ContentUnavailableView {
+                    Label("Couldn’t Load Account Quotas", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(host.name)
+                } actions: {
+                    Button("Try Again") { Task { await load() } }
+                }
+            case .ready(let snapshot):
+                quotaList(snapshot)
+            }
+        }
+        .navigationTitle("Account Quotas")
+        .task(id: host.pairingKey) { await load() }
+    }
+
+    private func quotaList(_ snapshot: SessionsClient.AccountQuotaSnapshot) -> some View {
+        let windows = snapshot.available ? snapshot.windows.filter { $0.skip != true } : []
+        return List {
+            Section("Source") {
+                LabeledContent("Host", value: host.name)
+                LabeledContent("Reported By", value: snapshot.source)
+                if let generated = AcpSessionInfo.updatedDate(snapshot.generatedAt) {
+                    LabeledContent("Snapshot") { dateLabel(generated) }
+                }
+            }
+            if windows.isEmpty {
+                Section {
+                    Text("This host has no current account quota data.")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section("Quota Windows") {
+                    ForEach(windows.indices, id: \.self) { index in
+                        quotaRow(windows[index])
+                    }
+                }
+            }
+        }
+        .refreshable { await load() }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Refresh Quotas", systemImage: "arrow.clockwise") { Task { await load() } }
+            }
+        }
+    }
+
+    private func quotaRow(_ window: SessionsClient.AccountQuotaSnapshot.Window) -> some View {
+        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+            Text(window.providerLabel ?? window.provider)
+                .font(ClutchFont.caption)
+                .foregroundStyle(.secondary)
+            Text(window.label)
+                .font(ClutchFont.body)
+            if window.remainingUnknown != true, let percent = window.remainingPercent {
+                ProgressView(value: percent, total: 100) {
+                    Text("\((percent / 100).formatted(.percent.precision(.fractionLength(0)))) Remaining")
+                }
+                .font(ClutchFont.caption)
+            } else if window.remainingUnknown == true || window.absoluteRemaining == nil {
+                Text("Remaining Quota Unavailable")
+                    .font(ClutchFont.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if window.remainingUnknown != true, let amount = window.absoluteRemaining {
+                LabeledContent("Remaining") {
+                    if let limit = window.absoluteLimit {
+                        Text("\(amount.formatted()) / \(limit.formatted()) \(window.quotaUnit ?? "")")
+                    } else {
+                        Text("\(amount.formatted()) \(window.quotaUnit ?? "")")
+                    }
+                }
+                .font(ClutchFont.caption)
+            }
+            if let reset = AcpSessionInfo.updatedDate(window.resetAt) {
+                LabeledContent("Resets") { dateLabel(reset) }
+                    .font(ClutchFont.caption)
+            }
+        }
+        .padding(.vertical, ClutchSpacing.hair)
+    }
+
+    private func dateLabel(_ date: Date) -> some View {
+        Text(date, format: .dateTime.month(.abbreviated).day().hour(.defaultDigits(amPM: .abbreviated)).minute())
+            .environment(\.timeZone, TimeZone(identifier: "America/Chicago") ?? .current)
+    }
+
+    private func load() async {
+        let id = UUID()
+        loadID = id
+        phase = .loading
+        do {
+            let snapshot = try await SessionsClient(host: host).accountQuotas()
+            guard !Task.isCancelled, loadID == id else { return }
+            phase = .ready(snapshot)
+        } catch {
+            guard !Task.isCancelled, loadID == id else { return }
+            phase = .failed
         }
     }
 }

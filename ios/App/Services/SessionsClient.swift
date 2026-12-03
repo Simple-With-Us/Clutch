@@ -100,7 +100,8 @@ public struct SessionsClient {
         limit: Int = SessionListLimit.initial,
         includingArchived: Bool = false,
         folder: String? = nil,
-        includeDescendants: Bool = true
+        includeDescendants: Bool = true,
+        timeout: TimeInterval = 90
     ) async throws -> SessionListPage {
         var comps = try base()
         comps.path = "/clutch/v1/sessions"
@@ -118,7 +119,7 @@ public struct SessionsClient {
         }
         comps.queryItems = items
         guard let url = comps.url else { throw ChatClientError.badHost }
-        let (data, resp) = try await URLSession.shared.data(for: authorized(url))
+        let (data, resp) = try await URLSession.shared.data(for: authorized(url, timeout: timeout))
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             throw ChatClientError.http((resp as? HTTPURLResponse)?.statusCode ?? -1)
         }
@@ -326,6 +327,39 @@ public struct SessionsClient {
             throw ChatClientError.http((resp as? HTTPURLResponse)?.statusCode ?? -1)
         }
         return try JSONDecoder().decode(MuseContextControls.self, from: data)
+    }
+
+    func accountQuotas() async throws -> AccountQuotaSnapshot {
+        var components = try base()
+        components.path = "/clutch/v1/quotas"
+        guard let url = components.url else { throw ChatClientError.badHost }
+        var request = try authorized(url, timeout: 15)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else { throw ChatClientError.http(status) }
+        return try JSONDecoder().decode(AccountQuotaSnapshot.self, from: data)
+    }
+
+    struct AccountQuotaSnapshot: Decodable, Sendable {
+        var available: Bool
+        var source: String
+        var generatedAt: String?
+        var windows: [Window]
+
+        struct Window: Decodable, Sendable {
+            var id: String
+            var provider: String
+            var providerLabel: String?
+            var label: String
+            var quotaUnit: String?
+            var resetAt: String?
+            var remainingPercent: Double?
+            var absoluteRemaining: Double?
+            var absoluteLimit: Double?
+            var remainingUnknown: Bool?
+            var skip: Bool?
+        }
     }
 
     // MARK: - Crons

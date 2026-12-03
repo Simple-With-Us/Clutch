@@ -82,6 +82,8 @@ import { museSessionUsage, withMuseContext } from "./muse-session-metrics.ts";
 import { normalizeSessionFolder, sessionIsInFolder } from "./session-folder-scope.ts";
 import { ContextPolicySchema, compactAvailabilityFromUpdate, contextUsageFromUpdate, shouldCompactEarly, type ContextPolicy, type ContextUsage } from "./muse-context.ts";
 import { attachMuseErrorDiagnostics, museErrorDiagnostics } from "./muse-error-diagnostics.ts";
+import type { DshTurnAccounting } from "./dsh-host-turn-accounting.ts";
+import { collectTurnMetrics } from "./turn-metrics.ts";
 import { createTurnDiagnostics, type TurnDiagnosticHandle, type TurnOutcome } from "./turn-diagnostics.ts";
 import { attachMuseAuthFailure, isMuseAuthAttemptId, MuseAuthController, type MuseAuthBridge, type MuseUrlElicitation } from "./muse-auth.ts";
 import {
@@ -907,7 +909,7 @@ function bearerOk(authorization: string | undefined, token: string): boolean {
 }
 
 /** One replayed transcript entry; the shape both engine backends speak. */
-type AcpUpdate = SessionUpdate;
+type AcpUpdate = SessionUpdate & { observedToolState?: string };
 
 function toolContentText(content: unknown): string {
   if (!Array.isArray(content)) return "";
@@ -2167,7 +2169,15 @@ export class Bridge implements MuseAuthBridge {
           }
         }
         const update = normalizeSessionUpdate(msg.params);
-        if (update) this.onUpdate?.(update);
+        if (update) {
+          if (update.kind === "tool_call" || update.kind === "tool_call_update") {
+            // The rendering vocabulary collapses pending and running.
+            // Keep the wire phase separate so timing starts with execution.
+            const state = params.update.status;
+            update.observedToolState = typeof state === "string" ? state : "unknown";
+          }
+          this.onUpdate?.(update);
+        }
         continue;
       }
       if (typeof msg.id === "number") {
@@ -2453,6 +2463,7 @@ interface ChatSession {
   cwd: string;
   busy: boolean;
   diagnostics?: TurnDiagnosticHandle;
+  turnMetrics?: ReturnType<typeof collectTurnMetrics>;
   stream: ((u: AcpUpdate) => void) | null;
   /** The model this session runs, as the client asked for it. */
   model?: string;
@@ -3077,6 +3088,7 @@ async function main(): Promise<void> {
       // Keep the request retryable until the host accepts the answer.
       if (ok) {
         session.hostApprovals.delete(requestId);
+        session.turnMetrics?.approvalSettled(requestId);
         notifyActivityPush();
       }
       return ok;
@@ -3095,6 +3107,7 @@ async function main(): Promise<void> {
       for (const [requestId, approval] of session.hostApprovals) {
         if (approval.eventId !== eventId) continue;
         session.hostApprovals.delete(requestId);
+        session.turnMetrics?.approvalSettled(requestId);
         session.pendingPermissions.delete(requestId);
         const timer = session.permissionTimers.get(requestId);
         if (timer) {
@@ -4240,6 +4253,14 @@ async function main(): Promise<void> {
         "cache-control": "no-cache",
         connection: "keep-alive",
       });
+      const turnMetrics = collectTurnMetrics();
+      let measuringPrompt = false;
+      const beginPrompt = () => {
+        turnMetrics.beginPrompt();
+        measuringPrompt = true;
+      };
+      let reportedTurnModel: SessionModelMetadata | undefined;
+      let turnAccounting: DshTurnAccounting | undefined;
       const turnDiagnostics = diagnostics.start({ engine });
       sseSend(res, "start", { sessionId: chatId, engine, diagnosticId: turnDiagnostics.turnId });
       if (engine !== "muse") sseSend(res, "capabilities", { supportsSteering: false });
@@ -4249,6 +4270,7 @@ async function main(): Promise<void> {
       active.busy = true;
       notifyActivityPush();
       active.diagnostics = turnDiagnostics;
+      active.turnMetrics = turnMetrics;
       // Engine diagnostics ride the bridge as [stderr]-prefixed message
       // chunks (the Shellular-visible contract). On a polished surface they
       // are working detail, not the answer — route them to `thought` without
@@ -4276,6 +4298,7 @@ async function main(): Promise<void> {
         if (u.kind === "tool_call" || u.kind === "tool_call_update") {
           turnDiagnostics.record("tool", { status: u.toolStatus ?? "running" });
           const id = u.toolCallId ?? "";
+          if (measuringPrompt) turnMetrics.tool(id, u.observedToolState ?? u.toolStatus);
           if (u.kind === "tool_call" && u.text) toolNames.set(id, u.text);
           const name = u.kind === "tool_call" ? u.text : (toolNames.get(id) ?? u.text);
           sseSend(res, "tool", {
@@ -4298,6 +4321,9 @@ async function main(): Promise<void> {
           return;
         }
         const r = route(u);
+        if (measuringPrompt && u.kind === "agent_message_chunk" && r.event === "message") {
+          turnMetrics.visibleText(r.text);
+        }
         turnDiagnostics.record("progress", { phase: r.event === "thought" ? "thinking" : "streaming", count: r.text.length });
         sseSend(res, r.event, { text: r.text });
         if (u.kind !== "user_message_chunk") sink?.onUpdate(u.kind, r.text);
@@ -4308,6 +4334,7 @@ async function main(): Promise<void> {
       // answer, which is what the bridge does when no turn is watching.
       if (asksForPermissions) {
         active.permission = (request) => {
+          if (measuringPrompt) turnMetrics.approval(request.requestId);
           turnDiagnostics.record("permission", { permissionKind: "approval", outcome: "pending" });
           sseSend(res, "permission", {
             requestId: request.requestId,
@@ -4350,6 +4377,8 @@ async function main(): Promise<void> {
       const finish = (event: string, data: unknown): void => {
         if (settled) return;
         settled = true;
+        turnMetrics.complete();
+        measuringPrompt = false;
         const parsedTerminal = z.object({ stopReason: z.string().optional() }).safeParse(data);
         const reason = parsedTerminal.success ? parsedTerminal.data.stopReason : undefined;
         if (compactionInProgress) {
@@ -4360,6 +4389,7 @@ async function main(): Promise<void> {
         turnDiagnostics.finish(outcome);
         log(`chat diagnostic id=${turnDiagnostics.turnId} outcome=${outcome}`);
         delete active.diagnostics;
+        delete active.turnMetrics;
         stopUsage();
         active.busy = false;
         notifyActivityPush();
@@ -4371,6 +4401,7 @@ async function main(): Promise<void> {
         // blocked on the answer, and a cancelled turn would never send it.
         releasePermissions(active);
         active.answerPermission = null;
+        sseSend(res, "turn_metrics", turnMetrics.snapshot(reportedTurnModel, turnAccounting));
         sseSend(res, event, data);
         res.end();
       };
@@ -4485,6 +4516,7 @@ async function main(): Promise<void> {
               log(`chat host-model refused session=${chatId} message=${(err as Error).message.slice(0, 120)}`);
             }
             log(`chat host-turn session=${chatId} hostSession=${sessionId}`);
+            if (settled) return;
             const result = await viaHost((client) => runDshHostTurn(client, {
               sessionId,
               prompt,
@@ -4494,8 +4526,16 @@ async function main(): Promise<void> {
                 ...(image.name ? { name: image.name } : {}),
               })),
               onUpdate: (update) => active.stream?.(update),
+              onPromptObserved: beginPrompt,
+              onTurnEnded: () => {
+                turnMetrics.complete();
+                measuringPrompt = false;
+              },
               signal: turnAbort.signal,
             }));
+            turnMetrics.complete();
+            measuringPrompt = false;
+            turnAccounting = result.accounting;
             log(`chat end session=${chatId} stopReason=${result.stopReason}`);
             if (sink) {
               try {
@@ -4521,8 +4561,11 @@ async function main(): Promise<void> {
         await bridge.initialize();
         if (engine === "muse") sseSend(res, "capabilities", { supportsSteering: bridge.steeringSupported() });
         // This turn answers its own questions, the way a bridge always has.
-        active.answerPermission = (requestId, optionId) =>
-          bridge.answerPermission(requestId, optionId);
+        active.answerPermission = (requestId, optionId) => {
+          const answered = bridge.answerPermission(requestId, optionId);
+          if (answered) turnMetrics.approvalSettled(requestId);
+          return answered;
+        };
         if (!active.bridgeSessionId) {
           // A thread the client resumed keeps its own session id, whichever
           // engine owns it: the dsh-hosted engines resume by that id too, and
@@ -4686,7 +4729,11 @@ async function main(): Promise<void> {
           }
         }
         if (settled) return;
+        reportedTurnModel = bridge.modelMetadata(active.bridgeSessionId) ?? undefined;
+        beginPrompt();
         const result = await bridge.prompt(active.bridgeSessionId, prompt, images, active.cwd);
+        turnMetrics.complete();
+        measuringPrompt = false;
         if (engine === "muse" && prompt.trim() === "/compact") {
           turnDiagnostics.record("compaction", { status: ["endTurn", "end_turn"].includes(result.stopReason) ? "completed" : result.stopReason === "cancelled" ? "cancelled" : "failed" });
           compactionInProgress = false;
@@ -4703,6 +4750,8 @@ async function main(): Promise<void> {
         }
         finish("done", { stopReason: result.stopReason ?? "endTurn", sessionId: chatId, remoteSessionId: remoteId() });
       } catch (err) {
+        turnMetrics.complete();
+        measuringPrompt = false;
         if (compactionInProgress) turnDiagnostics.record("compaction", { status: settled ? "cancelled" : "failed" });
         compactionInProgress = false;
         const turnError = museErrorDiagnostics(err);

@@ -426,6 +426,23 @@ public struct PermissionRequests: Equatable, Sendable {
     }
 }
 
+/// Observations for one live prompt. Missing fields were not measured by the host.
+public struct AcpTurnMetrics: Decodable, Equatable, Sendable {
+    public var elapsedMs: Int?
+    public var setupMs: Int?
+    public var firstVisibleTextMs: Int?
+    public var toolCount: Int
+    public var toolActiveMs: Int?
+    public var approvalCount: Int
+    public var approvalWaitMs: Int?
+    public var model: String?
+    public var provider: String?
+    public var usageProvenance: String
+    public var inputTokens: Int?
+    public var outputTokens: Int?
+    public var outputTokensPerSecond: Double?
+}
+
 /// Real token accounting for one session, as reported by the engine.
 ///
 /// Every field is optional because the sidecar omits what it could not read.
@@ -625,6 +642,8 @@ public struct AcpSessionInfo: Decodable, Equatable, Identifiable, Sendable {
     public var projectId: String?
     /// True when the user archived it.  Archived threads are hidden, never gone.
     public var archived: Bool?
+    /// Passed to the thread opened immediately after creating it.
+    public var initialTurnMetrics: AcpTurnMetrics?
 
     private static let dateParser = AcpSessionDateParser()
 
@@ -639,7 +658,8 @@ public struct AcpSessionInfo: Decodable, Equatable, Identifiable, Sendable {
         model: String? = nil,
         usage: AcpSessionUsage? = nil,
         projectId: String? = nil,
-        archived: Bool? = nil
+        archived: Bool? = nil,
+        initialTurnMetrics: AcpTurnMetrics? = nil
     ) {
         self.sessionId = sessionId
         self.cwd = cwd
@@ -650,6 +670,7 @@ public struct AcpSessionInfo: Decodable, Equatable, Identifiable, Sendable {
         self.usage = usage
         self.projectId = projectId
         self.archived = archived
+        self.initialTurnMetrics = initialTurnMetrics
     }
 
     /// What the row shows when the session has no usable title.

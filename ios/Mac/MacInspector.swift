@@ -12,6 +12,9 @@ struct MacInspector: View {
     var plan: [AcpPlanEntry]
     /// The newest usage record the sidecar sent.
     var usage: AcpSessionUsage?
+    var lastTurn: AcpTurnMetrics?
+    var changes: [ThreadChange]
+    var onShowChange: (String) -> Void
     /// What the context holds, when the engine reported it.
     var contextLabel: String?
     /// The approval the engine is waiting on.
@@ -39,7 +42,9 @@ struct MacInspector: View {
                     }
                 }
                 section("Context") {
-                    if let contextLabel {
+                    if let breakdown = usage?.contextBreakdown {
+                        ContextPanel(breakdown: breakdown)
+                    } else if let contextLabel {
                         Text(contextLabel)
                             .font(ClutchFont.monoMicro)
                             .foregroundStyle(.secondary)
@@ -48,13 +53,39 @@ struct MacInspector: View {
                         empty("The engine has not reported the context.")
                     }
                 }
-                section("Usage") {
+                if let lastTurn {
+                    section("Latest Turn") {
+                        ClutchTurnMetricsDisclosure(metrics: lastTurn)
+                    }
+                }
+                section(usage?.basis == "session-totals" ? "Session Usage" : "Engine Usage") {
                     usageRows
+                }
+                if !changes.isEmpty {
+                    section("Changes") {
+                        ForEach(changes) { change in
+                            Button {
+                                onShowChange(change.id)
+                            } label: {
+                                Label(change.path, systemImage: "doc.badge.gearshape")
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                            .buttonStyle(.plain)
+                            .font(ClutchFont.caption)
+                            .help(change.path)
+                        }
+                    }
                 }
             }
             .padding(ClutchSpacing.base)
         }
         .frame(minWidth: 220)
+    }
+
+    struct ThreadChange: Identifiable {
+        var id: String
+        var path: String
     }
 
     /// One labelled part of the inspector.
@@ -126,17 +157,31 @@ struct MacInspector: View {
     private var usageRows: some View {
         if let usage {
             VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
-                if let breakdown = usage.contextBreakdown {
-                    ContextPanel(breakdown: breakdown)
-                }
                 if let model = usage.model {
                     usageRow("Model", model)
                 }
-                usageRow("Input", AcpSessionUsage.compact(usage.inputTokens))
-                usageRow("Output", AcpSessionUsage.compact(usage.outputTokens))
-                usageRow("Total", AcpSessionUsage.compact(usage.totalTokens))
-                if let rate = usage.outputTokensPerSecond {
-                    usageRow("Rate", String(format: "%.1f tok/s", rate))
+                if let provider = usage.provider {
+                    usageRow("Provider", provider)
+                }
+                if usage.inputTokensReported != false {
+                    usageRow("Input Tokens", usage.inputTokens.formatted())
+                }
+                if usage.outputTokensReported != false {
+                    usageRow("Output Tokens", usage.outputTokens.formatted())
+                }
+                if let cached = usage.cachedTokens ?? usage.cacheReadTokens {
+                    usageRow("Cached Tokens", cached.formatted())
+                }
+                if let rate = usage.responseTokensPerSecond {
+                    usageRow("Completion Rate", String(format: "%.1f tok/s", rate))
+                } else if let rate = usage.outputTokensPerSecond {
+                    usageRow("Reported Rate", String(format: "%.1f tok/s", rate))
+                }
+                if usage.totalsComplete == false {
+                    empty("Partial Usage History")
+                }
+                if usage.inputTokensReported == false, usage.outputTokensReported == false {
+                    empty("Token Counts Unavailable")
                 }
             }
         } else {

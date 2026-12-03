@@ -17,6 +17,7 @@ public struct HostSwitcher: View {
     /// A surface with a turn running opens the pick in a new window here,
     /// because switching in place would drop the turn.
     let onSelect: ((ClutchHost) -> Void)?
+    let onCheckStatus: (() -> Void)?
 
     /// The sheet the picker can open.
     private enum Sheet: String, Identifiable {
@@ -32,6 +33,7 @@ public struct HostSwitcher: View {
         store: HostStore,
         compact: Bool = false,
         status: HostStatus? = nil,
+        onCheckStatus: (() -> Void)? = nil,
         onSelect: ((ClutchHost) -> Void)? = nil
     ) {
         self.host = host
@@ -39,6 +41,7 @@ public struct HostSwitcher: View {
         self.compact = compact
         self.status = status
         self.onSelect = onSelect
+        self.onCheckStatus = onCheckStatus
     }
 
     public var body: some View {
@@ -52,15 +55,19 @@ public struct HostSwitcher: View {
                     }
                 } label: {
                     if candidate.id == host.id {
-                        Label(candidate.name, systemImage: "checkmark")
+                        Label("\(candidate.name) · \(shownStatus.label)", systemImage: "checkmark")
                     } else {
                         // Every other host carries its reachability, so the
                         // picker shows which ones can actually answer.
-                        Label(candidate.name, systemImage: candidate.status.symbol)
+                        Label("\(candidate.name) · \(candidate.status.label)", systemImage: candidate.status.symbol)
                     }
                 }
             }
             Divider()
+            Button("Check Host Status", systemImage: "arrow.clockwise") {
+                onCheckStatus?()
+                Task { await store.refreshStatuses() }
+            }
             Button {
                 sheet = .addHost
             } label: {

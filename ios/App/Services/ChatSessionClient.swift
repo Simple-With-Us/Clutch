@@ -11,6 +11,7 @@ public enum ChatStreamEvent: Equatable {
     /// One tool call the agent ran, or a status update to one already shown.
     case tool(AcpToolCall)
     case done(stopReason: String, sessionId: String, remoteSessionId: String?)
+    case turnMetrics(AcpTurnMetrics)
     case usage(AcpSessionUsage)
     /// The engine is waiting for a permission request to be answered.
     case permission(AcpPermissionRequest)
@@ -284,6 +285,10 @@ public struct ChatSessionClient {
                 sessionId: (json["sessionId"] as? String) ?? "",
                 remoteSessionId: json["remoteSessionId"] as? String
             )
+        case "turn_metrics":
+            guard let metricsData = try? JSONSerialization.data(withJSONObject: json),
+                  let metrics = try? JSONDecoder().decode(AcpTurnMetrics.self, from: metricsData) else { return nil }
+            return .turnMetrics(metrics)
         case "usage":
             // The sidecar pushes the engine's own accounting record as it
             // writes it; without this case the event was dropped and the

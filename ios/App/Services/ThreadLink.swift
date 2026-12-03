@@ -54,7 +54,13 @@ public struct ThreadLink: Equatable, Sendable {
         let sessionId = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !sessionId.isEmpty else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        let hostId = items.first(where: { $0.name == "host" })?.value.flatMap(UUID.init(uuidString:))
+        let hostId: UUID?
+        if let item = items.first(where: { $0.name == "host" }) {
+            guard let raw = item.value, let parsed = UUID(uuidString: raw) else { return nil }
+            hostId = parsed
+        } else {
+            hostId = nil
+        }
         let namedEngine = items.first(where: { $0.name == "engine" })?.value
         let engine = (namedEngine?.isEmpty == false) ? namedEngine : nil
         return ThreadLink(sessionId: sessionId, hostId: hostId, engine: engine)

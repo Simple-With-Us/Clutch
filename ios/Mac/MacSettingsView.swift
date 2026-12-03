@@ -9,6 +9,9 @@ struct MacSettingsView: View {
     @AppStorage("clutch_theme_preference") private var themePreference: String = "light"
     @AppStorage(MacBusySendMode.storageKey) private var busySendModeRawValue = MacBusySendMode.defaultMode.rawValue
 
+    @State private var hostStore = HostStore.shared
+    @State private var quotaHost: ClutchHost?
+
     private var busySendMode: MacBusySendMode {
         MacBusySendMode(rawValue: busySendModeRawValue) ?? .queue
     }
@@ -22,6 +25,14 @@ struct MacSettingsView: View {
                     Text("Dark").tag("dark")
                 }
                 .pickerStyle(.segmented)
+            }
+
+            if let host = hostStore.activeHost, host.chatToken?.isEmpty == false {
+                Section("Usage") {
+                    Button("Account Quotas", systemImage: "gauge.with.dots.needle.50percent") {
+                        quotaHost = host
+                    }
+                }
             }
 
             Section("Messages While Working") {
@@ -38,5 +49,16 @@ struct MacSettingsView: View {
         .formStyle(.grouped)
         .frame(width: 420)
         .padding(.vertical, 8)
+        .sheet(item: $quotaHost) { host in
+            NavigationStack {
+                HostQuotaView(host: host)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { quotaHost = nil }
+                        }
+                    }
+            }
+            .frame(minWidth: 420, minHeight: 380)
+        }
     }
 }

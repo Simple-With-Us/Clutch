@@ -150,3 +150,100 @@ final class ToolStatusMappingTests: XCTestCase {
         XCTAssertEqual(ClutchStatus(toolStatus: "something-new"), .running)
     }
 }
+
+
+final class TurnMetricsWireTests: XCTestCase {
+    func testDecodesOptionalTurnMetricsWithoutInventingUsageOrRate() throws {
+        let event = ChatSessionClient.decode(
+            event: "turn_metrics",
+            payload: #"{"elapsedMs":1500,"setupMs":220,"firstVisibleTextMs":310,"toolCount":2,"approvalCount":1,"usageProvenance":"unavailable"}"#
+        )
+        guard case .turnMetrics(let metrics) = event else {
+            return XCTFail("Expected turn metrics")
+        }
+        XCTAssertEqual(metrics.elapsedMs, 1500)
+        XCTAssertEqual(metrics.setupMs, 220)
+        XCTAssertEqual(metrics.firstVisibleTextMs, 310)
+        XCTAssertEqual(metrics.toolCount, 2)
+        XCTAssertEqual(metrics.approvalCount, 1)
+        XCTAssertNil(metrics.inputTokens)
+        XCTAssertNil(metrics.outputTokensPerSecond)
+        XCTAssertNil(metrics.approvalWaitMs)
+    }
+}
+
+@MainActor
+final class TurnMetricsReloadTests: XCTestCase {
+    func testRemapsLiveReportToReloadedPromptAcrossReplyChunks() throws {
+        let report = try makeReport()
+        let live = [
+            ThreadBubbleItem(id: "live-prompt", role: .user, text: "Review this file."),
+            ThreadBubbleItem(id: "live-reply", role: .assistant, text: "No issues found.")
+        ]
+        let replay = SessionThreadModel.bubbles(from: [
+            AcpHistoryEntry(sessionId: "s", kind: "user_message_chunk", text: "Review this file."),
+            AcpHistoryEntry(sessionId: "s", kind: "agent_message_chunk", text: "No issues "),
+            AcpHistoryEntry(sessionId: "s", kind: "agent_message_chunk", text: "found.")
+        ])
+
+        let reports = SessionThreadModel.metricsAfterReload(
+            ["live-prompt": report], previous: live, replay: replay, historyMayBeTruncated: false
+        )
+        XCTAssertEqual(reports, [replay[0].id: report])
+        XCTAssertEqual(
+            SessionThreadModel.metricsAfterReload(
+                reports, previous: replay, replay: replay, historyMayBeTruncated: false
+            ),
+            reports
+        )
+    }
+
+    func testDoesNotRemapByTextWhenEitherTranscriptRepeatsThePrompt() throws {
+        let report = try makeReport()
+        let live = [
+            ThreadBubbleItem(id: "live-prompt", role: .user, text: "Review this file."),
+            ThreadBubbleItem(id: "live-reply", role: .assistant, text: "No issues found.")
+        ]
+        let retry = ThreadBubbleItem(id: "interrupted-prompt", role: .user, text: "Review this file.")
+        let replay = SessionThreadModel.bubbles(from: [
+            AcpHistoryEntry(sessionId: "s", kind: "user_message_chunk", text: "Review this file."),
+            AcpHistoryEntry(sessionId: "s", kind: "agent_message_chunk", text: "No issues found.")
+        ])
+
+        XCTAssertTrue(SessionThreadModel.metricsAfterReload(
+            ["live-prompt": report], previous: live + [retry], replay: replay, historyMayBeTruncated: false
+        ).isEmpty)
+        XCTAssertTrue(SessionThreadModel.metricsAfterReload(
+            ["live-prompt": report], previous: live, replay: replay + [retry], historyMayBeTruncated: false
+        ).isEmpty)
+        XCTAssertTrue(SessionThreadModel.metricsAfterReload(
+            ["live-prompt": report], previous: live, replay: replay, historyMayBeTruncated: true
+        ).isEmpty)
+    }
+
+    func testStableToolIDIdentifiesTheCorrectPromptInTruncatedHistory() throws {
+        let report = try makeReport()
+        let live = [
+            ThreadBubbleItem(id: "live-prompt", role: .user, text: "Run the tests."),
+            ThreadBubbleItem(id: "live-tool", role: .tool, text: "Bash", toolCallId: "call-2")
+        ]
+        let replay = SessionThreadModel.bubbles(from: [
+            AcpHistoryEntry(sessionId: "s", kind: "user_message_chunk", text: "Run the tests."),
+            AcpHistoryEntry(sessionId: "s", kind: "tool_call", text: "Bash", toolCallId: "call-1"),
+            AcpHistoryEntry(sessionId: "s", kind: "user_message_chunk", text: "Run the tests."),
+            AcpHistoryEntry(sessionId: "s", kind: "tool_call", text: "Bash", toolCallId: "call-2")
+        ])
+
+        XCTAssertEqual(
+            SessionThreadModel.metricsAfterReload(
+                ["live-prompt": report], previous: live, replay: replay, historyMayBeTruncated: true
+            ),
+            [replay[2].id: report]
+        )
+    }
+
+    private func makeReport() throws -> AcpTurnMetrics {
+        let payload = #"{"elapsedMs":1500,"toolCount":0,"approvalCount":0,"usageProvenance":"unavailable"}"#
+        return try JSONDecoder().decode(AcpTurnMetrics.self, from: Data(payload.utf8))
+    }
+}

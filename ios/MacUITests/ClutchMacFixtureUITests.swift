@@ -236,6 +236,8 @@ final class ClutchMacFixtureUITests: XCTestCase {
             setup.waitForGone(app.buttons["Stop"].firstMatch, timeout: 30),
             "the composer still offered a stop button after the turn ended"
         )
+        let details = app.descendants(matching: .any).matching(identifier: "clutch-turn-metrics").firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 20), "the finished turn did not expose its metrics")
         setup.bringToFront()
         setup.snap("mac-fixture-transcript")
     }
