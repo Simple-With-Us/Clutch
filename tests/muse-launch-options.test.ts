@@ -174,15 +174,19 @@ describe("Muse launch options", () => {
     }
   });
 
-  it("rejects launch reconfiguration when the selected backend is an adapter", async () => {
+  it("reconfigures through the vendored adapter when the selected backend is an adapter", async () => {
     const dir = mkdtempSync(join(tmpdir(), "clutch-muse-native-"));
     const bridge = makeBridge(fixture(dir), { MUSE_CODE_ACP_BACKEND: "adapter" });
     try {
-      await expect(bridge.configureMuseLaunch({ yolo: true, contributorMode: false })).rejects.toMatchObject({
-        message: expect.stringContaining("require native Muse ACP"),
-      });
-      expect(existsSync(join(dir, "starts.jsonl"))).toBe(false);
+      // The repo-vendored adapter forwards the native launch options, so a
+      // forced adapter backend no longer fails closed here.
+      await expect(bridge.configureMuseLaunch({ yolo: true, contributorMode: false })).resolves.toBe(true);
+      await bridge.initialize();
+      await bridge.newSession(dir);
+      expect(readFileSync(join(dir, "starts.jsonl"), "utf8").trim()).toBe(JSON.stringify(["--contributor-mode", "off", "--disable-sandbox", "--trust-workspace"]));
+      expect(readFileSync(join(dir, "environments.jsonl"), "utf8")).toContain(String.raw`"requireNative":"1"`);
     } finally {
+      await stopBridge(bridge);
       rmSync(dir, { recursive: true, force: true });
     }
   });

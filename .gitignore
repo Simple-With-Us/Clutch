@@ -67,3 +67,7 @@ DerivedData/
 !*.sample
 !*.template
 !.cursor/infisical.env
+
+# Vendored runtime dependencies are tracked intentionally.
+!scripts/vendor/
+!scripts/vendor/**

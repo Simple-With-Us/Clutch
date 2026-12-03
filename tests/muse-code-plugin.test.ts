@@ -387,6 +387,9 @@ describe("the Muse Code launcher", () => {
         CLUTCH_MAC_APP: app,
         MUSE_STARTS_LOG: museStarts,
         MUSE_CODE_ACP_BACKEND: "adapter",
+        // Pin the stub adapter exactly; without it the repo-vendored adapter
+        // (which now outranks PATH) would take the launch instead.
+        MUSE_CODE_ACP_SEARCH_PATHS: stub,
       },
       encoding: "utf8",
     });
