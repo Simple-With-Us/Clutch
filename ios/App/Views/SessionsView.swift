@@ -1179,10 +1179,8 @@ public struct SessionsView: View {
                 selection = .thread(thread.sessionId, engine: thread.engine)
             }
         case .crons:
-            CronsView(
-                host: host,
-                sessions: engine == "deepseek" || engine == "minimax" ? model.sessions : []
-            )
+            CronsView(host: host)
+                .id(WorkspaceHostIdentity(host))
         case .none:
             ContentUnavailableView(
                 "Pick A Thread",

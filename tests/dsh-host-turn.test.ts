@@ -108,8 +108,8 @@ class FakeHost {
 }
 
 /** One host event, in the shape the host's stream carries. */
-function event(type: string, data: unknown): unknown {
-  return { type: "event", event: { type, seq: 1, time: 0, data } };
+function event(type: string, data: unknown, time: unknown = 0): unknown {
+  return { type: "event", event: { type, seq: 1, time, data } };
 }
 
 /**
@@ -410,6 +410,41 @@ describe("running a turn in the host", () => {
       onUpdate: () => undefined,
     });
 
+    expect(result).toEqual({
+      stopReason: "end_turn",
+      accounting: { inputTokens: 10, outputTokens: 4, provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+    });
+  });
+
+  it("streams text and keeps exact counts when the host sends an invalid settlement timestamp", async () => {
+    const host = new FakeHost();
+    const updates: SessionUpdate[] = [];
+    host.onPrompt = (requestId) => [
+      event("turn/start", { turn: 1 }),
+      event("user/message", { source: { kind: "user", rpcId: requestId } }),
+      event("step/start", { turn: 1, step: 1 }),
+      event("assistant/message", {
+        turn: 1,
+        step: 1,
+        message: {
+          source: { provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },
+          content: [{ type: "text", text: "Still visible." }],
+        },
+        usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14 },
+        stream: [{ type: "text-chunks", time0: -500, index: 0, dt: [], texts: ["Still visible."] }],
+      }, "wrong clock"),
+      event("step/end", { turn: 1, step: 1 }),
+      event("turn/end", { turn: 1, reason: { kind: "completed" } }),
+    ];
+
+    const result = await runDshHostTurn(host.asClient(), {
+      sessionId: "host-session-1",
+      prompt: "Hello",
+      onPromptObserved: () => undefined,
+      onUpdate: (update) => updates.push(update),
+    });
+
+    expect(updates.map((update) => update.text)).toEqual(["Still visible."]);
     expect(result).toEqual({
       stopReason: "end_turn",
       accounting: { inputTokens: 10, outputTokens: 4, provider: "deepseek-official", model: "DeepSeek-V4.1-Pro" },

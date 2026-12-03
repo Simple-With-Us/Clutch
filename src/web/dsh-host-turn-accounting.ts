@@ -11,12 +11,19 @@ export interface DshTurnAccounting {
   provider?: string;
 }
 
-/** Retain only records needed to prove completeness and read request timings. */
-export const DSH_ACCOUNTING_EVENTS: ReadonlySet<string> = new Set([
+const accountingEventTypes = [
   "turn/start", "turn/end", "step/start", "step/end", "assistant/message", "assistant/attempt",
   "llm/retry", "llm/retry-started",
-]);
+] as const;
 
+/** Retain only records needed to prove completeness and read request timings. */
+export const DSH_ACCOUNTING_EVENTS: ReadonlySet<string> = new Set(accountingEventTypes);
+
+const AccountingEnvelopesSchema = z.array(z.object({
+  type: z.enum(accountingEventTypes),
+  time: z.number().optional(),
+  data: z.record(z.string(), z.unknown()),
+}));
 const TurnPositionSchema = z.object({ turn: z.number().int().nonnegative() });
 const StepPositionSchema = TurnPositionSchema.extend({ step: z.number().int().nonnegative() });
 const MessageRouteSchema = z.object({
@@ -42,12 +49,15 @@ const AccountingEventsSchema = z.array(z.discriminatedUnion("type", [
   }),
 ]));
 
-export async function accountDshTurn(records: readonly Record<string, unknown>[]): Promise<DshTurnAccounting | undefined> {
-  const messages = records.filter((record) => record["type"] === "assistant/message");
+export async function accountDshTurn(records: readonly unknown[]): Promise<DshTurnAccounting | undefined> {
+  const envelopes = AccountingEnvelopesSchema.safeParse(records);
+  if (!envelopes.success) return undefined;
+
+  const messages = envelopes.data.filter((record) => record.type === "assistant/message");
   const observedRoutes = new Map<string, { model: string; provider: string }>();
   let missingRoute = false;
   for (const event of messages) {
-    const parsed = MessageRouteSchema.safeParse(event["data"]);
+    const parsed = MessageRouteSchema.safeParse(event.data);
     if (parsed.success) {
       const route = parsed.data.message.source;
       observedRoutes.set(JSON.stringify([route.model, route.provider]), route);
@@ -55,14 +65,14 @@ export async function accountDshTurn(records: readonly Record<string, unknown>[]
       missingRoute = true;
     }
   }
-  const includesRetry = records.some((record) =>
-    record["type"] === "assistant/attempt" || record["type"] === "llm/retry" || record["type"] === "llm/retry-started"
+  const includesRetry = envelopes.data.some((record) =>
+    record.type === "assistant/attempt" || record.type === "llm/retry" || record.type === "llm/retry-started"
   );
   const observedRoute = !missingRoute && !includesRetry && observedRoutes.size === 1
     ? observedRoutes.values().next().value
     : undefined;
 
-  const parsedEvents = AccountingEventsSchema.safeParse(records);
+  const parsedEvents = AccountingEventsSchema.safeParse(envelopes.data);
   if (!parsedEvents.success) return observedRoute;
 
   try {

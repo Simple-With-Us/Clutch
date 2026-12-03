@@ -134,7 +134,8 @@ function readRecord(value: unknown): Record<string, unknown> | null {
 const HostFollowFrameSchema = z.looseObject({ type: z.string(), event: z.unknown().optional() });
 const HostEventSchema = z.object({
   type: z.string().min(1),
-  time: z.number().optional(),
+  // A bad timestamp takes away the rate, but the event can still carry text.
+  time: z.number().optional().catch(undefined),
   data: z.record(z.string(), z.unknown()),
 });
 const HostTurnIdSchema = z.number().int().nonnegative();
