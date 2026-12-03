@@ -182,7 +182,83 @@ console.log(JSON.stringify(out));`;
   });
 
   it("allows launch settings on a forced adapter backend when the vendored adapter supports them", async () => {
-    const bridge = new Bridge("muse", { ...process.env, MUSE_CODE_ACP_BACKEND: "adapter" }, { command: process.execPath, args: ["-e", ""] });
+    const env = { ...process.env, MUSE_CODE_ACP_BACKEND: "adapter" };
+    delete env.MUSE_CODE_ACP_BIN;
+    delete env.MUSE_CODE_ACP_SEARCH_PATHS;
+    const bridge = new Bridge("muse", env, { command: process.execPath, args: ["-e", ""] });
     await expect(bridge.configureMuseLaunch({ yolo: true, contributorMode: false })).resolves.toBe(true);
+  });
+
+  it("rejects launch settings when MUSE_CODE_ACP_BIN selects an unsupported adapter", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "clutch-mca-"));
+    try {
+      const adapter = makeFakeAdapter(dir, false);
+      const bridge = new Bridge("muse", { ...process.env, MUSE_CODE_ACP_BACKEND: "adapter", MUSE_CODE_ACP_BIN: adapter }, { command: process.execPath, args: ["-e", ""] });
+      await expect(bridge.configureMuseLaunch({ yolo: true, contributorMode: false })).rejects.toMatchObject({
+        message: expect.stringContaining("require native Muse ACP"),
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("allows launch settings when MUSE_CODE_ACP_BIN selects a launch-option-capable adapter", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "clutch-mca-"));
+    try {
+      const adapter = makeFakeAdapter(dir, true);
+      const bridge = new Bridge("muse", { ...process.env, MUSE_CODE_ACP_BACKEND: "adapter", MUSE_CODE_ACP_BIN: adapter }, { command: process.execPath, args: ["-e", ""] });
+      await expect(bridge.configureMuseLaunch({ yolo: true, contributorMode: false })).resolves.toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("searches explicit MUSE_CODE_ACP_SEARCH_PATHS before PATH and the vendored adapter", () => {
+    const dir = mkdtempSync(join(tmpdir(), "clutch-mca-"));
+    try {
+      const pinned = join(dir, "pinned");
+      const onPath = join(dir, "onpath");
+      mkdirSync(pinned, { recursive: true });
+      mkdirSync(onPath, { recursive: true });
+      for (const [target, name] of [[pinned, "pinned"], [onPath, "onpath"]] as const) {
+        const adapter = join(target, "muse-code-acp");
+        writeFileSync(adapter, `#!/usr/bin/env bash\necho ${name}\n`);
+        chmodSync(adapter, 0o755);
+      }
+      const muse = makeFakeMuse(dir);
+      const result = run("bash", [LAUNCHER], launcherEnv({
+        MUSE_CODE_ACP_BACKEND: "adapter",
+        MUSE_CODE_ACP_SEARCH_PATHS: pinned,
+        MUSE_CODE_EXECUTABLE: muse,
+        PATH: `${onPath}:/usr/bin:/bin`,
+      }));
+      expect(result.status).toBe(0);
+      expect(result.stdout.trim()).toBe("pinned");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("finds no adapter when an explicit MUSE_CODE_ACP_SEARCH_PATHS points nowhere", () => {
+    const dir = mkdtempSync(join(tmpdir(), "clutch-mca-"));
+    try {
+      const onPath = join(dir, "onpath");
+      mkdirSync(onPath, { recursive: true });
+      const stray = join(onPath, "muse-code-acp");
+      writeFileSync(stray, "#!/usr/bin/env bash\necho stray\n");
+      chmodSync(stray, 0o755);
+      const muse = makeFakeMuse(dir);
+      const result = run("bash", [LAUNCHER], launcherEnv({
+        MUSE_CODE_ACP_BACKEND: "adapter",
+        MUSE_CODE_ACP_SEARCH_PATHS: join(dir, "empty"),
+        MUSE_CODE_EXECUTABLE: muse,
+        PATH: `${onPath}:/usr/bin:/bin`,
+      }));
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("muse-code-acp was not found");
+      expect(result.stdout).not.toContain("stray");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

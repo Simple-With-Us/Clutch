@@ -42,22 +42,32 @@ find_adapter() {
   if [ -n "${MUSE_CODE_ACP_BIN:-}" ] && [ -x "$MUSE_CODE_ACP_BIN" ]; then
     printf '%s' "$MUSE_CODE_ACP_BIN"; return 0
   fi
+  # An explicit MUSE_CODE_ACP_SEARCH_PATHS pins the adapter: the fleet
+  # runtime uses it to say exactly which adapter runs, so when it is set
+  # those directories - and only those - are searched.
+  if [ -n "${MUSE_CODE_ACP_SEARCH_PATHS:-}" ]; then
+    local explicit_dir
+    local explicit_saved_ifs="$IFS"
+    IFS=':'
+    for explicit_dir in $MUSE_CODE_ACP_SEARCH_PATHS; do
+      IFS="$explicit_saved_ifs"
+      if [ -n "$explicit_dir" ] && [ -x "$explicit_dir/muse-code-acp" ]; then
+        printf '%s' "$explicit_dir/muse-code-acp"; return 0
+      fi
+      IFS=':'
+    done
+    IFS="$explicit_saved_ifs"
+    return 1
+  fi
   # The repo-vendored adapter is the only build guaranteed to forward the
-  # native launch options, so it wins over PATH and global installs.  An
-  # explicit MUSE_CODE_ACP_SEARCH_PATHS still wins over the vendored copy:
-  # the fleet runtime uses it to pin exactly which adapter runs.
+  # native launch options, so it wins over PATH and global installs.
   local vendored="${SCRIPT_DIR}/vendor/muse-code-acp/bin/muse-code-acp"
-  if [ -z "${MUSE_CODE_ACP_SEARCH_PATHS:-}" ] && [ -x "$vendored" ]; then
+  if [ -x "$vendored" ]; then
     printf '%s' "$vendored"; return 0
   fi
   local found
   if found="$(command -v muse-code-acp 2>/dev/null)"; then printf '%s' "$found"; return 0; fi
-  local candidates=""
-  if [ -n "${MUSE_CODE_ACP_SEARCH_PATHS:-}" ]; then
-    candidates="${MUSE_CODE_ACP_SEARCH_PATHS}"
-  else
-    candidates="${HOME}/.local/bin:$(npm prefix -g 2>/dev/null)/bin:/opt/homebrew/bin:/usr/local/bin"
-  fi
+  local candidates="${HOME}/.local/bin:$(npm prefix -g 2>/dev/null)/bin:/opt/homebrew/bin:/usr/local/bin"
   local dir
   local saved_ifs="$IFS"
   IFS=':'
