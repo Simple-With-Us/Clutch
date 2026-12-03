@@ -17,6 +17,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { z } from "zod";
 import { DshHostClient } from "./dshHostClient.ts";
 import { dshHostEventToUpdate } from "./dshHostSessions.ts";
 import { accountDshTurn, DSH_ACCOUNTING_EVENTS, type DshTurnAccounting } from "./dsh-host-turn-accounting.ts";
@@ -130,6 +131,22 @@ function readRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+const HostFollowFrameSchema = z.looseObject({ type: z.string(), event: z.unknown().optional() });
+const HostEventSchema = z.object({
+  type: z.string().min(1),
+  time: z.number().optional(),
+  data: z.record(z.string(), z.unknown()),
+});
+const HostTurnIdSchema = z.number().int().nonnegative();
+const HostTurnEndSchema = z.object({
+  turn: HostTurnIdSchema.optional(),
+  reason: z.object({ kind: z.string().min(1) }).optional(),
+});
+const HostPromptSourceSchema = z.object({
+  kind: z.string().min(1),
+  rpcId: z.string().min(1).optional(),
+});
+
 /**
  * The host's reason for ending a turn, in the clients' vocabulary.
  *
@@ -137,9 +154,7 @@ function readRecord(value: unknown): Record<string, unknown> | null {
  * three, and show anything else as the turn's ending.  A turn that completed
  * is the only one that reads as a normal end.
  */
-function turnEndReason(value: unknown): string {
-  const reason = readRecord(value);
-  const kind = typeof reason?.["kind"] === "string" ? (reason["kind"] as string) : "";
+function turnEndReason(kind: string | undefined): string {
   if (kind === "completed") return "end_turn";
   if (kind === "aborted") return "cancelled";
   return kind || "end_turn";
@@ -233,46 +248,64 @@ export async function runDshHostTurn(
       for (;;) {
         const step = await iterator.next();
         if (step.done) break;
-        const frame = readRecord(step.value);
-        if (!frame) continue;
+        const frame = HostFollowFrameSchema.safeParse(step.value);
+        if (!frame.success) {
+          accountingRecords = undefined;
+          continue;
+        }
         // The opening snapshot is the thread's history, not this turn.
-        if (frame["type"] === "snapshot") {
+        if (frame.data.type === "snapshot") {
           resolveSnapshot(true);
           continue;
         }
-        const inner = frame["type"] === "event" ? readRecord(frame["event"]) : frame;
-        const type = inner?.["type"];
-        const data = readRecord(inner?.["data"]);
-        const turn = data?.["turn"];
-        if (trackPrompt && type === "turn/start" && typeof turn === "number") {
-          observedTurn = turn;
+        if (frame.data.type === "assistant-stream") continue;
+        const parsed = HostEventSchema.safeParse(frame.data.type === "event" ? frame.data.event : frame.data);
+        if (!parsed.success) {
+          accountingRecords = undefined;
+          continue;
+        }
+        const event = parsed.data;
+        const { type, data } = event;
+        if (trackPrompt && type === "turn/start") {
+          const turn = HostTurnIdSchema.safeParse(data["turn"]);
+          if (!turn.success) {
+            accountingRecords = undefined;
+            continue;
+          }
+          observedTurn = turn.data;
           matchingPrompt = false;
           overlappingPrompt = false;
           accountingRecords = [];
         }
         if (trackPrompt && type === "user/message") {
-          const source = readRecord(data?.["source"]);
-          if (source?.["kind"] === "user" && source["rpcId"] === requestId) {
+          const source = HostPromptSourceSchema.safeParse(data["source"]);
+          if (!source.success) {
+            // An unattributed message could also belong to another user.
+            accountingRecords = undefined;
+          } else if (source.data.kind === "user" && source.data.rpcId === requestId) {
             // The request ID identifies our prompt even if its turn started
             // before the live feed could begin accounting.
             if (!matchingPrompt) options.onPromptObserved?.();
             matchingPrompt = true;
-          } else if (source?.["kind"] === "user") {
+          } else if (source.data.kind === "user") {
             // Provider totals belong to the whole turn, which can consume
             // messages from multiple users.
             overlappingPrompt = true;
             accountingRecords = undefined;
-          } else if (!source) {
-            // An unattributed message could also belong to another user.
-            accountingRecords = undefined;
           }
         }
-        if (inner && typeof type === "string" && DSH_ACCOUNTING_EVENTS.has(type) && accountingRecords) {
-          if (accountingRecords.length < 256) accountingRecords.push(inner);
+        if (DSH_ACCOUNTING_EVENTS.has(type) && accountingRecords) {
+          if (accountingRecords.length < 256) accountingRecords.push(event);
           else accountingRecords = undefined;
         }
         if (type === "turn/end") {
-          if (trackPrompt && typeof turn === "number") {
+          const end = HostTurnEndSchema.safeParse(data);
+          if (!end.success) {
+            accountingRecords = undefined;
+            continue;
+          }
+          const { turn, reason } = end.data;
+          if (trackPrompt && turn !== undefined) {
             if (observedTurn !== undefined && turn !== observedTurn) continue;
             // A matched prompt can claim the end of the feed's only open
             // turn even if its start predates the feed.
@@ -284,13 +317,13 @@ export async function runDshHostTurn(
             }
           }
           options.onTurnEnded?.();
-          settleTurn(turnEndReason(data?.["reason"]));
+          settleTurn(turnEndReason(reason?.kind));
           return;
         }
         // Older event producers may omit prompt source metadata. Keep their
         // visible conversation while leaving turn accounting unavailable.
         if (trackPrompt && !matchingPrompt && (observedTurn === undefined || overlappingPrompt)) continue;
-        const update = dshHostEventToUpdate(sessionId, inner);
+        const update = dshHostEventToUpdate(sessionId, event);
         if (update) onUpdate(update);
       }
       // The stream ended without the turn ending: the host dropped it.

@@ -1,4 +1,5 @@
 import type { deriveTurnTokenUsage } from "@deepseek-ai/dsh-token-meter/client";
+import { z } from "zod";
 
 type HostEvent = Parameters<typeof deriveTurnTokenUsage>[0][number];
 
@@ -16,15 +17,40 @@ export const DSH_ACCOUNTING_EVENTS: ReadonlySet<string> = new Set([
   "llm/retry", "llm/retry-started",
 ]);
 
+const TurnPositionSchema = z.object({ turn: z.number().int().nonnegative() });
+const StepPositionSchema = TurnPositionSchema.extend({ step: z.number().int().nonnegative() });
+const MessageRouteSchema = z.object({
+  message: z.object({ source: z.object({ model: z.string().min(1), provider: z.string().min(1) }) }),
+});
+const AssistantStreamSchema = z.array(z.union([
+  z.object({ type: z.literal("chunk"), time: z.number(), chunk: z.looseObject({ type: z.string() }) }),
+  z.looseObject({ type: z.enum(["text-chunks", "reasoning-chunks", "tool-call-chunks"]) }),
+]));
+const AccountingEventsSchema = z.array(z.discriminatedUnion("type", [
+  z.object({ type: z.enum(["turn/start", "turn/end"]), data: TurnPositionSchema }),
+  z.object({ type: z.enum(["step/start", "step/end", "llm/retry", "llm/retry-started"]), data: StepPositionSchema }),
+  z.object({ type: z.literal("assistant/attempt"), data: StepPositionSchema.extend({ stream: AssistantStreamSchema }) }),
+  z.object({
+    type: z.literal("assistant/message"),
+    time: z.number().optional(),
+    data: StepPositionSchema.extend({
+      ...MessageRouteSchema.shape,
+      stream: AssistantStreamSchema,
+      usage: z.record(z.string(), z.unknown()).optional(),
+      interrupted: z.boolean().optional(),
+    }),
+  }),
+]));
+
 export async function accountDshTurn(records: readonly Record<string, unknown>[]): Promise<DshTurnAccounting | undefined> {
   const messages = records.filter((record) => record["type"] === "assistant/message");
   const observedRoutes = new Map<string, { model: string; provider: string }>();
   let missingRoute = false;
   for (const event of messages) {
-    const assistant = event["data"] as { message?: { source?: { model?: unknown; provider?: unknown } } } | undefined;
-    const { model, provider } = assistant?.message?.source ?? {};
-    if (typeof model === "string" && model && typeof provider === "string" && provider) {
-      observedRoutes.set(JSON.stringify([model, provider]), { model, provider });
+    const parsed = MessageRouteSchema.safeParse(event["data"]);
+    if (parsed.success) {
+      const route = parsed.data.message.source;
+      observedRoutes.set(JSON.stringify([route.model, route.provider]), route);
     } else {
       missingRoute = true;
     }
@@ -36,14 +62,17 @@ export async function accountDshTurn(records: readonly Record<string, unknown>[]
     ? observedRoutes.values().next().value
     : undefined;
 
+  const parsedEvents = AccountingEventsSchema.safeParse(records);
+  if (!parsedEvents.success) return observedRoute;
+
   try {
-    const [{ deriveTurnTokenUsage }, { assistantStreamFirstTokenTime }] = await Promise.all([
+    const [{ deriveTurnTokenUsage }, { expandAssistantStream, isTokenDelta }] = await Promise.all([
       import("@deepseek-ai/dsh-token-meter/client"),
       import("@deepseek-ai/dsh-llm/assistant-stream"),
     ]);
-    // The pinned host's optional protocol helper rejects incomplete lifecycles
-    // and unsafe counts. Malformed frames and absent packages degrade to unknown.
-    const events = records as unknown as readonly HostEvent[];
+    // The schema selects the fields the pinned helper reads, including the
+    // attempt boundaries. The helper then validates lifecycle and token counts.
+    const events = parsedEvents.data as unknown as readonly HostEvent[];
     const usage = deriveTurnTokenUsage(events);
     if (!usage) return observedRoute;
     const route = usage.routes?.length === 1 ? usage.routes[0] : observedRoute;
@@ -65,7 +94,12 @@ export async function accountDshTurn(records: readonly Record<string, unknown>[]
       if (event.type !== "assistant/message") continue;
       const { stream, usage: sample, interrupted } = event.data;
       if (interrupted || !sample) return accounting;
-      const firstToken = assistantStreamFirstTokenTime(stream);
+      let firstToken: number | undefined;
+      try {
+        firstToken = expandAssistantStream(stream).find(({ chunk }) => isTokenDelta(chunk))?.time;
+      } catch {
+        return accounting;
+      }
       const duration = firstToken === undefined ? NaN : event.time - firstToken;
       if (!Number.isFinite(duration) || duration <= 0) return accounting;
       generationMs += duration;
