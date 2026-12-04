@@ -355,6 +355,18 @@ public struct PermissionRequests: Equatable, Sendable {
         requests.first { $0.requestId == requestId }
     }
 
+    enum ReviewState: Equatable {
+        case ready(AcpPermissionRequest)
+        case waiting
+        case unavailable
+    }
+
+    /// Focused review follows the order of the live approval queue.
+    func reviewState(for requestId: String) -> ReviewState {
+        if let first, first.requestId == requestId { return .ready(first) }
+        return request(for: requestId) == nil ? .unavailable : .waiting
+    }
+
     /// Puts a request on screen, and says what the arrival was.
     ///
     /// A request that is already on screen, or that this surface has already

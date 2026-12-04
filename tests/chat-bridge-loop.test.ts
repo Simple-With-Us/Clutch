@@ -982,8 +982,26 @@ describe("chat sidecar full loop", () => {
       }
     }
     expect(chatId).not.toBe("");
-    expect(requestId).not.toBe("");
+    // A review notification can outlive the sidecar process that issued it.
+    expect(requestId).toMatch(/^perm-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     expect(seen).toContain("allow-once");
+
+    const review = new URL("http://127.0.0.1:" + chatPort + "/clutch/v1/permissions/review");
+    review.searchParams.set("threadId", chatId);
+    review.searchParams.set("engine", "mcode");
+    review.searchParams.set("requestId", requestId);
+    expect((await fetch(review)).status).toBe(401);
+    const reviewResponse = await fetch(review, { headers: chatHeaders() });
+    expect(reviewResponse.status).toBe(200);
+    expect(reviewResponse.headers.get("cache-control")).toBe("no-store");
+    expect(await reviewResponse.json()).toMatchObject({
+      state: "ready", chatId, request: { requestId }, queuedCount: 0,
+    });
+    review.searchParams.set("threadId", "different-thread");
+    expect(await (await fetch(review, { headers: chatHeaders() })).json()).toEqual({ state: "unavailable" });
+    review.searchParams.set("threadId", chatId);
+    review.searchParams.set("engine", "muse");
+    expect(await (await fetch(review, { headers: chatHeaders() })).json()).toEqual({ state: "unavailable" });
 
     const answered = await fetch(`http://127.0.0.1:${chatPort}/clutch/v1/permissions`, {
       method: "POST",
@@ -992,6 +1010,8 @@ describe("chat sidecar full loop", () => {
     });
     expect(answered.status).toBe(200);
     expect(await answered.json()).toEqual({ ok: true });
+    review.searchParams.set("engine", "mcode");
+    expect(await (await fetch(review, { headers: chatHeaders() })).json()).toEqual({ state: "unavailable" });
 
     // The stub only finishes the turn when the answer says allow-once, so
     // the answer really did reach the engine.
@@ -1006,9 +1026,7 @@ describe("chat sidecar full loop", () => {
   }, 60000);
 
   it("refuses an answer for a request the turn did not raise", async () => {
-    // The request ids are process-wide and predictable, so an answer must be
-    // checked against the requests this turn owns: a stale card from another
-    // turn must not be able to answer this one.
+    // An unavailable request leaves the active approval unchanged.
     const res = await fetch(`http://127.0.0.1:${chatPort}/clutch/v1/chat`, {
       method: "POST",
       headers: chatHeaders(),
@@ -1054,7 +1072,7 @@ describe("chat sidecar full loop", () => {
   it("refuses an answer that names another turn's request", async () => {
     const answersBefore = stubAnswerCount();
     // Two turns are blocked on the same engine at once.  Their request ids
-    // are process-wide, so answering turn A's request through turn B's
+    // are unique, so answering turn A's request through turn B's
     // session would hand turn B's client the power to answer turn A's
     // question.  The answer is refused, and the engine is left waiting.
     const first = await fetch(`http://127.0.0.1:${chatPort}/clutch/v1/chat`, {
@@ -1095,6 +1113,10 @@ describe("chat sidecar full loop", () => {
     }
     expect(secondChatId).not.toBe("");
     expect(secondChatId).not.toBe(firstChatId);
+    const secondPermission = /event: permission\ndata: (\{[^\n]*\})\n\n/.exec(secondSeen);
+    expect(secondPermission).not.toBeNull();
+    const secondRequestId = (JSON.parse(secondPermission![1]) as { requestId: string }).requestId;
+    expect(secondRequestId).not.toBe(firstRequestId);
 
     const crossed = await fetch(`http://127.0.0.1:${chatPort}/clutch/v1/permissions`, {
       method: "POST",

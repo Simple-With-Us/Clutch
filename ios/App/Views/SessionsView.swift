@@ -1412,6 +1412,14 @@ struct NewThreadSheet: View {
             }
             .padding(16)
             .navigationTitle("New Thread")
+            #if os(iOS)
+            .modifier(NewThreadPermissionReview())
+            #endif
+            .onReceive(NotificationCenter.default.publisher(for: PermissionReviewSettlement.notification)) { note in
+                guard let settlement = note.object as? PermissionReviewSettlement,
+                      settlement.hostId == host.id, settlement.chatId == model.chatId else { return }
+                model.pendingPermissions.acknowledge(requestId: settlement.requestId)
+            }
             .sheet(isPresented: $showMuseSignIn) {
                 EngineSignInView(host: host) { model.errorText = nil }
             }

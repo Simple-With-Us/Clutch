@@ -802,6 +802,24 @@ final class PermissionAcknowledgementTests: XCTestCase {
         )
     }
 
+    func testFocusedApprovalReviewsOnlyTheNamedRequestInQueueOrder() {
+        var requests = PermissionRequests()
+        let earlier = request("perm-1")
+        let target = request("perm-2")
+        let later = request("perm-3")
+        requests.arrive(earlier)
+        requests.arrive(target)
+        requests.arrive(later)
+
+        XCTAssertEqual(requests.reviewState(for: target.requestId), .waiting)
+        XCTAssertEqual(requests.reviewState(for: "missing"), .unavailable)
+        XCTAssertTrue(requests.acknowledge(requestId: earlier.requestId))
+        XCTAssertEqual(requests.reviewState(for: target.requestId), .ready(target))
+        XCTAssertTrue(requests.acknowledge(requestId: target.requestId))
+        XCTAssertEqual(requests.reviewState(for: target.requestId), .unavailable)
+        XCTAssertEqual(requests.first, later)
+    }
+
     func testAnAcknowledgmentClearsOnlyTheCardItNames() {
         var requests = PermissionRequests()
         requests.arrive(request("perm-1"))

@@ -303,6 +303,11 @@ public struct ChatView: View {
                 guard dictation.isRecording || !text.isEmpty else { return }
                 draft = draftBase + (draftBase.isEmpty || text.isEmpty ? "" : " ") + text
             }
+            .onReceive(NotificationCenter.default.publisher(for: PermissionReviewSettlement.notification)) { note in
+                guard let settlement = note.object as? PermissionReviewSettlement,
+                      settlement.hostId == activeHost?.id, settlement.chatId == sessionId else { return }
+                pendingPermissions.acknowledge(requestId: settlement.requestId)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .clutchCardAction)) { note in
                 cardAlert = (note.userInfo?["title"] as? String) ?? "Card action"
             }
@@ -772,6 +777,7 @@ public struct ChatView: View {
             /// has the turn, so its prompt and its images must not be handed
             /// back a second time.
             var receivedEvent = false
+            var turnEngine = client.engine
             do {
                 for try await event in client.stream(prompt: prompt) {
                     // A newer turn owns the composer now, so this stream's
@@ -781,8 +787,9 @@ public struct ChatView: View {
                     switch event {
                     case .capabilities(let steering):
                         supportsSteering = steering
-                    case .started(let id, _):
+                    case .started(let id, let engine):
                         sessionId = id
+                        turnEngine = engine
                     case .message:
                         thoughtLine = nil
                     case .thought(let text):
@@ -817,9 +824,9 @@ public struct ChatView: View {
                         TurnNotifier.permissionRequest(
                             threadTitle: activeHost?.name ?? "Agent",
                             payload: PermissionNotificationPayload.make(
-                                hostId: activeHost?.id,
+                                hostId: host.id,
                                 sessionId: sessionId,
-                                engine: requestEngine,
+                                engine: turnEngine,
                                 requestId: request.requestId,
                                 denyOptionId: request.denyOptionId
                             )

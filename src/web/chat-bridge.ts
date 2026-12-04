@@ -33,7 +33,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createHash, createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createPrivateKey, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -1492,14 +1492,6 @@ async function newestFileTime(dir: string, fallback: number): Promise<number> {
   return newest;
 }
 
-/**
- * The counter behind the permission request ids.
- *
- * It is file-wide rather than per bridge, so an id names one request in the
- * whole process and a client cannot answer the wrong turn's request.
- */
-let permissionCounter = 0;
-
 /** One option the engine offers for a permission request. */
 export interface PermissionOption {
   /** The id the client sends back. */
@@ -2252,7 +2244,7 @@ export class Bridge implements MuseAuthBridge {
     const title = readString(toolCall.title) ?? "";
     const evidence = buildPermissionEvidence(toolCall.rawInput);
     const request: PermissionRequest = {
-      requestId: `perm-${(permissionCounter += 1)}`,
+      requestId: `perm-${randomUUID()}`,
       sessionId: readString(data.sessionId) ?? "",
       title,
       toolName: readString(toolCall.kind) ?? (title || "Tool call"),
@@ -2507,9 +2499,7 @@ interface ChatSession {
   /**
    * The permission requests this turn owns, by request id.
    *
-   * The ids are process-wide and predictable, so an answer is only accepted
-   * when the request it names is one this turn raised: otherwise a stale card
-   * could answer another turn's question.
+   * The owning chat and request id must both match before accepting an answer.
    */
   pendingPermissions: Map<string, PermissionRequest>;
   /**
@@ -3083,7 +3073,7 @@ async function main(): Promise<void> {
       return;
     }
     const request: PermissionRequest = {
-      requestId: `perm-${(permissionCounter += 1)}`,
+      requestId: `perm-${randomUUID()}`,
       sessionId: approval.agentId,
       title: approval.reason ?? `Tool ${approval.toolName} requests privileged execution`,
       toolName: approval.toolName,
@@ -3470,6 +3460,42 @@ async function main(): Promise<void> {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/clutch/v1/permissions/review") {
+      const threadId = url.searchParams.get("threadId");
+      const engine = url.searchParams.get("engine");
+      const requestId = url.searchParams.get("requestId");
+      const headers = { "content-type": "application/json", "cache-control": "no-store" };
+      if (!threadId || threadId.length > 512 || !engine || !isEngine(engine) || !requestId ||
+          !/^perm-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+        res.writeHead(400, headers).end(JSON.stringify({ error: "invalid approval route" }));
+        return;
+      }
+      for (const [chatId, session] of sessions) {
+        if (!session.busy || session.engine !== engine ||
+            (threadId !== chatId && threadId !== session.resumeSessionId)) continue;
+        const request = session.pendingPermissions.get(requestId);
+        if (!request) continue;
+        const denyOptionId = request.options.find((option) => option.kind === "reject_once")?.optionId ??
+          request.options.find((option) => option.kind === "reject_always")?.optionId;
+        const next = session.pendingPermissions.keys().next().value;
+        if (next !== requestId) {
+          res.writeHead(200, headers).end(JSON.stringify({ state: "waiting", chatId, denyOptionId }));
+          return;
+        }
+        const { title, toolName, options, evidence } = request;
+        res.writeHead(200, headers).end(JSON.stringify({
+          state: "ready",
+          chatId,
+          request: { requestId, title, toolName, options, evidence },
+          queuedCount: session.pendingPermissions.size - 1,
+          denyOptionId,
+        }));
+        return;
+      }
+      res.writeHead(200, headers).end(JSON.stringify({ state: "unavailable" }));
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/clutch/v1/permissions") {
       // The answer to a permission request the engine is waiting on.  The
       // request was pushed to the client as it happened, and the client
@@ -3499,9 +3525,7 @@ async function main(): Promise<void> {
         );
         return;
       }
-      // The request must be one this turn raised.  The ids are process-wide
-      // and predictable, so without this check a stale card could answer a
-      // different turn's question.
+      // Keep every answer bound to the chat that raised the request.
       const pending = session.pendingPermissions.get(requestId);
       if (!pending) {
         res.writeHead(404, { "content-type": "application/json" }).end(
