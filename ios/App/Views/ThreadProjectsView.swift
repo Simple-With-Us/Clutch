@@ -266,6 +266,7 @@ private struct ProjectUsageView: View {
     var threads: [ProjectThread]
     var hosts: [ClutchHost]
     @State private var snapshots: [ProjectUsageReport.HostSnapshot]?
+    @State private var isReadingOlderUsage = false
     @State private var selectedEngine: String?
     @State private var selectedHost: UUID?
     @State private var range: ProjectUsageReport.ActivityRange = .all
@@ -299,6 +300,9 @@ private struct ProjectUsageView: View {
                     threads: threads, snapshots: snapshots, engine: selectedEngine, hostID: selectedHost, range: range
                 )
                 coverage(report)
+                if isReadingOlderUsage {
+                    ProgressView("Reading Older Usage…")
+                }
                 if !report.entries.isEmpty {
                     tokenSummary(report)
                     breakdown(report.entries)
@@ -366,6 +370,9 @@ private struct ProjectUsageView: View {
                 }
             }
             LabeledContent("Threads Found On Hosts", value: report.foundCount.formatted())
+            if report.unavailableCount > 0 {
+                LabeledContent("Unavailable Threads", value: report.unavailableCount.formatted())
+            }
             if report.entries.isEmpty {
                 Text("No Threads Match These Filters")
                     .foregroundStyle(.secondary)
@@ -483,7 +490,9 @@ private struct ProjectUsageView: View {
     }
 
     private func load() async {
+        guard !Task.isCancelled else { return }
         snapshots = nil
+        isReadingOlderUsage = false
         let byRoute = Dictionary(grouping: threads) {
             ProjectUsageReport.Route(hostID: $0.id.hostID, engine: $0.id.engineID)
         }
@@ -518,6 +527,23 @@ private struct ProjectUsageView: View {
         }
         guard !Task.isCancelled else { return }
         snapshots = results
+
+        let museSources = results.indices.filter {
+            results[$0].route.engine == "muse" && results[$0].availability == .loaded
+        }
+        isReadingOlderUsage = !museSources.isEmpty
+        for index in museSources {
+            let route = results[index].route
+            guard let host = hosts.first(where: { $0.id == route.hostID }),
+                  let members = byRoute[route] else { continue }
+            let sessions = await ProjectUsageReport.fillMissingMuseUsage(
+                in: results[index].sessions, for: members, client: SessionsClient(host: host)
+            )
+            guard !Task.isCancelled else { return }
+            results[index].sessions = sessions
+            snapshots = results
+        }
+        isReadingOlderUsage = false
     }
 
     private struct HostChoice: Identifiable {
@@ -687,7 +713,7 @@ private struct ProjectThreadPreview: View {
         List {
             Section {
                 if let onResume {
-                    Button("Resume This Thread") { onResume(thread, preview?.cwd) }
+                    Button("Open In Thread Window") { onResume(thread, preview?.cwd) }
                 } else {
                     NavigationLink("Resume This Thread", value: ProjectRoute.resume(thread, preview?.cwd))
                 }

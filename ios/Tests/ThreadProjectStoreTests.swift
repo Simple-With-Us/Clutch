@@ -204,24 +204,27 @@ final class ProjectUsageReportTests: XCTestCase {
 
         let all = ProjectUsageReport(threads: threads, snapshots: snapshots, now: now, calendar: calendar)
         XCTAssertEqual(all.eligibleCount, 12)
-        XCTAssertEqual(all.undatedCount, 5)
+        XCTAssertEqual(all.undatedCount, 2)
         XCTAssertEqual(all.foundCount, 9)
+        XCTAssertEqual(all.unavailableCount, 3)
         XCTAssertEqual(all.entries.map(\.availability).suffix(4), [.loaded, .failed, .unpaired, .loaded])
         XCTAssertNil(all.entries.first { $0.route == offline }?.session)
 
         let week = ProjectUsageReport(threads: threads, snapshots: snapshots, engine: "muse",
                                       range: .last7, now: now, calendar: calendar)
         XCTAssertEqual(week.eligibleCount, 11)
-        XCTAssertEqual(week.undatedCount, 5)
-        XCTAssertEqual(week.foundCount, 2)
+        XCTAssertEqual(week.undatedCount, 2)
+        XCTAssertEqual(week.foundCount, 8)
+        XCTAssertEqual(week.unavailableCount, 3)
         XCTAssertEqual(week.entries.map(\.id.sessionID), ["week", "now"])
         XCTAssertEqual(week.input.total, 120)
 
         let month = ProjectUsageReport(threads: threads, snapshots: snapshots, engine: "muse",
                                        hostID: local.hostID, range: .last30, now: now, calendar: calendar)
         XCTAssertEqual(month.eligibleCount, 9)
-        XCTAssertEqual(month.undatedCount, 3)
-        XCTAssertEqual(month.foundCount, 4)
+        XCTAssertEqual(month.undatedCount, 2)
+        XCTAssertEqual(month.foundCount, 8)
+        XCTAssertEqual(month.unavailableCount, 1)
         XCTAssertEqual(month.entries.map(\.id.sessionID), ["week", "before-week", "month", "now"])
         XCTAssertEqual(month.input.total, 120)
     }

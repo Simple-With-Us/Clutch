@@ -201,6 +201,7 @@ struct ProjectUsageReport: Sendable {
     let eligibleCount: Int
     let undatedCount: Int
     let foundCount: Int
+    var unavailableCount: Int { eligibleCount - foundCount }
     let input: TokenTotal
     let output: TokenTotal
 
@@ -234,11 +235,13 @@ struct ProjectUsageReport: Sendable {
             let availability = snapshot?.availability ?? .unpaired
             let session = availability == .loaded ? sessionsByRoute[route]?[thread.id.sessionID] : nil
             let updated = session?.updated
-            if updated == nil { undated += 1 }
+            if session != nil {
+                found += 1
+                if updated == nil { undated += 1 }
+            }
             if range != .all {
                 guard let cutoff, let updated, updated >= cutoff, updated <= now else { continue }
             }
-            if session != nil { found += 1 }
             selected.append(Entry(thread: thread, hostName: snapshot?.hostName ?? thread.hostName,
                                   route: route, availability: availability, session: session))
         }
@@ -250,6 +253,44 @@ struct ProjectUsageReport: Sendable {
         let totals = Self.totals(for: selected)
         input = totals.input
         output = totals.output
+    }
+
+    /// The host enriches a limited number of list rows. Read details only for
+    /// saved members with missing cumulative usage and preserve list activity dates.
+    static func fillMissingMuseUsage(
+        in sessions: [AcpSessionInfo],
+        for threads: [ProjectThread],
+        client: SessionsClient
+    ) async -> [AcpSessionInfo] {
+        var members = Set(threads.compactMap { thread in
+            thread.id.engineID == "muse" && thread.id.hostID == client.host.id ? thread.id.sessionID : nil
+        })
+        let missing = sessions.indices.filter { index in
+            let row = sessions[index]
+            return members.remove(row.sessionId) != nil && row.usage?.basis != "session-totals"
+        }
+        let parallelism = 4
+        var enriched = sessions
+        for start in stride(from: 0, to: missing.count, by: parallelism) {
+            guard !Task.isCancelled else { break }
+            let batch = missing[start..<min(start + parallelism, missing.count)]
+            await withTaskGroup(of: (Int, AcpSessionUsage?).self) { group in
+                for index in batch {
+                    let row = sessions[index]
+                    // Missing accounting is optional. Keep the list row on failure.
+                    group.addTask {
+                        let detail = try? await client.details(sessionId: row.sessionId, cwd: row.cwd)
+                        return (index, detail?.usage)
+                    }
+                }
+                for await (index, usage) in group {
+                    if let usage, usage.basis == "session-totals" {
+                        enriched[index].usage = usage
+                    }
+                }
+            }
+        }
+        return enriched
     }
 
     static func totals(for entries: [Entry]) -> (input: TokenTotal, output: TokenTotal) {
