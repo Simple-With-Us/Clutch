@@ -17,6 +17,9 @@ struct RootView: View {
     @State private var gateTarget: WorkspaceHostIdentity?
     @State private var gateRequest = 0
     @State private var unavailableThreadLink = false
+    #if os(iOS)
+    @State private var permissionReview = PermissionReviewPresentation()
+    #endif
     @State private var isShowingHosts = false
     @State private var isShowingProjects = false
     @State private var initialProject: UUID?
@@ -115,6 +118,12 @@ struct RootView: View {
         .sheet(isPresented: $isShowingProjects) {
             ThreadProjectsView(hosts: store, initialProject: initialProject)
         }
+        #if os(iOS)
+        .sheet(item: permissionReview.binding(for: nil)) { target in
+            PermissionReviewSheet(target: target)
+        }
+        .environment(\.permissionReviewPresentation, permissionReview)
+        #endif
         .alert("Thread Host Not Paired", isPresented: $unavailableThreadLink) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -129,6 +138,14 @@ struct RootView: View {
                         unavailableThreadLink = true
                         return
                     }
+                    #if os(iOS)
+                    if let requestId = link.permissionRequestId, let engine = link.engine {
+                        permissionReview.open(PermissionReviewTarget(
+                            host: host, threadId: link.sessionId, engine: engine, requestId: requestId
+                        ))
+                        return
+                    }
+                    #endif
                     store.activate(host)
                 }
                 ThreadLinkRouter.shared.request(link)

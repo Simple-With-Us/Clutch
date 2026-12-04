@@ -110,6 +110,28 @@ public enum PermissionNotificationHandler {
     public static func deny(_ payload: PermissionNotificationPayload) async {
         let host = await MainActor.run { HostStore.shared.hosts.first { $0.id == payload.hostId } }
         guard let host else { return }
+        if ThreadLink.isExactPermissionRequestId(payload.requestId) {
+            guard let engine = payload.engine, !engine.isEmpty,
+                  let review = try? await ChatSessionClient.reviewPermission(
+                      host: host,
+                      threadId: payload.sessionId,
+                      engine: engine,
+                      requestId: payload.requestId
+                  ),
+                  let refusal = review.refusal else { return }
+            let answered = await ChatSessionClient.answerPermission(
+                host: host,
+                sessionId: refusal.chatId,
+                requestId: payload.requestId,
+                optionId: refusal.optionId
+            )
+            if answered {
+                await PermissionReviewSettlement.record(
+                    hostId: host.id, engine: engine, chatId: refusal.chatId, requestId: payload.requestId
+                )
+            }
+            return
+        }
         _ = await ChatSessionClient.answerPermission(
             host: host,
             sessionId: payload.sessionId,
@@ -147,6 +169,33 @@ public enum PermissionNotificationHandler {
         #else
         NSWorkspace.shared.open(url)
         #endif
+    }
+}
+
+/// The successful answer for a live chat, including when review is presented
+/// over the original stream.  The request UUID identifies its activity row
+/// even when the transcript and live chat use different session IDs.
+struct PermissionReviewSettlement {
+    static let notification = Notification.Name("codes.clutch.permissionReviewSettled")
+
+    let hostId: UUID
+    let chatId: String
+    let requestId: String
+
+    @MainActor
+    static func record(hostId: UUID, engine: String, chatId: String, requestId: String) {
+        let activity = TurnActivity.shared
+        let matching = activity.approvals.filter {
+            $0.hostId == hostId && $0.engine == engine && $0.requestId == requestId
+        }
+        for approval in matching {
+            activity.approvalAcknowledged(
+                hostId: hostId, engine: engine, sessionId: approval.sessionId, requestId: requestId
+            )
+        }
+        NotificationCenter.default.post(name: notification, object: Self(
+            hostId: hostId, chatId: chatId, requestId: requestId
+        ))
     }
 }
 

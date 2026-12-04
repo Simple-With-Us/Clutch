@@ -30,6 +30,8 @@ struct PermissionCard: View {
     /// now, so it drops an answer for a request that has turned over and
     /// says so here, and the card tells the owner.
     var staleAnswers: Int = 0
+    /// Display a cancel action even when the engine offers other options.
+    var offersCancellation = false
     /// Called with the answer the owner gave.  The answer names the request
     /// it belongs to, because the owner confirms on a delay — the phone
     /// asks for a face — and the request on screen can turn over while
@@ -131,7 +133,7 @@ struct PermissionCard: View {
                 }
                 .accessibilityIdentifier("permission-evidence")
             }
-            if offeredOptions.isEmpty {
+            if offeredOptions.isEmpty || offersCancellation {
                 // An engine that offered no options can only be cancelled.
                 Button {
                     answer(nil)
@@ -144,7 +146,8 @@ struct PermissionCard: View {
                 .tint(ClutchColor.danger)
                 .disabled(!canAnswer || isAnswering)
                 .accessibilityIdentifier("permission-option-deny")
-            } else {
+            }
+            if !offeredOptions.isEmpty {
                 VStack(spacing: ClutchSpacing.base) {
                     ForEach(offeredOptions) { option in
                         // One primary action only: allow-once.  An allow

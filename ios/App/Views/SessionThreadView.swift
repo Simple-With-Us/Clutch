@@ -143,10 +143,6 @@ final class SessionThreadModel {
     /// The request on screen.
     var pendingPermission: AcpPermissionRequest? { pendingPermissions.first }
 
-    func approvalReviewState(for requestId: String) -> PermissionRequests.ReviewState {
-        guard session.sessionId == remoteSessionId else { return .unavailable }
-        return pendingPermissions.reviewState(for: requestId)
-    }
     /// Whether an answer can travel: the sidecar chat id is what the
     /// answer rides on, and it exists only once the turn has started.
     var canAnswerPermissions: Bool { chatId != nil }
@@ -404,7 +400,7 @@ final class SessionThreadModel {
                             threadTitle: session.displayTitle,
                             payload: PermissionNotificationPayload.make(
                                 hostId: host.id,
-                                sessionId: session.sessionId,
+                                sessionId: chatId ?? remoteSessionId,
                                 engine: engine,
                                 requestId: request.requestId,
                                 denyOptionId: request.denyOptionId
@@ -566,6 +562,11 @@ final class SessionThreadModel {
                 permissionAnswerFailures += 1
             }
         }
+    }
+
+    fileprivate func acceptPermissionSettlement(_ settlement: PermissionReviewSettlement) {
+        guard settlement.hostId == host.id, settlement.chatId == chatId else { return }
+        pendingPermissions.acknowledge(requestId: settlement.requestId)
     }
 
     /// Stop the in-flight turn: cancel on the sidecar, then drop the local
@@ -797,18 +798,10 @@ final class SessionThreadModel {
     }
 }
 
-/// A new review link can focus the same thread without recreating its stream.
-struct ThreadApprovalFocus: Identifiable, Hashable {
-    let id = UUID()
-    let requestId: String
-}
-
 public struct SessionThreadView: View {
     private let host: ClutchHost
     private let engine: String
     let session: AcpSessionInfo
-    private let approvalFocus: ThreadApprovalFocus?
-    @State private var dismissedApproval: UUID?
     @State private var model: SessionThreadModel
     @State private var showFind = DebugLaunch.showsFind
     @State private var findText = DebugLaunch.findText ?? ""
@@ -844,14 +837,9 @@ public struct SessionThreadView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(host: ClutchHost, session: AcpSessionInfo, engine: String = "mcode") {
-        self.init(host: host, session: session, engine: engine, approvalFocus: nil)
-    }
-
-    init(host: ClutchHost, session: AcpSessionInfo, engine: String, approvalFocus: ThreadApprovalFocus?) {
         self.host = host
         self.engine = engine
         self.session = session
-        self.approvalFocus = approvalFocus
         _model = State(initialValue: SessionThreadModel(host: host, session: session, engine: engine))
     }
 
@@ -935,6 +923,10 @@ public struct SessionThreadView: View {
             }
         }
         .task { await model.load() }
+        .onReceive(NotificationCenter.default.publisher(for: PermissionReviewSettlement.notification)) { note in
+            guard let settlement = note.object as? PermissionReviewSettlement else { return }
+            model.acceptPermissionSettlement(settlement)
+        }
         .sheet(isPresented: $showsHandoff) {
             ClutchThreadHandoffSheet(
                 sourceHost: host,
@@ -1095,31 +1087,7 @@ public struct SessionThreadView: View {
 
     @ViewBuilder
     private var approvalPanel: some View {
-        if let approvalFocus, approvalFocus.id != dismissedApproval {
-            switch model.approvalReviewState(for: approvalFocus.requestId) {
-            case .ready(let request):
-                approvalCard(request)
-            case .waiting:
-                approvalNotice(
-                    "Approval Is Waiting",
-                    message: "An earlier request is ahead of this one.",
-                    icon: "clock",
-                    focus: approvalFocus
-                )
-            case .unavailable:
-                if model.phase == .loading || model.phase == .idle {
-                    ProgressView("Looking For Approval…")
-                        .padding(ClutchSpacing.tight)
-                } else {
-                    approvalNotice(
-                        "Approval Unavailable",
-                        message: "This request may have ended or may still be open on the device that started the turn.",
-                        icon: "hand.raised",
-                        focus: approvalFocus
-                    )
-                }
-            }
-        } else if let request = model.pendingPermission {
+        if let request = model.pendingPermission {
             approvalCard(request)
         }
     }
@@ -1136,27 +1104,6 @@ public struct SessionThreadView: View {
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
-    }
-
-    private func approvalNotice(
-        _ title: String,
-        message: String,
-        icon: String,
-        focus: ThreadApprovalFocus
-    ) -> some View {
-        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
-            Label(title, systemImage: icon)
-                .font(.headline)
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Button("Show Thread Approvals") { dismissedApproval = focus.id }
-                .buttonStyle(.bordered)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
-        .accessibilityIdentifier("clutch-approval-review-status")
     }
 
     private var findBar: some View {
@@ -1809,3 +1756,219 @@ struct ThreadBubbleRow: View {
         }
     }
 }
+
+#if os(iOS)
+@Observable @MainActor
+final class PermissionReviewPresentation {
+    private var modal: UUID?
+    private var destination: (target: PermissionReviewTarget, presenter: UUID?)?
+
+    func open(_ target: PermissionReviewTarget) {
+        destination = (target, modal)
+    }
+
+    func registerModal(_ id: UUID) {
+        modal = id
+    }
+
+    func unregisterModal(_ id: UUID) {
+        guard modal == id else { return }
+        modal = nil
+        if let destination, destination.presenter == id {
+            self.destination = (destination.target, nil)
+        }
+    }
+
+    func binding(for presenter: UUID?) -> Binding<PermissionReviewTarget?> {
+        Binding {
+            guard let destination = self.destination, destination.presenter == presenter else { return nil }
+            return destination.target
+        } set: { target in
+            if target == nil, self.destination?.presenter == presenter {
+                self.destination = nil
+            }
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var permissionReviewPresentation: PermissionReviewPresentation? = nil
+}
+
+/// Present over a live New Thread sheet so its running turn stays in place.
+struct NewThreadPermissionReview: ViewModifier {
+    @Environment(\.permissionReviewPresentation) private var presentation
+    @State private var presenter = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { presentation?.registerModal(presenter) }
+            .onDisappear { presentation?.unregisterModal(presenter) }
+            .sheet(item: presentation?.binding(for: presenter) ?? .constant(nil)) { target in
+                PermissionReviewSheet(target: target)
+            }
+    }
+}
+
+struct PermissionReviewTarget: Identifiable {
+    let id = UUID()
+    let host: ClutchHost
+    let threadId: String
+    let engine: String
+    let requestId: String
+
+    func fetch() async throws -> PermissionReview {
+        try await ChatSessionClient.reviewPermission(
+            host: host, threadId: threadId, engine: engine, requestId: requestId
+        )
+    }
+}
+
+struct PermissionReviewSheet: View {
+    let target: PermissionReviewTarget
+    @Environment(\.dismiss) private var dismiss
+    @State private var review: PermissionReview?
+    @State private var connectionFailed = false
+    @State private var refreshCount = 0
+    @State private var isAnswering = false
+    @State private var answerFailures = 0
+    @State private var answerNotice: String?
+    @State private var isVisible = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: ClutchSpacing.cozy) {
+                    content
+                    if let answerNotice {
+                        Text(answerNotice)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: 600, alignment: .leading)
+                .padding(ClutchSpacing.gutter)
+                .frame(maxWidth: .infinity)
+            }
+            .navigationTitle("Review Approval")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .onAppear { isVisible = true }
+        .onDisappear { isVisible = false }
+        .task(id: refreshCount) {
+            review = nil
+            connectionFailed = false
+            answerNotice = nil
+            do {
+                let response = try await target.fetch()
+                guard !Task.isCancelled else { return }
+                review = response
+            } catch {
+                guard !Task.isCancelled else { return }
+                connectionFailed = true
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch review {
+        case .ready(_, let request, let queuedCount, let denyOptionId):
+            PermissionCard(
+                request: request,
+                queuedCount: queuedCount,
+                answerFailures: answerFailures,
+                offersCancellation: denyOptionId == nil
+            ) { answer in
+                submit(answer)
+            }
+        case .waiting(_, let denyOptionId):
+            notice("Approval Is Waiting", message: "An earlier request is ahead of this one.")
+            HStack {
+                Button("Check Again") { refreshCount += 1 }
+                    .buttonStyle(.bordered)
+                Button("Deny", role: .destructive) {
+                    submit(AcpPermissionAnswer(requestId: target.requestId, optionId: denyOptionId))
+                }
+                .buttonStyle(.bordered)
+                if isAnswering { ProgressView() }
+            }
+            .disabled(isAnswering)
+        case .unavailable:
+            notice("Approval Unavailable", message: "The host has no active approval for this request.")
+        case nil:
+            if connectionFailed {
+                notice("Couldn’t Load Approval", message: "Check the host connection and try again.")
+                Button("Try Again") { refreshCount += 1 }
+                    .buttonStyle(.bordered)
+            } else {
+                ProgressView("Loading Approval…")
+                    .padding(.vertical)
+            }
+        }
+    }
+
+    private func notice(_ title: String, message: String) -> some View {
+        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+            Text(title)
+                .font(.headline)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier("clutch-approval-review-status")
+    }
+
+    private func submit(_ answer: AcpPermissionAnswer) {
+        guard isVisible, !isAnswering, let review, let refusal = review.refusal,
+              answer.requestId == target.requestId else { return }
+        switch review {
+        case .ready(_, let request, _, _):
+            guard request.accepts(answer) else { return }
+        case .waiting:
+            guard answer.optionId == refusal.optionId else { return }
+        case .unavailable:
+            return
+        }
+
+        isAnswering = true
+        answerNotice = nil
+        Task {
+            defer { isAnswering = false }
+            do {
+                let latest = try await target.fetch()
+                guard isVisible else { return }
+                guard latest == review else {
+                    self.review = latest
+                    answerNotice = Copy.gap("The approval changed.", "Review its current status before answering.")
+                    answerFailures += 1
+                    return
+                }
+                guard await ChatSessionClient.answerPermission(
+                    host: target.host,
+                    sessionId: refusal.chatId,
+                    requestId: answer.requestId,
+                    optionId: answer.optionId
+                ) else {
+                    answerNotice = Copy.gap("The permission answer could not be confirmed.", "Try again.")
+                    answerFailures += 1
+                    return
+                }
+                PermissionReviewSettlement.record(
+                    hostId: target.host.id, engine: target.engine,
+                    chatId: refusal.chatId, requestId: target.requestId
+                )
+                if isVisible { dismiss() }
+            } catch {
+                answerNotice = Copy.gap("The permission answer could not be confirmed.", "Try again.")
+                answerFailures += 1
+            }
+        }
+    }
+}
+#endif

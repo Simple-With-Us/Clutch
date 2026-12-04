@@ -237,7 +237,7 @@ enum HomeSelection: Hashable {
     /// The engine is the one the surface that asked for the thread named, so
     /// a Muse approval opens Muse while the sidebar stays on MiniMax Code.
     /// A row tapped in the list names none and follows the sidebar's engine.
-    case thread(String, engine: String?, approval: ThreadApprovalFocus? = nil)
+    case thread(String, engine: String?)
     /// The conversation without a project.
     case quickChat
     /// The approvals waiting on this host.
@@ -769,7 +769,7 @@ public struct SessionsView: View {
     /// selection binding is what opens the thread on a phone.
     private func threadRow(_ session: AcpSessionInfo) -> some View {
         let isSelected: Bool = {
-            if case .thread(let id, let selectionEngine, _) = selection {
+            if case .thread(let id, let selectionEngine) = selection {
                 // A thread opened on another engine is not this row:  the
                 // two engines number their own sessions, so the same raw id
                 // in this list is a different thread.
@@ -954,7 +954,7 @@ public struct SessionsView: View {
     /// engine is working in.  A thread that names no folder falls back to
     /// the folder a new thread would work in.
     private var filesRoot: String {
-        guard case .thread(let id, let selectionEngine, _) = selection else { return "" }
+        guard case .thread(let id, let selectionEngine) = selection else { return "" }
         // The tree starts where the open thread works, and the list holds one
         // engine's sessions:  another engine's thread with the same raw id is
         // a different thread, so its folder is not this thread's and the tree
@@ -1127,13 +1127,7 @@ public struct SessionsView: View {
             ),
             known: hostEngineIds
         )
-        let approval: ThreadApprovalFocus?
-        if link.hostId == host.id, link.engine == opened, let requestId = link.permissionRequestId {
-            approval = ThreadApprovalFocus(requestId: requestId)
-        } else {
-            approval = nil
-        }
-        selection = .thread(link.sessionId, engine: opened, approval: approval)
+        selection = .thread(link.sessionId, engine: opened)
     }
 
     /// Opens the approvals list a link asked for.
@@ -1150,7 +1144,7 @@ public struct SessionsView: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
-        case .thread(let id, let selectionEngine, let approval):
+        case .thread(let id, let selectionEngine):
             // Each thread gets its own view, so switching threads starts the
             // new one clean: the transcript, the plan and the pending
             // questions belong to the thread they were raised in.  A thread
@@ -1171,7 +1165,7 @@ public struct SessionsView: View {
                 ? model.sessions.first { $0.sessionId == id }
                 : nil
             let session = listed ?? AcpSessionInfo(sessionId: id)
-            SessionThreadView(host: host, session: session, engine: threadEngine, approvalFocus: approval)
+            SessionThreadView(host: host, session: session, engine: threadEngine)
                 .id("\(threadEngine)|\(id)")
         case .quickChat:
             #if os(iOS)
@@ -1418,6 +1412,14 @@ struct NewThreadSheet: View {
             }
             .padding(16)
             .navigationTitle("New Thread")
+            #if os(iOS)
+            .modifier(NewThreadPermissionReview())
+            #endif
+            .onReceive(NotificationCenter.default.publisher(for: PermissionReviewSettlement.notification)) { note in
+                guard let settlement = note.object as? PermissionReviewSettlement,
+                      settlement.hostId == host.id, settlement.chatId == model.chatId else { return }
+                model.pendingPermissions.acknowledge(requestId: settlement.requestId)
+            }
             .sheet(isPresented: $showMuseSignIn) {
                 EngineSignInView(host: host) { model.errorText = nil }
             }

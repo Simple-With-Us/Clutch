@@ -207,6 +207,47 @@ public struct ChatSessionClient {
         }
     }
 
+    static func reviewPermission(
+        host: ClutchHost,
+        threadId: String,
+        engine: String,
+        requestId: String
+    ) async throws -> PermissionReview {
+        guard let token = host.chatToken, !token.isEmpty else { throw ChatClientError.missingToken }
+        var comps = URLComponents()
+        comps.scheme = host.origin.scheme
+        comps.host = host.origin.host
+        comps.port = host.chatPort
+        comps.path = "/clutch/v1/permissions/review"
+        comps.queryItems = [
+            URLQueryItem(name: "threadId", value: threadId),
+            URLQueryItem(name: "engine", value: engine),
+            URLQueryItem(name: "requestId", value: requestId),
+        ]
+        guard let url = comps.url else { throw ChatClientError.badHost }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else { throw ChatClientError.http(status) }
+        let review = try JSONDecoder().decode(PermissionReviewResponse.self, from: data)
+        switch review.state {
+        case .ready:
+            guard let chatId = review.chatId, !chatId.isEmpty,
+                  let request = review.request, request.id == requestId,
+                  let queuedCount = review.queuedCount, queuedCount >= 0,
+                  review.denyOptionId == nil || request.options.contains(where: {
+                      $0.optionId == review.denyOptionId && $0.isReject
+                  }) else { throw URLError(.cannotParseResponse) }
+            return .ready(chatId: chatId, request: request, queuedCount: queuedCount, denyOptionId: review.denyOptionId)
+        case .waiting:
+            guard let chatId = review.chatId, !chatId.isEmpty else { throw URLError(.cannotParseResponse) }
+            return .waiting(chatId: chatId, denyOptionId: review.denyOptionId)
+        case .unavailable:
+            return .unavailable
+        }
+    }
+
     /// Answer a permission request the engine is waiting on
     /// (`POST /clutch/v1/permissions`).
     ///
@@ -332,6 +373,33 @@ public struct ChatSessionClient {
             return nil
         }
     }
+}
+
+enum PermissionReview: Equatable, Sendable {
+    case ready(chatId: String, request: AcpPermissionRequest, queuedCount: Int, denyOptionId: String?)
+    case waiting(chatId: String, denyOptionId: String?)
+    case unavailable
+
+    var refusal: (chatId: String, optionId: String?)? {
+        switch self {
+        case .ready(let chatId, _, _, let optionId), .waiting(let chatId, let optionId):
+            return (chatId, optionId)
+        case .unavailable:
+            return nil
+        }
+    }
+}
+
+private struct PermissionReviewResponse: Decodable {
+    enum State: String, Decodable {
+        case ready, waiting, unavailable
+    }
+
+    var state: State
+    var chatId: String?
+    var request: AcpPermissionRequest?
+    var queuedCount: Int?
+    var denyOptionId: String?
 }
 
 public enum ChatClientError: Error, LocalizedError {
