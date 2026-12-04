@@ -299,12 +299,14 @@ private struct ProjectUsageView: View {
                 let report = ProjectUsageReport(
                     threads: threads, snapshots: snapshots, engine: selectedEngine, hostID: selectedHost, range: range
                 )
-                coverage(report)
+                if !report.entries.isEmpty {
+                    tokenSummary(report)
+                }
                 if isReadingOlderUsage {
                     ProgressView("Reading Older Usage…")
                 }
+                coverage(report)
                 if !report.entries.isEmpty {
-                    tokenSummary(report)
                     breakdown(report.entries)
                 }
                 hostIssues(snapshots)
@@ -400,7 +402,11 @@ private struct ProjectUsageView: View {
     }
 
     private func metric(_ label: String, tokens: ProjectUsageReport.TokenTotal) -> some View {
-        LabeledContent(label, value: tokens.total?.formatted() ?? "Unavailable")
+        let value = tokens.total?.formatted() ?? "Unavailable"
+        return LabeledContent(label, value: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(value))
     }
 
     private func breakdown(_ entries: [ProjectUsageReport.Entry]) -> some View {

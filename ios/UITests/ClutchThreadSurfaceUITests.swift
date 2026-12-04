@@ -99,6 +99,24 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
             control.tap()
         }
 
+        func assertOutput(
+            _ expected: String,
+            timeout: TimeInterval = 10,
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) {
+            let metric = app.descendants(matching: .any).matching(identifier: "clutch-project-usage-output").firstMatch
+            let expectedValue = NSPredicate(format: "exists == true AND value == %@", expected)
+            let expectation = XCTNSPredicateExpectation(predicate: expectedValue, object: metric)
+            guard XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed else {
+                snap("ios-project-usage-output-mismatch")
+                dump("ios-project-usage-output-tree")
+                let actual = metric.exists ? (metric.value as? String ?? metric.label) : "missing"
+                XCTFail("Expected \(expected) output tokens, found \(actual).", file: file, line: line)
+                return
+            }
+        }
+
         func pair(_ host: StubSidecar, name: String) throws {
             let link = try XCTUnwrap(URL(string:
                 "clutch://pair?h=127.0.0.1&tls=0&kind=mcode&name=\(name)&chat=\(StubSidecar.chatToken)&chatPort=\(host.port)"))
@@ -143,19 +161,20 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
         snap("ios-cross-host-project")
 
         tap("clutch-project-usage")
-        XCTAssertTrue(app.staticTexts["175"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.navigationBars["Project Usage"].waitForExistence(timeout: 20))
+        assertOutput("175", timeout: 20)
         tap("clutch-project-usage-activity")
         tap("Last 7 Days")
-        XCTAssertTrue(app.staticTexts["120"].waitForExistence(timeout: 10))
+        assertOutput("120")
         tap("clutch-project-usage-tool")
         tap("MiniMax Code")
-        XCTAssertTrue(app.staticTexts["Unavailable"].firstMatch.waitForExistence(timeout: 10))
+        assertOutput("Unavailable")
         tap("clutch-project-usage-tool")
         tap("Muse Code")
-        XCTAssertTrue(app.staticTexts["120"].waitForExistence(timeout: 10))
+        assertOutput("120")
         tap("clutch-project-usage-activity")
         tap("All Dates")
-        XCTAssertTrue(app.staticTexts["175"].waitForExistence(timeout: 10))
+        assertOutput("175")
         snap("ios-project-usage")
         back(from: "Project Usage")
 
