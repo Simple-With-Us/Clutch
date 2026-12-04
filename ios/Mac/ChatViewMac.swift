@@ -293,6 +293,7 @@ public struct ChatView: View {
     @State private var showingCwdEditor = false
     /// Whether the file browser is open.
     @State private var showingFiles = false
+    @State private var showingProjects = false
     /// Whether the working-folder picker is open.
     @State private var showingFolderPicker = false
     /// The tree the file browser is rooted at; nil browses the working
@@ -868,6 +869,16 @@ public struct ChatView: View {
                     .accessibilityLabel("Export Transcript")
                     .help("Export Transcript")
                     if isWorkspace {
+                        if store != nil {
+                            Button {
+                                showingProjects = true
+                            } label: {
+                                Label("Projects", systemImage: "folder.badge.plus")
+                                    .labelStyle(.iconOnly)
+                            }
+                            .help("Projects")
+                            .accessibilityIdentifier("clutch-projects")
+                        }
                         Button {
                             quickOpenQuery = ""
                             showingQuickOpen = true
@@ -972,6 +983,22 @@ public struct ChatView: View {
             if let host = activeHost {
                 MacSessionsSheet(host: host, engine: engine.sidecarId) { _, chatId, remoteId, cwd, history, contextControls in
                     adopt(chatId: chatId, remoteId: remoteId, cwd: cwd, history: history, for: engine, contextControls: contextControls)
+                }
+            }
+        }
+        .sheet(isPresented: $showingProjects) {
+            if let store {
+                ThreadProjectsView(hosts: store) { thread, previewCwd in
+                    guard let host = thread.pairedHost(in: store.hosts) else { return }
+                    let session = thread.session(usingPreviewCwd: previewCwd)
+                    showingProjects = false
+                    openWindow(value: MacThreadWindowRequest(
+                        hostID: host.id,
+                        engineID: thread.id.engineID,
+                        sessionID: session.sessionId,
+                        cwd: session.cwd,
+                        title: session.title
+                    ))
                 }
             }
         }

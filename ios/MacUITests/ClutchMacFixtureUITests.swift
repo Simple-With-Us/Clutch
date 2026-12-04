@@ -46,6 +46,20 @@ final class ClutchMacFixtureUITests: XCTestCase {
             .firstMatch
     }
 
+    func testWorkspaceOpensCrossHostProjects() throws {
+        let app = setup.app
+        app.launch()
+        try setup.waitForWindow()
+        setup.bringToFront()
+        setup.dismissSystemPanel()
+
+        let projects = app.buttons["clutch-projects"].firstMatch
+        XCTAssertTrue(projects.waitForExistence(timeout: 30))
+        XCTAssertTrue(setup.tap(projects))
+        XCTAssertTrue(app.buttons["clutch-projects-create"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(setup.tap(app.buttons["Done"].firstMatch))
+    }
+
     func testTheFixtureTurnRunsStopsAtItsPermissionCardAndEndsInATranscript() throws {
         let app = setup.app
         app.launch()

@@ -14,16 +14,29 @@ private enum ProjectRoute: Hashable {
 @MainActor
 struct ThreadProjectsView: View {
     let hosts: HostStore
+    private let onResume: ((ProjectThread, String?) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var store = ThreadProjectStore.shared
     @State private var name = ""
     @State private var creating = false
     @State private var path: [ProjectRoute] = []
+    @State private var query = ""
     @State private var writeFailed = false
 
-    init(hosts: HostStore, initialProject: UUID? = nil) {
+    init(
+        hosts: HostStore,
+        initialProject: UUID? = nil,
+        onResume: ((ProjectThread, String?) -> Void)? = nil
+    ) {
         self.hosts = hosts
+        self.onResume = onResume
         _path = State(initialValue: initialProject.map { [.project($0)] } ?? [])
+    }
+
+    private var visibleProjects: [ThreadProject] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !search.isEmpty else { return store.projects }
+        return store.projects.filter { $0.name.localizedStandardContains(search) }
     }
 
     var body: some View {
@@ -35,16 +48,21 @@ struct ThreadProjectsView: View {
                     Text("Create a project to group threads from different hosts and coding tools.")
                         .foregroundStyle(.secondary)
                 }
-                if !store.pinnedProjects.isEmpty {
+                if !store.projects.isEmpty && visibleProjects.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+                let pinned = visibleProjects.filter { $0.pinned == true }
+                if !pinned.isEmpty {
                     Section("Pinned") {
-                        ForEach(store.pinnedProjects) { project in projectRow(project) }
+                        ForEach(pinned) { project in projectRow(project) }
                     }
                 }
-                ForEach(store.projects.filter { $0.pinned != true }) { project in
+                ForEach(visibleProjects.filter { $0.pinned != true }) { project in
                     projectRow(project)
                 }
             }
             .navigationTitle("Projects")
+            .searchable(text: $query, prompt: "Find A Project")
             .navigationDestination(for: ProjectRoute.self) { route in
                 switch route {
                 case .project(let id):
@@ -80,7 +98,8 @@ struct ThreadProjectsView: View {
                     }
                 case .preview(let thread):
                     if let host = thread.pairedHost(in: hosts.hosts) {
-                        ProjectThreadPreview(thread: thread, host: host).id(WorkspaceHostIdentity(host))
+                        ProjectThreadPreview(thread: thread, host: host, onResume: onResume)
+                            .id(WorkspaceHostIdentity(host))
                     } else {
                         unavailable(thread)
                     }
@@ -161,6 +180,8 @@ private struct ThreadProjectDetail: View {
     let store: ThreadProjectStore
     let hosts: HostStore
     @State private var writeFailed = false
+    @State private var renaming = false
+    @State private var name = ""
     private var project: ThreadProject? { store.projects.first { $0.id == projectID } }
 
     var body: some View {
@@ -214,7 +235,13 @@ private struct ThreadProjectDetail: View {
         .navigationTitle(project?.name ?? "Project")
         .toolbar {
             if let project {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button("Rename Project", systemImage: "pencil") {
+                        name = project.name
+                        renaming = true
+                    }
+                    .accessibilityIdentifier("clutch-project-rename")
+                    .disabled(store.storageError)
                     Button(project.pinned == true ? "Unpin Project" : "Pin Project",
                            systemImage: project.pinned == true ? "pin.slash" : "pin") {
                         if !store.togglePin(project.id) { writeFailed = true }
@@ -223,6 +250,14 @@ private struct ThreadProjectDetail: View {
                 }
             }
         }
+        .alert("Rename Project", isPresented: $renaming) {
+            TextField("Project Name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                if !store.rename(projectID: projectID, name: name) { writeFailed = true }
+            }
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
         .projectWriteFailure(isPresented: $writeFailed)
     }
 }
@@ -230,150 +265,319 @@ private struct ThreadProjectDetail: View {
 private struct ProjectUsageView: View {
     var threads: [ProjectThread]
     var hosts: [ClutchHost]
-    @State private var rows: [UsageRow]?
+    @State private var snapshots: [ProjectUsageReport.HostSnapshot]?
+    @State private var isReadingOlderUsage = false
+    @State private var selectedEngine: String?
+    @State private var selectedHost: UUID?
+    @State private var range: ProjectUsageReport.ActivityRange = .all
     @State private var refreshID = UUID()
 
-    private var groups: [EngineRoute: [ProjectThread]] {
-        Dictionary(grouping: threads) { EngineRoute(hostID: $0.id.hostID, engine: $0.id.engineID) }
+    private var engines: [String] {
+        Set(threads.map(\.id.engineID)).sorted {
+            let order = EngineLabels.label(for: $0).localizedStandardCompare(EngineLabels.label(for: $1))
+            return order == .orderedSame ? $0 < $1 : order == .orderedAscending
+        }
+    }
+
+    private var hostChoices: [HostChoice] {
+        let firstByID = Dictionary(threads.map { ($0.id.hostID, $0) }, uniquingKeysWith: { first, _ in first })
+        return firstByID.values.map { thread in
+            HostChoice(id: thread.id.hostID, name: thread.pairedHost(in: hosts)?.name ?? thread.hostName)
+        }
+        .sorted {
+            if $0.name != $1.name {
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+            return $0.id.uuidString < $1.id.uuidString
+        }
     }
 
     var body: some View {
         List {
-            Section("Coverage") {
-                LabeledContent("Threads In Project", value: threads.count.formatted())
-                if let rows {
-                    let sessions = rows.reduce(0) { $0 + $1.matched }
-                    LabeledContent("Threads Found On Hosts", value: sessions.formatted())
-                } else {
-                    ProgressView("Reading Host Usage…")
+            filters
+            if let snapshots {
+                let report = ProjectUsageReport(
+                    threads: threads, snapshots: snapshots, engine: selectedEngine, hostID: selectedHost, range: range
+                )
+                if !report.entries.isEmpty {
+                    tokenSummary(report)
                 }
-            }
-            if let rows {
-                Section {
-                    ForEach(rows) { row in
-                        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
-                            Text("\(row.hostName) · \(EngineLabels.label(for: row.id.engine))")
-                                .font(ClutchFont.captionStrong)
-                            if let input = row.input.total {
-                                LabeledContent("Recorded Input", value: input.formatted())
-                            }
-                            if let output = row.output.total {
-                                LabeledContent("Recorded Output", value: output.formatted())
-                            }
-                            Text(row.coverage)
-                                .font(ClutchFont.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, ClutchSpacing.tight)
-                    }
-                } header: {
-                    Text("Tokens By Host And Engine")
-                } footer: {
-                    Text("Counts use available session totals.\u{00A0} Coverage can be partial when a host omits usage or lists only its most recent threads.")
+                if isReadingOlderUsage {
+                    ProgressView("Reading Older Usage…")
                 }
+                coverage(report)
+                if !report.entries.isEmpty {
+                    breakdown(report.entries)
+                }
+                hostIssues(snapshots)
+            } else {
+                ProgressView("Reading Host Usage…")
             }
         }
         .navigationTitle("Project Usage")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Refresh Usage", systemImage: "arrow.clockwise") { refreshID = UUID() }
-                    .disabled(rows == nil)
+                    .disabled(snapshots == nil)
             }
         }
-        .task(id: LoadKey(threads: threads, pairings: hosts.map(\.pairingKey), refresh: refreshID)) {
+        .task(id: LoadKey(threads: threads, pairings: hosts.map(\.pairingKey), names: hosts.map(\.name), refresh: refreshID)) {
             await load()
+        }
+        .onChange(of: threads) { _, _ in
+            if let selectedEngine, !engines.contains(selectedEngine) { self.selectedEngine = nil }
+            if let selectedHost, !hostChoices.contains(where: { $0.id == selectedHost }) { self.selectedHost = nil }
+        }
+    }
+
+    private var filters: some View {
+        Section("Filters") {
+            if engines.count > 1 {
+                Picker("Coding Tool", selection: $selectedEngine) {
+                    Text("All Tools").tag(String?.none)
+                    ForEach(engines, id: \.self) { engine in
+                        Text(EngineLabels.label(for: engine)).tag(Optional(engine))
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("clutch-project-usage-tool")
+            }
+            if hostChoices.count > 1 {
+                Picker("Host", selection: $selectedHost) {
+                    Text("All Hosts").tag(UUID?.none)
+                    ForEach(hostChoices) { choice in
+                        Text(choice.name).tag(Optional(choice.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("clutch-project-usage-host")
+            }
+            Picker("Last Thread Activity", selection: $range) {
+                Text("All Dates").tag(ProjectUsageReport.ActivityRange.all)
+                Text("Last 7 Days").tag(ProjectUsageReport.ActivityRange.last7)
+                Text("Last 30 Days").tag(ProjectUsageReport.ActivityRange.last30)
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("clutch-project-usage-activity")
+        }
+    }
+
+    private func coverage(_ report: ProjectUsageReport) -> some View {
+        Section("Coverage") {
+            LabeledContent("Threads In Scope", value: report.eligibleCount.formatted())
+            if range != .all {
+                LabeledContent("Threads In Date Range", value: report.entries.count.formatted())
+                if report.undatedCount > 0 {
+                    LabeledContent("Activity Date Unavailable", value: report.undatedCount.formatted())
+                }
+            }
+            LabeledContent("Threads Found On Hosts", value: report.foundCount.formatted())
+            if report.unavailableCount > 0 {
+                LabeledContent("Unavailable Threads", value: report.unavailableCount.formatted())
+            }
+            if report.entries.isEmpty {
+                Text("No Threads Match These Filters")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func tokenSummary(_ report: ProjectUsageReport) -> some View {
+        Section {
+            metric("Input Tokens", tokens: report.input)
+                .accessibilityIdentifier("clutch-project-usage-input")
+            metric("Output Tokens", tokens: report.output)
+                .accessibilityIdentifier("clutch-project-usage-output")
+            LabeledContent("Input Coverage", value: coverageText(report.input))
+            LabeledContent("Output Coverage", value: coverageText(report.output))
+        } header: {
+            Text("Recorded Session Totals")
+        } footer: {
+            Text("Each count is cumulative for its thread.\u{00A0} Use the activity filter to select which threads to include.")
+        }
+    }
+
+    private func coverageText(_ tokens: ProjectUsageReport.TokenTotal) -> String {
+        "\(tokens.reported.formatted()) reporting · \(tokens.complete.formatted()) complete"
+    }
+
+    private func metric(_ label: String, tokens: ProjectUsageReport.TokenTotal) -> some View {
+        let value = tokens.total?.formatted() ?? "Unavailable"
+        return LabeledContent(label, value: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(value))
+    }
+
+    private func breakdown(_ entries: [ProjectUsageReport.Entry]) -> some View {
+        let groups = Dictionary(grouping: entries, by: \.route)
+            .map { RouteUsage(route: $0.key, entries: $0.value) }
+            .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        let maxOutput = groups.compactMap { $0.output.total }.max() ?? 0
+        return Section("By Host And Tool") {
+            ForEach(groups) { group in
+                DisclosureGroup {
+                    ForEach(group.entries) { entry in
+                        NavigationLink(value: ProjectRoute.preview(entry.thread)) {
+                            threadUsage(entry)
+                        }
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+                        Text(group.label)
+                            .font(ClutchFont.captionStrong)
+                        metric("Input Tokens", tokens: group.input)
+                        metric("Output Tokens", tokens: group.output)
+                        if let output = group.output.total, maxOutput > 0 {
+                            let proportion = NSDecimalNumber(decimal: output / maxOutput).doubleValue
+                            GeometryReader { proxy in
+                                Capsule()
+                                    .fill(.tint)
+                                    .frame(width: proxy.size.width * CGFloat(proportion))
+                            }
+                            .frame(height: ClutchSpacing.tight)
+                            .accessibilityHidden(true)
+                        }
+                        Text("\(group.output.reported.formatted()) of \(group.entries.count.formatted()) threads reported output")
+                            .font(ClutchFont.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, ClutchSpacing.tight)
+                }
+            }
+        }
+    }
+
+    private func threadUsage(_ entry: ProjectUsageReport.Entry) -> some View {
+        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+            Text(entry.session?.displayTitle ?? entry.thread.title)
+            if let updated = entry.session?.updated {
+                Text(updated.formatted(date: .abbreviated, time: .shortened))
+                    .font(ClutchFont.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let input = entry.inputTokens {
+                LabeledContent("Input Tokens", value: input.formatted())
+                    .font(ClutchFont.caption)
+            }
+            if let output = entry.outputTokens {
+                LabeledContent("Output Tokens", value: output.formatted())
+                    .font(ClutchFont.caption)
+            }
+            if entry.inputTokens == nil && entry.outputTokens == nil {
+                Text(entry.session == nil ? "Thread Missing From Host Results" : "Token Totals Unavailable")
+                    .font(ClutchFont.caption)
+                    .foregroundStyle(.secondary)
+            } else if entry.session?.usage?.totalsComplete != true {
+                Text("Partial Token Totals")
+                    .font(ClutchFont.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func hostIssues(_ snapshots: [ProjectUsageReport.HostSnapshot]) -> some View {
+        let unavailable = snapshots.filter {
+            $0.availability != .loaded
+                && (selectedHost == nil || selectedHost == $0.route.hostID)
+                && (selectedEngine == nil || selectedEngine == $0.route.engine)
+        }
+        if !unavailable.isEmpty {
+            Section("Unavailable Sources") {
+                ForEach(unavailable, id: \.route) { snapshot in
+                    LabeledContent(
+                        "\(snapshot.hostName) · \(EngineLabels.label(for: snapshot.route.engine))",
+                        value: snapshot.availability == .unpaired ? "Host Not Paired" : "Couldn’t Read Usage"
+                    )
+                }
+            }
         }
     }
 
     private func load() async {
-        rows = nil
-        var loaded: [UsageRow] = []
-        let sorted = groups.sorted { left, right in
-            let leftName = left.value.first?.hostName ?? ""
-            let rightName = right.value.first?.hostName ?? ""
-            if leftName != rightName { return leftName.localizedStandardCompare(rightName) == .orderedAscending }
-            if left.key.engine != right.key.engine { return left.key.engine < right.key.engine }
-            return left.key.hostID.uuidString < right.key.hostID.uuidString
+        guard !Task.isCancelled else { return }
+        snapshots = nil
+        isReadingOlderUsage = false
+        let byRoute = Dictionary(grouping: threads) {
+            ProjectUsageReport.Route(hostID: $0.id.hostID, engine: $0.id.engineID)
         }
-        for (route, entries) in sorted {
+        let ordered = byRoute.sorted {
+            let leftName = $0.value.first?.hostName ?? ""
+            let rightName = $1.value.first?.hostName ?? ""
+            if leftName != rightName { return leftName.localizedStandardCompare(rightName) == .orderedAscending }
+            if $0.key.engine != $1.key.engine { return $0.key.engine < $1.key.engine }
+            return $0.key.hostID.uuidString < $1.key.hostID.uuidString
+        }
+        var results: [ProjectUsageReport.HostSnapshot] = []
+        for (route, entries) in ordered {
             guard !Task.isCancelled else { return }
             let host = hosts.first { $0.id == route.hostID }
-            var row = UsageRow(
-                id: route,
+            var snapshot = ProjectUsageReport.HostSnapshot(
+                route: route,
                 hostName: host?.name ?? entries.first?.hostName ?? "Host",
-                expected: entries.count
+                sessions: [],
+                availability: host == nil ? .unpaired : .loaded
             )
             if let host {
                 do {
-                    let items = try await SessionsClient(host: host).listPage(
+                    snapshot.sessions = try await SessionsClient(host: host).listPage(
                         engine: route.engine, limit: SessionsClient.SessionListLimit.maximum,
                         includingArchived: true, timeout: 15
                     ).sessions
-                    let membership = Set(entries.map(\.id.sessionID))
-                    var seen: Set<String> = []
-                    for session in items where membership.contains(session.sessionId) && seen.insert(session.sessionId).inserted {
-                        row.matched += 1
-                        guard let usage = session.usage, usage.basis == "session-totals" else { continue }
-                        let complete = usage.totalsComplete == true
-                        if usage.inputTokensReported == true {
-                            row.input.add(usage.inputTokens, complete: complete)
-                        }
-                        if usage.outputTokensReported == true {
-                            row.output.add(usage.outputTokens, complete: complete)
-                        }
-                    }
                 } catch {
-                    row.issue = "Couldn’t Read Usage From This Host"
+                    snapshot.availability = .failed
                 }
-            } else {
-                row.issue = "Host Not Paired"
             }
-            loaded.append(row)
+            results.append(snapshot)
         }
         guard !Task.isCancelled else { return }
-        rows = loaded
+        snapshots = results
+
+        let museSources = results.indices.filter {
+            results[$0].route.engine == "muse" && results[$0].availability == .loaded
+        }
+        isReadingOlderUsage = !museSources.isEmpty
+        for index in museSources {
+            let route = results[index].route
+            guard let host = hosts.first(where: { $0.id == route.hostID }),
+                  let members = byRoute[route] else { continue }
+            let sessions = await ProjectUsageReport.fillMissingMuseUsage(
+                in: results[index].sessions, for: members, client: SessionsClient(host: host)
+            )
+            guard !Task.isCancelled else { return }
+            results[index].sessions = sessions
+            snapshots = results
+        }
+        isReadingOlderUsage = false
+    }
+
+    private struct HostChoice: Identifiable {
+        var id: UUID
+        var name: String
     }
 
     private struct LoadKey: Hashable {
         var threads: [ProjectThread]
         var pairings: [String]
+        var names: [String]
         var refresh: UUID
     }
 
-    private struct EngineRoute: Hashable {
-        var hostID: UUID
-        var engine: String
-    }
+    private struct RouteUsage: Identifiable {
+        var id: ProjectUsageReport.Route
+        var entries: [ProjectUsageReport.Entry]
+        var input: ProjectUsageReport.TokenTotal
+        var output: ProjectUsageReport.TokenTotal
 
-    private struct UsageRow: Identifiable {
-        var id: EngineRoute
-        var hostName: String
-        var expected: Int
-        var matched = 0
-        var issue: String?
-        var input = Metric()
-        var output = Metric()
+        var label: String { "\(entries.first?.hostName ?? "Host") · \(EngineLabels.label(for: id.engine))" }
 
-        var coverage: String {
-            if let issue { return issue }
-            if input.total == nil && output.total == nil {
-                return "Session Token Totals Unavailable"
-            }
-            if input.complete == expected && output.complete == expected {
-                return "Complete Totals For \(expected.formatted()) Threads"
-            }
-            return "Complete Totals In \(input.complete.formatted()) of \(expected.formatted()) Threads For Input · \(output.complete.formatted()) of \(expected.formatted()) For Output"
-        }
-    }
-
-    private struct Metric {
-        var total: Decimal?
-        var complete = 0
-
-        mutating func add(_ count: Int, complete: Bool) {
-            guard count >= 0 else { return }
-            total = (total ?? 0) + Decimal(count)
-            if complete { self.complete += 1 }
+        init(route: ProjectUsageReport.Route, entries: [ProjectUsageReport.Entry]) {
+            id = route
+            self.entries = entries
+            let totals = ProjectUsageReport.totals(for: entries)
+            input = totals.input
+            output = totals.output
         }
     }
 }
@@ -507,13 +711,18 @@ private struct ProjectThreadPicker: View {
 private struct ProjectThreadPreview: View {
     let thread: ProjectThread
     let host: ClutchHost
+    var onResume: ((ProjectThread, String?) -> Void)?
     @State private var preview: SessionsClient.PreviewSession?
     @State private var failed = false
 
     var body: some View {
         List {
             Section {
-                NavigationLink("Resume This Thread", value: ProjectRoute.resume(thread, preview?.cwd))
+                if let onResume {
+                    Button("Open In Thread Window") { onResume(thread, preview?.cwd) }
+                } else {
+                    NavigationLink("Resume This Thread", value: ProjectRoute.resume(thread, preview?.cwd))
+                }
                 Text("\(host.name) · \(EngineLabels.label(for: thread.id.engineID))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
