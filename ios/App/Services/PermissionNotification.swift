@@ -126,12 +126,18 @@ public enum PermissionNotificationHandler {
     /// rode in the notification builds the older link, which the app resolves
     /// from what it has seen.
     public static func open(_ payload: PermissionNotificationPayload) async {
-        guard let url = ThreadLink.url(
+        guard let url = reviewURL(for: payload) else { return }
+        await MainActor.run { openURL(url) }
+    }
+
+    static func reviewURL(for payload: PermissionNotificationPayload) -> URL? {
+        let hasExactTarget = payload.engine?.isEmpty == false && ThreadLink.isExactPermissionRequestId(payload.requestId)
+        return ThreadLink.url(
             sessionId: payload.sessionId,
             hostId: payload.hostId,
-            engine: payload.engine
-        ) else { return }
-        await MainActor.run { openURL(url) }
+            engine: payload.engine,
+            permissionRequestId: hasExactTarget ? payload.requestId : nil
+        )
     }
 
     @MainActor
@@ -170,10 +176,13 @@ public final class ClutchNotificationDelegate: NSObject, UNUserNotificationCente
     ) async {
         let userInfo = response.notification.request.content.userInfo
         guard let payload = PermissionNotificationPayload(userInfo: userInfo) else { return }
-        if response.actionIdentifier == TurnNotifier.denyAction {
+        switch response.actionIdentifier {
+        case TurnNotifier.denyAction:
             await PermissionNotificationHandler.deny(payload)
-        } else {
+        case TurnNotifier.reviewAction, UNNotificationDefaultActionIdentifier:
             await PermissionNotificationHandler.open(payload)
+        default:
+            break
         }
     }
 }

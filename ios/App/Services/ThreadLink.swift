@@ -20,14 +20,36 @@ public struct ThreadLink: Equatable, Sendable {
     /// The engine the thread runs on, when the link names one.
     public var engine: String?
 
-    public init(sessionId: String, hostId: UUID? = nil, engine: String? = nil) {
+    /// The approval to show after opening the named thread.
+    public var permissionRequestId: String?
+
+    private static let permissionQueryName = "permissionRequestId"
+
+    public init(
+        sessionId: String,
+        hostId: UUID? = nil,
+        engine: String? = nil,
+        permissionRequestId: String? = nil
+    ) {
         self.sessionId = sessionId
         self.hostId = hostId
         self.engine = engine
+        self.permissionRequestId = permissionRequestId
+    }
+
+    /// Sequential IDs can repeat after a sidecar restart.
+    static func isExactPermissionRequestId(_ id: String) -> Bool {
+        let prefix = "perm-"
+        return id.hasPrefix(prefix) && UUID(uuidString: String(id.dropFirst(prefix.count))) != nil
     }
 
     /// The link that opens this thread.
-    public static func url(sessionId: String, hostId: UUID?, engine: String? = nil) -> URL? {
+    public static func url(
+        sessionId: String,
+        hostId: UUID?,
+        engine: String? = nil,
+        permissionRequestId: String? = nil
+    ) -> URL? {
         var comps = URLComponents()
         comps.scheme = "clutch"
         comps.host = "thread"
@@ -38,6 +60,11 @@ public struct ThreadLink: Equatable, Sendable {
         }
         if let engine, !engine.isEmpty {
             items.append(URLQueryItem(name: "engine", value: engine))
+        }
+        if let permissionRequestId {
+            guard isExactPermissionRequestId(permissionRequestId), hostId != nil, engine?.isEmpty == false,
+                  !sessionId.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty else { return nil }
+            items.append(URLQueryItem(name: permissionQueryName, value: permissionRequestId))
         }
         if !items.isEmpty { comps.queryItems = items }
         return comps.url
@@ -63,7 +90,18 @@ public struct ThreadLink: Equatable, Sendable {
         }
         let namedEngine = items.first(where: { $0.name == "engine" })?.value
         let engine = (namedEngine?.isEmpty == false) ? namedEngine : nil
-        return ThreadLink(sessionId: sessionId, hostId: hostId, engine: engine)
+        let permissions = items.filter { $0.name == permissionQueryName }
+        let permissionRequestId: String?
+        if let permission = permissions.first {
+            guard permissions.count == 1, let value = permission.value, isExactPermissionRequestId(value),
+                  hostId != nil, engine != nil,
+                  items.filter({ $0.name == "host" }).count == 1,
+                  items.filter({ $0.name == "engine" }).count == 1 else { return nil }
+            permissionRequestId = value
+        } else {
+            permissionRequestId = nil
+        }
+        return ThreadLink(sessionId: sessionId, hostId: hostId, engine: engine, permissionRequestId: permissionRequestId)
     }
 
     /// The engine a link opens on, when the link and the device settle it.

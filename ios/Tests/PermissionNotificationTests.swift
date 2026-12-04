@@ -8,7 +8,7 @@ final class PermissionNotificationTests: XCTestCase {
             hostId: UUID(uuidString: "11111111-2222-3333-4444-555555555555")!,
             sessionId: "session-7",
             engine: "muse",
-            requestId: "perm-7",
+            requestId: "perm-a0b1c2d3-1234-4567-8910-123456789abc",
             denyOptionId: "reject-once"
         )
     }
@@ -119,14 +119,73 @@ final class PermissionNotificationTests: XCTestCase {
         XCTAssertTrue(content.userInfo.isEmpty)
     }
 
-    func testTheCategoryOffersDenyAndNotAllow() {
-        // The lock screen cannot show the command, the path or the diff that
-        // an informed allow needs, so it offers no Allow at all:  the only
-        // action is Deny, and the tap opens the app.
+    func testTheCategoryOffersForegroundReviewAndDestructiveDeny() {
         let category = TurnNotifier.permissionCategoryDefinition()
         XCTAssertEqual(category.identifier, TurnNotifier.permissionCategory)
-        XCTAssertEqual(category.actions.map { $0.identifier }, [TurnNotifier.denyAction])
-        XCTAssertEqual(category.actions.first?.title, "Deny")
+        XCTAssertEqual(category.actions.map { $0.identifier }, [TurnNotifier.reviewAction, TurnNotifier.denyAction])
+        XCTAssertEqual(category.actions.map { $0.title }, ["Review Approval", "Deny"])
+        XCTAssertEqual(category.actions.map { $0.options }, [[.foreground], [.destructive]])
+    }
+
+    func testReviewLinkCarriesTheExactPermissionRequest() throws {
+        var carried = payload()
+        carried.sessionId = "session & + # % ? = ✓"
+        carried.engine = "engine & + # % ? / = ✓"
+        let url = try XCTUnwrap(PermissionNotificationHandler.reviewURL(for: carried))
+        let link = try XCTUnwrap(ThreadLink.parse(url))
+
+        XCTAssertEqual(link.hostId, carried.hostId)
+        XCTAssertEqual(link.sessionId, carried.sessionId)
+        XCTAssertEqual(link.engine, carried.engine)
+        XCTAssertEqual(link.permissionRequestId, carried.requestId)
+    }
+
+    func testLegacyNotificationReviewOpensTheThreadWithoutSelectingAnApproval() throws {
+        var carried = payload()
+        carried.engine = nil
+        let url = try XCTUnwrap(PermissionNotificationHandler.reviewURL(for: carried))
+        let link = try XCTUnwrap(ThreadLink.parse(url))
+
+        XCTAssertEqual(link.hostId, carried.hostId)
+        XCTAssertEqual(link.sessionId, carried.sessionId)
+        XCTAssertNil(link.engine)
+        XCTAssertNil(link.permissionRequestId)
+    }
+
+    func testSequentialPermissionIDOpensTheNamedThreadWithoutSelectingAnApproval() throws {
+        var carried = payload()
+        carried.requestId = "perm-7"
+        let url = try XCTUnwrap(PermissionNotificationHandler.reviewURL(for: carried))
+        let link = try XCTUnwrap(ThreadLink.parse(url))
+
+        XCTAssertEqual(link.hostId, carried.hostId)
+        XCTAssertEqual(link.sessionId, carried.sessionId)
+        XCTAssertEqual(link.engine, carried.engine)
+        XCTAssertNil(link.permissionRequestId)
+    }
+
+    func testApprovalSelectorRequiresAnUnambiguousHostEngineAndRequest() throws {
+        let host = payload().hostId.uuidString
+        let requestId = payload().requestId
+        for query in [
+            "engine=muse&permissionRequestId=\(requestId)",
+            "host=invalid&engine=muse&permissionRequestId=\(requestId)",
+            "host=\(host)&permissionRequestId=\(requestId)",
+            "host=\(host)&engine=&permissionRequestId=\(requestId)",
+            "host=\(host)&engine=muse&permissionRequestId",
+            "host=\(host)&engine=muse&permissionRequestId=",
+            "host=\(host)&engine=muse&permissionRequestId=perm-7",
+            "host=\(host)&engine=muse&permissionRequestId=\(requestId)&permissionRequestId=\(requestId)",
+            "host=\(host)&engine=muse&engine=mcode&permissionRequestId=\(requestId)",
+            "host=\(host)&host=\(host)&engine=muse&permissionRequestId=\(requestId)",
+        ] {
+            let url = try XCTUnwrap(URL(string: "clutch://thread/session-7?\(query)"))
+            XCTAssertNil(ThreadLink.parse(url), query)
+        }
+
+        XCTAssertNil(ThreadLink.url(sessionId: "session-7", hostId: nil, engine: "muse", permissionRequestId: requestId))
+        XCTAssertNil(ThreadLink.url(sessionId: "session-7", hostId: payload().hostId, permissionRequestId: requestId))
+        XCTAssertNil(ThreadLink.url(sessionId: "session-7", hostId: payload().hostId, engine: "muse", permissionRequestId: ""))
     }
 
     // MARK: - The request

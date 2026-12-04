@@ -8,6 +8,8 @@ import UserNotifications
 public enum TurnNotifier {
     /// The category a permission notification carries its actions in.
     public static let permissionCategory = "clutch.permission"
+    /// The action that opens the app to review the request.
+    public static let reviewAction = "clutch.permission.review"
     /// The action that refuses the request from the lock screen.
     public static let denyAction = "clutch.permission.deny"
 
@@ -25,10 +27,7 @@ public enum TurnNotifier {
     /// notification carries no tool name, no command, no path and no diff,
     /// and neither does its payload.
     ///
-    /// It offers two things:  Deny, which refuses the request without the
-    /// owner unlocking the phone, and the tap, which opens the app to the
-    /// card.  It does not offer Allow, because an allow nobody can read is
-    /// an allow nobody informed.
+    /// Review Approval opens the app.  Deny refuses the request from the lock screen.
     public static func permissionRequest(threadTitle: String, payload: PermissionNotificationPayload? = nil) {
         deliver(content: permissionContent(threadTitle: threadTitle, payload: payload))
     }
@@ -61,25 +60,16 @@ public enum TurnNotifier {
         return content
     }
 
-    /// The actions a permission notification carries.
-    ///
-    /// The category holds one action:  Deny.  There is no Allow action,
-    /// because the lock screen cannot show the command, the path or the diff
-    /// that an informed allow needs.
     static func registerPermissionCategory(center: UNUserNotificationCenter) {
         center.setNotificationCategories([permissionCategoryDefinition()])
     }
 
-    /// The category a permission notification carries.
-    ///
-    /// It holds one action:  Deny.  There is no Allow action, because the
-    /// lock screen cannot show the command, the path or the diff that an
-    /// informed allow needs.
     static func permissionCategoryDefinition() -> UNNotificationCategory {
+        let review = UNNotificationAction(identifier: reviewAction, title: "Review Approval", options: [.foreground])
         let deny = UNNotificationAction(identifier: denyAction, title: "Deny", options: [.destructive])
         return UNNotificationCategory(
             identifier: permissionCategory,
-            actions: [deny],
+            actions: [review, deny],
             intentIdentifiers: [],
             options: []
         )

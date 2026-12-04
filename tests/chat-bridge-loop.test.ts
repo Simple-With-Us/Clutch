@@ -982,7 +982,8 @@ describe("chat sidecar full loop", () => {
       }
     }
     expect(chatId).not.toBe("");
-    expect(requestId).not.toBe("");
+    // A review notification can outlive the sidecar process that issued it.
+    expect(requestId).toMatch(/^perm-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     expect(seen).toContain("allow-once");
 
     const answered = await fetch(`http://127.0.0.1:${chatPort}/clutch/v1/permissions`, {
@@ -1054,7 +1055,7 @@ describe("chat sidecar full loop", () => {
   it("refuses an answer that names another turn's request", async () => {
     const answersBefore = stubAnswerCount();
     // Two turns are blocked on the same engine at once.  Their request ids
-    // are process-wide, so answering turn A's request through turn B's
+    // are unique, so answering turn A's request through turn B's
     // session would hand turn B's client the power to answer turn A's
     // question.  The answer is refused, and the engine is left waiting.
     const first = await fetch(`http://127.0.0.1:${chatPort}/clutch/v1/chat`, {
@@ -1095,6 +1096,10 @@ describe("chat sidecar full loop", () => {
     }
     expect(secondChatId).not.toBe("");
     expect(secondChatId).not.toBe(firstChatId);
+    const secondPermission = /event: permission\ndata: (\{[^\n]*\})\n\n/.exec(secondSeen);
+    expect(secondPermission).not.toBeNull();
+    const secondRequestId = (JSON.parse(secondPermission![1]) as { requestId: string }).requestId;
+    expect(secondRequestId).not.toBe(firstRequestId);
 
     const crossed = await fetch(`http://127.0.0.1:${chatPort}/clutch/v1/permissions`, {
       method: "POST",

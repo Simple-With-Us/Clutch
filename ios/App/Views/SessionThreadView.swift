@@ -142,6 +142,11 @@ final class SessionThreadModel {
 
     /// The request on screen.
     var pendingPermission: AcpPermissionRequest? { pendingPermissions.first }
+
+    func approvalReviewState(for requestId: String) -> PermissionRequests.ReviewState {
+        guard session.sessionId == remoteSessionId else { return .unavailable }
+        return pendingPermissions.reviewState(for: requestId)
+    }
     /// Whether an answer can travel: the sidecar chat id is what the
     /// answer rides on, and it exists only once the turn has started.
     var canAnswerPermissions: Bool { chatId != nil }
@@ -792,10 +797,18 @@ final class SessionThreadModel {
     }
 }
 
+/// A new review link can focus the same thread without recreating its stream.
+struct ThreadApprovalFocus: Identifiable, Hashable {
+    let id = UUID()
+    let requestId: String
+}
+
 public struct SessionThreadView: View {
     private let host: ClutchHost
     private let engine: String
     let session: AcpSessionInfo
+    private let approvalFocus: ThreadApprovalFocus?
+    @State private var dismissedApproval: UUID?
     @State private var model: SessionThreadModel
     @State private var showFind = DebugLaunch.showsFind
     @State private var findText = DebugLaunch.findText ?? ""
@@ -831,9 +844,14 @@ public struct SessionThreadView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(host: ClutchHost, session: AcpSessionInfo, engine: String = "mcode") {
+        self.init(host: host, session: session, engine: engine, approvalFocus: nil)
+    }
+
+    init(host: ClutchHost, session: AcpSessionInfo, engine: String, approvalFocus: ThreadApprovalFocus?) {
         self.host = host
         self.engine = engine
         self.session = session
+        self.approvalFocus = approvalFocus
         _model = State(initialValue: SessionThreadModel(host: host, session: session, engine: engine))
     }
 
@@ -860,19 +878,7 @@ public struct SessionThreadView: View {
             // The approval sits directly above the composer, so the question
             // the engine is asking is answered where the next turn is
             // written — and it can never scroll out of the conversation.
-            if let request = model.pendingPermission {
-                PermissionCard(
-                    request: request,
-                    queuedCount: max(model.pendingPermissions.count - 1, 0),
-                    canAnswer: model.canAnswerPermissions,
-                    answerFailures: model.permissionAnswerFailures,
-                    staleAnswers: model.permissionStaleAnswers
-                ) { answer in
-                    model.answerPermission(answer)
-                }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-            }
+            approvalPanel
             if let queued = model.queuedPrompt {
                 queuedPromptPill(queued)
             }
@@ -1085,6 +1091,72 @@ public struct SessionThreadView: View {
         showFind = false
         findText = ""
         selectedMatch = nil
+    }
+
+    @ViewBuilder
+    private var approvalPanel: some View {
+        if let approvalFocus, approvalFocus.id != dismissedApproval {
+            switch model.approvalReviewState(for: approvalFocus.requestId) {
+            case .ready(let request):
+                approvalCard(request)
+            case .waiting:
+                approvalNotice(
+                    "Approval Is Waiting",
+                    message: "An earlier request is ahead of this one.",
+                    icon: "clock",
+                    focus: approvalFocus
+                )
+            case .unavailable:
+                if model.phase == .loading || model.phase == .idle {
+                    ProgressView("Looking For Approval…")
+                        .padding(ClutchSpacing.tight)
+                } else {
+                    approvalNotice(
+                        "Approval Unavailable",
+                        message: "This request may have ended or may still be open on the device that started the turn.",
+                        icon: "hand.raised",
+                        focus: approvalFocus
+                    )
+                }
+            }
+        } else if let request = model.pendingPermission {
+            approvalCard(request)
+        }
+    }
+
+    private func approvalCard(_ request: AcpPermissionRequest) -> some View {
+        PermissionCard(
+            request: request,
+            queuedCount: max(model.pendingPermissions.count - 1, 0),
+            canAnswer: model.canAnswerPermissions,
+            answerFailures: model.permissionAnswerFailures,
+            staleAnswers: model.permissionStaleAnswers
+        ) { answer in
+            model.answerPermission(answer)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func approvalNotice(
+        _ title: String,
+        message: String,
+        icon: String,
+        focus: ThreadApprovalFocus
+    ) -> some View {
+        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+            Label(title, systemImage: icon)
+                .font(.headline)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Button("Show Thread Approvals") { dismissedApproval = focus.id }
+                .buttonStyle(.bordered)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("clutch-approval-review-status")
     }
 
     private var findBar: some View {

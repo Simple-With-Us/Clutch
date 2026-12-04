@@ -33,7 +33,7 @@
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { createHash, createPrivateKey, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createPrivateKey, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync, type Dirent } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -1492,14 +1492,6 @@ async function newestFileTime(dir: string, fallback: number): Promise<number> {
   return newest;
 }
 
-/**
- * The counter behind the permission request ids.
- *
- * It is file-wide rather than per bridge, so an id names one request in the
- * whole process and a client cannot answer the wrong turn's request.
- */
-let permissionCounter = 0;
-
 /** One option the engine offers for a permission request. */
 export interface PermissionOption {
   /** The id the client sends back. */
@@ -2252,7 +2244,7 @@ export class Bridge implements MuseAuthBridge {
     const title = readString(toolCall.title) ?? "";
     const evidence = buildPermissionEvidence(toolCall.rawInput);
     const request: PermissionRequest = {
-      requestId: `perm-${(permissionCounter += 1)}`,
+      requestId: `perm-${randomUUID()}`,
       sessionId: readString(data.sessionId) ?? "",
       title,
       toolName: readString(toolCall.kind) ?? (title || "Tool call"),
@@ -3083,7 +3075,7 @@ async function main(): Promise<void> {
       return;
     }
     const request: PermissionRequest = {
-      requestId: `perm-${(permissionCounter += 1)}`,
+      requestId: `perm-${randomUUID()}`,
       sessionId: approval.agentId,
       title: approval.reason ?? `Tool ${approval.toolName} requests privileged execution`,
       toolName: approval.toolName,
