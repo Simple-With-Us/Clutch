@@ -141,6 +141,18 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["FixtureMac · MiniMax Code"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["FixtureServer · Muse Code"].exists)
         snap("ios-cross-host-project")
+
+        tap("clutch-project-usage")
+        XCTAssertTrue(app.staticTexts["205"].waitForExistence(timeout: 20))
+        tap("clutch-project-usage-activity")
+        tap("Last 7 Days")
+        XCTAssertTrue(app.staticTexts["150"].waitForExistence(timeout: 10))
+        tap("clutch-project-usage-tool")
+        tap("Muse Code")
+        XCTAssertTrue(app.staticTexts["120"].waitForExistence(timeout: 10))
+        snap("ios-project-usage")
+        back(from: "Project Usage")
+
         tap("clutch-project-member-mcode-same")
         XCTAssertTrue(app.staticTexts["Preview from mcode"].waitForExistence(timeout: 20))
         back(from: "Thread mcode")

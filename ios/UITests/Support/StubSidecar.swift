@@ -326,11 +326,16 @@ final class StubSidecar {
             }
             let limit = query.first(where: { $0.name == "limit" })?.value.flatMap(Int.init) ?? 100
             let canShowOlder = projectEngine == "muse" && limit > 100
-            let older = canShowOlder
-                ? #",{"sessionId":"older","cwd":"/fixture/muse","title":"Older Muse Thread"}"#
-                : ""
+            let older = canShowOlder ? """
+            ,{"sessionId":"older","cwd":"/fixture/muse","title":"Older Muse Thread","updatedAt":"2000-01-01T00:00:00Z",
+              "usage":{"basis":"session-totals","totalsComplete":true,"inputTokens":100,"outputTokens":55,"totalTokens":0}}
+            """ : ""
+            let recent = Date().addingTimeInterval(-60).ISO8601Format()
+            let output = projectEngine == "muse" ? 120 : 30
             let sessions = """
-            {"sessions":[{"sessionId":"same","cwd":"/fixture/\(projectEngine)","title":"Thread \(projectEngine)"}\(older)],
+            {"sessions":[{"sessionId":"same","cwd":"/fixture/\(projectEngine)","title":"Thread \(projectEngine)",
+              "updatedAt":"\(recent)","usage":{"basis":"session-totals","totalsComplete":true,
+                "inputTokens":100,"outputTokens":\(output),"totalTokens":0}}\(older)],
             "hasMore":\(projectEngine == "muse" && !canShowOlder)}
             """
             return StubBody(status: 200, json: sessions)

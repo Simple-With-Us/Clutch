@@ -79,6 +79,17 @@ final class ThreadProjectStore {
     }
 
     @discardableResult
+    func rename(projectID: UUID, name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !storageError,
+              let i = projects.firstIndex(where: { $0.id == projectID }) else { return false }
+        guard projects[i].name != name else { return true }
+        var next = projects
+        next[i].name = name
+        return save(next)
+    }
+
+    @discardableResult
     func add(_ thread: ProjectThread, to projectID: UUID) -> Bool {
         guard let i = projects.firstIndex(where: { $0.id == projectID }),
               !thread.id.engineID.isEmpty, !thread.id.sessionID.isEmpty else { return false }
@@ -116,5 +127,140 @@ final class ThreadProjectStore {
         defaults.set(data, forKey: Self.storageKey)
         projects = next
         return true
+    }
+}
+
+/// A view of lifetime usage for project members, optionally selected by recent activity.
+struct ProjectUsageReport: Sendable {
+    struct Route: Hashable, Sendable {
+        let hostID: UUID
+        let engine: String
+    }
+
+    enum Availability: Equatable, Sendable {
+        case loaded, failed, unpaired
+    }
+
+    struct HostSnapshot: Sendable {
+        var route: Route
+        var hostName: String
+        var sessions: [AcpSessionInfo]
+        var availability: Availability
+    }
+
+    enum ActivityRange: String, CaseIterable, Sendable {
+        case all, last7, last30
+
+        fileprivate var days: Int? {
+            switch self {
+            case .all: nil
+            case .last7: 7
+            case .last30: 30
+            }
+        }
+    }
+
+    struct Entry: Identifiable, Sendable {
+        var id: ProjectThreadID { thread.id }
+        var thread: ProjectThread
+        var hostName: String
+        var route: Route
+        var availability: Availability
+        var session: AcpSessionInfo?
+
+        var inputTokens: Int? { tokens(\.inputTokens, reported: \.inputTokensReported) }
+        var outputTokens: Int? { tokens(\.outputTokens, reported: \.outputTokensReported) }
+
+        private func tokens(
+            _ count: KeyPath<AcpSessionUsage, Int>,
+            reported flag: KeyPath<AcpSessionUsage, Bool?>
+        ) -> Int? {
+            guard availability == .loaded, let usage = session?.usage, usage.basis == "session-totals",
+                  usage[keyPath: flag] != false else { return nil }
+            let value = usage[keyPath: count]
+            // The wire format omits the flag when the count is reported,
+            // including a real zero. Missing counts carry an explicit false.
+            return value >= 0 ? value : nil
+        }
+    }
+
+    struct TokenTotal: Equatable, Sendable {
+        var total: Decimal?
+        var reported = 0
+        var complete = 0
+
+        fileprivate mutating func include(_ value: Int?, complete: Bool) {
+            guard let value else { return }
+            total = (total ?? 0) + Decimal(value)
+            reported += 1
+            if complete { self.complete += 1 }
+        }
+    }
+
+    let entries: [Entry]
+    let eligibleCount: Int
+    let undatedCount: Int
+    let foundCount: Int
+    let input: TokenTotal
+    let output: TokenTotal
+
+    init(
+        threads: [ProjectThread],
+        snapshots: [HostSnapshot],
+        engine: String? = nil,
+        hostID: UUID? = nil,
+        range: ActivityRange = .all,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) {
+        let byRoute = Dictionary(snapshots.map { ($0.route, $0) }, uniquingKeysWith: { _, latest in latest })
+        let sessionsByRoute = byRoute.mapValues { snapshot in
+            Dictionary(snapshot.sessions.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        let cutoff = range.days.flatMap { calendar.date(byAdding: .day, value: -$0, to: now) }
+        var seen: Set<ProjectThreadID> = []
+        var eligible = 0
+        var undated = 0
+        var found = 0
+        var selected: [Entry] = []
+
+        for thread in threads {
+            let route = Route(hostID: thread.id.hostID, engine: thread.id.engineID)
+            guard engine == nil || engine == route.engine,
+                  hostID == nil || hostID == route.hostID,
+                  seen.insert(thread.id).inserted else { continue }
+            eligible += 1
+            let snapshot = byRoute[route]
+            let availability = snapshot?.availability ?? .unpaired
+            let session = availability == .loaded ? sessionsByRoute[route]?[thread.id.sessionID] : nil
+            let updated = session?.updated
+            if updated == nil { undated += 1 }
+            if range != .all {
+                guard let cutoff, let updated, updated >= cutoff, updated <= now else { continue }
+            }
+            if session != nil { found += 1 }
+            selected.append(Entry(thread: thread, hostName: snapshot?.hostName ?? thread.hostName,
+                                  route: route, availability: availability, session: session))
+        }
+
+        entries = selected
+        eligibleCount = eligible
+        undatedCount = undated
+        foundCount = found
+        let totals = Self.totals(for: selected)
+        input = totals.input
+        output = totals.output
+    }
+
+    static func totals(for entries: [Entry]) -> (input: TokenTotal, output: TokenTotal) {
+        var input = TokenTotal()
+        var output = TokenTotal()
+        var seen: Set<ProjectThreadID> = []
+        for entry in entries where seen.insert(entry.id).inserted {
+            let complete = entry.session?.usage?.totalsComplete == true
+            input.include(entry.inputTokens, complete: complete)
+            output.include(entry.outputTokens, complete: complete)
+        }
+        return (input, output)
     }
 }
