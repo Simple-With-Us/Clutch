@@ -13,9 +13,26 @@ public enum TurnNotifier {
     /// The action that refuses the request from the lock screen.
     public static let denyAction = "clutch.permission.deny"
 
-    public static func turnFinished(threadTitle: String, failed: Bool = false) {
-        deliver(content: plainContent(title: failed ? "Turn Failed" : "Turn Finished",
-                                      body: threadTitle.isEmpty ? "MiniMax Code" : threadTitle))
+    public static func turnFinished(
+        threadTitle: String,
+        failed: Bool = false,
+        payload: TurnNotificationPayload? = nil
+    ) {
+        deliver(content: finishedContent(
+            title: failed ? "Turn Failed" : "Turn Finished",
+            body: threadTitle.isEmpty ? "MiniMax Code" : threadTitle,
+            payload: payload
+        ))
+    }
+
+    static func finishedContent(
+        title: String,
+        body: String,
+        payload: TurnNotificationPayload? = nil
+    ) -> UNMutableNotificationContent {
+        let content = plainContent(title: title, body: body)
+        if let payload { content.userInfo = payload.userInfo }
+        return content
     }
 
     /// The engine is blocked on a permission request until it is answered, so

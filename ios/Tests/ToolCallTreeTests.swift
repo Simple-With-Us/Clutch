@@ -111,6 +111,26 @@ final class ToolCallTreeTests: XCTestCase {
         }
         XCTAssertEqual(ToolCallDepth.depth(of: bubbles[1].toolCallId, parents: parents), 1)
     }
+
+    @MainActor
+    func testALongThreadDerivesEveryBubbleOnceInOrder() {
+        // Two thousand entries is ten times the load cap the thread view
+        // shows, so derivation cost or identity drift at this size would
+        // already have shown up inside the cap.  The check is the shape:
+        // every entry lands exactly once, in history order, with the
+        // identity the metrics reconciliation keys on.
+        var history: [AcpHistoryEntry] = []
+        for index in 0..<1000 {
+            history.append(AcpHistoryEntry(sessionId: "s", kind: "user_message_chunk", text: "Prompt \(index)"))
+            history.append(AcpHistoryEntry(sessionId: "s", kind: "tool_call", text: "Bash", toolCallId: "call-\(index)", toolStatus: "completed"))
+        }
+        let bubbles = SessionThreadModel.bubbles(from: history)
+        XCTAssertEqual(bubbles.count, 2000)
+        XCTAssertEqual(Set(bubbles.map(\.id)).count, 2000)
+        XCTAssertEqual(bubbles.first?.text, "Prompt 0")
+        XCTAssertEqual(bubbles.last?.toolCallId, "call-999")
+        XCTAssertEqual(bubbles[1000].text, "Prompt 500")
+    }
 }
 
 /// Where a tool call's status word lands in the status vocabulary.

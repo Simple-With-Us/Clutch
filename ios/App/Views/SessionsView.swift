@@ -1249,6 +1249,9 @@ struct NewThreadSheet: View {
     @State private var catalog: EngineCatalog?
     @State private var selectedModelId: String?
     @State private var selectedEffort: String?
+    @State private var selectedPreset: ThreadRolePreset?
+    @AppStorage(RolePresetPreferences.storageKey) private var rolePresetJSON = ""
+    @AppStorage(ModelVisibilityPreferences.storageKey) private var modelVisibilityJSON = ""
 
     init(
         host: ClutchHost,
@@ -1310,6 +1313,13 @@ struct NewThreadSheet: View {
                     attachmentStrip
                 }
                 modelBar
+                if let resolution = presetResolution {
+                    Text(resolution.explanation)
+                        .font(.caption)
+                        .foregroundStyle(resolution.canSend ? Color.secondary : ClutchColor.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("clutch-role-resolution")
+                }
                 HStack(alignment: .bottom, spacing: 8) {
                     // One attach control: photo, file, and paste share a
                     // sheet, so the field keeps its width on a phone.
@@ -1343,13 +1353,14 @@ struct NewThreadSheet: View {
                         .accessibilityLabel("Stop")
                     } else {
                         Button {
-                            model.send()
+                            model.send(preset: presetResolution)
                         } label: {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.title2)
                                 .frame(minWidth: 44, minHeight: 44)
                         }
-                        .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isSending)
+                        .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || model.isSending || presetResolution?.canSend == false)
                         .accessibilityLabel("Send Message")
                     }
                 }
@@ -1489,15 +1500,28 @@ struct NewThreadSheet: View {
             .background(Color.clutchSecondaryBackground, in: Capsule())
             .accessibilityLabel("Engine: \(engineLabel)")
 
+            Picker("Role Preset", selection: $selectedPreset) {
+                Text("No Preset").tag(nil as ThreadRolePreset?)
+                ForEach(ThreadRolePreset.allCases) { preset in
+                    Text(preset.label).tag(Optional(preset))
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .disabled(catalog == nil)
+            .accessibilityLabel("Role Preset")
+            .accessibilityIdentifier("clutch-role-preset")
+
             Menu {
                 if models.isEmpty {
                     Text("Not reported")
                 } else {
-                    ForEach(models) { entry in
+                    Button("Default Model") { setNextModel(nil) }
+                    ForEach(modelsForPicker) { entry in
                         Button {
-                            selectedModelId = entry.id
+                            setNextModel(entry.id)
                         } label: {
-                            if entry.id == selectedModelId {
+                            if entry.id == nextModel {
                                 Label(entry.displayLabel, systemImage: "checkmark")
                             } else {
                                 Text(entry.displayLabel)
@@ -1523,11 +1547,14 @@ struct NewThreadSheet: View {
 
             if !effortLevels.isEmpty {
                 Menu {
+                    Button(selectedPreset?.remembersOverrides == true ? "Use Preset Effort" : "Use Default Effort") {
+                        setNextEffort(nil)
+                    }
                     ForEach(effortLevels, id: \.self) { level in
                         Button {
-                            selectedEffort = level
+                            setNextEffort(level)
                         } label: {
-                            if level == selectedEffort {
+                            if level == nextEffort {
                                 Label(level.capitalized, systemImage: "checkmark")
                             } else {
                                 Text(level.capitalized)
@@ -1538,7 +1565,7 @@ struct NewThreadSheet: View {
                     HStack(spacing: 4) {
                         Image(systemName: "gauge.with.dots.needle.50percent")
                             .font(ClutchFont.micro)
-                        Text((selectedEffort ?? "default").capitalized)
+                        Text((nextEffort ?? "default").capitalized)
                             .font(ClutchFont.captionStrong)
                         Image(systemName: "chevron.down")
                             .font(ClutchFont.microStrong)
@@ -1548,7 +1575,7 @@ struct NewThreadSheet: View {
                     .padding(.vertical, 4)
                     .background(Color.clutchSecondaryBackground, in: Capsule())
                 }
-                .accessibilityLabel("Effort: \((selectedEffort ?? "default").capitalized)")
+                .accessibilityLabel("Effort: \((nextEffort ?? "default").capitalized)")
             }
 
             Spacer(minLength: 0)
@@ -1560,9 +1587,16 @@ struct NewThreadSheet: View {
         catalog?.descriptor(engine)?.models ?? []
     }
 
-    /// The engine's effort levels, as the catalog published them.
+    private var modelsForPicker: [EngineModel] {
+        guard selectedPreset?.remembersOverrides == true else { return models }
+        return ModelVisibilityPreferences.visibleModels(
+            all: models, engineID: engine, hostKey: host.id.uuidString, preferencesJSON: modelVisibilityJSON
+        )
+    }
+
     private var effortLevels: [String] {
-        catalog?.descriptor(engine)?.effortLevels ?? []
+        let descriptor = catalog?.descriptor(engine)
+        return (selectedPreset?.remembersOverrides == true ? descriptor?.advertisedEffortLevels : descriptor?.effortLevels) ?? []
     }
 
     private var engineLabel: String {
@@ -1574,7 +1608,7 @@ struct NewThreadSheet: View {
     /// which the catalog order cannot name), or an honest "Not reported"
     /// when the host published nothing — never an invented name.
     private var modelLabel: String {
-        if let id = selectedModelId,
+        if let id = nextModel,
            let found = catalog?.model(engineId: engine, modelId: id) {
             return found.displayLabel
         }
@@ -1595,6 +1629,53 @@ struct NewThreadSheet: View {
         } else if let last = await client.lastKnownCatalog() {
             catalog = last
         }
+    }
+
+    private var presetResolution: RolePresetResolution? {
+        RolePresetPreferences.resolve(
+            selectedPreset, descriptor: catalog?.descriptor(engine),
+            engineID: engine, hostKey: host.id.uuidString,
+            preferencesJSON: rolePresetJSON, visibilityJSON: modelVisibilityJSON,
+            requiresImages: !model.attachments.isEmpty
+        )
+    }
+
+    private var nextModel: String? {
+        if let presetResolution { return presetResolution.modelId }
+        return selectedModelId
+    }
+
+    private var nextEffort: String? {
+        if let presetResolution { return presetResolution.effort }
+        return selectedEffort
+    }
+
+    private func setNextModel(_ id: String?) {
+        if !rememberPresetChange({ choice in
+            choice.modelId = id
+            choice.keepSessionModel = id == nil
+        }) {
+            selectedModelId = id
+            model.modelId = id
+        }
+    }
+
+    private func setNextEffort(_ effort: String?) {
+        if !rememberPresetChange({ $0.effort = effort }) {
+            selectedEffort = effort
+            model.effort = effort
+        }
+    }
+
+    private func rememberPresetChange(_ edit: (inout RolePresetChoice) -> Void) -> Bool {
+        guard let preset = selectedPreset, preset.remembersOverrides else {
+            selectedPreset = nil
+            return false
+        }
+        rolePresetJSON = RolePresetPreferences.updating(
+            preset: preset, engineID: engine, hostKey: host.id.uuidString, preferencesJSON: rolePresetJSON, edit
+        )
+        return true
     }
 
     /// The folder the first turn will run in: recents, browse, or the
@@ -2051,9 +2132,9 @@ final class NewThreadModel {
         }
     }
 
-    func send() {
+    func send(preset: RolePresetResolution? = nil) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !isSending else { return }
+        guard !prompt.isEmpty, !isSending, preset?.canSend != false else { return }
         draft = ""
         errorText = nil
         reply = nil
@@ -2064,14 +2145,14 @@ final class NewThreadModel {
 
         let client = ChatSessionClient(
             host: host,
-            model: modelId ?? "",
+            model: (preset.map(\.modelId) ?? modelId) ?? "",
             sessionId: nil,
             relayReceiverUid: "",
             engine: engine,
             // The chosen folder rides on the first turn: without it the
             // sidecar defaults to $HOME and the thread is stuck there.
             cwd: workingFolder.isEmpty ? nil : workingFolder,
-            effort: effort,
+            effort: preset.map(\.effort) ?? effort,
             museOptions: engine == "muse" ? MuseLaunchPreferences.options(for: host) : nil,
             contextPolicy: engine == "muse" ? MuseContextPreferences.policy(for: host) : nil,
             images: attachments
@@ -2119,10 +2200,15 @@ final class NewThreadModel {
                     case .turnMetrics(let report):
                         metrics = report
                     case .done(let stop, _, let remote):
-                        if stop != "endTurn" && stop != "end_turn" {
-                            metrics = nil
-                        }
+                        let completed = stop == "endTurn" || stop == "end_turn"
+                        if !completed { metrics = nil }
                         if let remote { remoteSessionId = remote }
+                        if stop != "cancelled" {
+                            TurnNotifier.turnFinished(
+                                threadTitle: "New Thread", failed: !completed,
+                                payload: TurnNotificationPayload.make(hostId: host.id, sessionId: remote, engine: engine)
+                            )
+                        }
                         pendingPermissions.clearAll()
                         // The folder worked, so the next New Thread starts here.
                         RecentFolderStore.add(workingFolder, forHost: host.id)
@@ -2150,6 +2236,18 @@ final class NewThreadModel {
             // Only adopt once the engine has actually minted an id, otherwise
             // the sidebar would select a row that does not exist.
             if let remoteSessionId {
+                if let metrics {
+                    // The first turn is a finished turn this device
+                    // watched, so it belongs in the usage ledger too.
+                    TurnUsageLedger.record(TurnUsageRecord(
+                        hostKey: host.id.uuidString,
+                        engine: engine,
+                        sessionId: remoteSessionId,
+                        promptId: id.uuidString,
+                        recordedAt: Date(),
+                        metrics: metrics
+                    ))
+                }
                 onCreated?(AcpSessionInfo(
                     sessionId: remoteSessionId,
                     cwd: workingFolder.isEmpty ? nil : workingFolder,

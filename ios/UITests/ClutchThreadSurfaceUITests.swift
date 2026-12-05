@@ -176,6 +176,18 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
         tap("All Dates")
         assertOutput("175")
         snap("ios-project-usage")
+        let historyHeading = app.descendants(matching: .any)
+            .matching(identifier: "clutch-project-turn-history").firstMatch
+        for _ in 0..<5 where !historyHeading.isHittable {
+            app.swipeUp()
+        }
+        guard historyHeading.exists else {
+            snap("ios-project-turn-history-missing")
+            dump("ios-project-turn-history-tree")
+            return XCTFail("Project Usage should expose the device’s turn history")
+        }
+        XCTAssertTrue(app.staticTexts["No Recorded Turns In This Selection"].exists)
+        snap("ios-project-turn-history")
         back(from: "Project Usage")
 
         tap("clutch-project-member-mcode-same")

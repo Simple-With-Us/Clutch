@@ -151,11 +151,11 @@ struct ProjectUsageReport: Sendable {
     enum ActivityRange: String, CaseIterable, Sendable {
         case all, last7, last30
 
-        fileprivate var days: Int? {
+        func cutoff(relativeTo now: Date, calendar: Calendar = .current) -> Date? {
             switch self {
             case .all: nil
-            case .last7: 7
-            case .last30: 30
+            case .last7: calendar.date(byAdding: .day, value: -7, to: now)
+            case .last30: calendar.date(byAdding: .day, value: -30, to: now)
             }
         }
     }
@@ -218,7 +218,7 @@ struct ProjectUsageReport: Sendable {
         let sessionsByRoute = byRoute.mapValues { snapshot in
             Dictionary(snapshot.sessions.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
         }
-        let cutoff = range.days.flatMap { calendar.date(byAdding: .day, value: -$0, to: now) }
+        let cutoff = range.cutoff(relativeTo: now, calendar: calendar)
         var seen: Set<ProjectThreadID> = []
         var eligible = 0
         var undated = 0

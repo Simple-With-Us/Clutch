@@ -53,11 +53,46 @@ final class ClutchMacFixtureUITests: XCTestCase {
         setup.bringToFront()
         setup.dismissSystemPanel()
 
-        let projects = app.buttons["clutch-projects"].firstMatch
-        XCTAssertTrue(projects.waitForExistence(timeout: 30))
-        XCTAssertTrue(setup.tap(projects))
-        XCTAssertTrue(app.buttons["clutch-projects-create"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(setup.tap(app.buttons["Done"].firstMatch))
+        let workspace = app.windows.firstMatch
+        let projects = workspace.buttons["clutch-projects"].firstMatch
+        guard projects.waitForExistence(timeout: 30), setup.tap(projects) else {
+            setup.snap("mac-projects-entry-unavailable")
+            setup.dump("mac-projects-entry-tree")
+            XCTFail("The workspace Projects button could not be opened.")
+            return
+        }
+
+        // App-wide element queries can stop at a native macOS modal boundary.
+        let sheet = workspace.sheets.firstMatch
+        guard sheet.waitForExistence(timeout: 10) else {
+            setup.snap("mac-projects-sheet-missing")
+            setup.dump("mac-projects-sheet-tree")
+            XCTFail("The Projects sheet did not open after clicking Projects.")
+            return
+        }
+
+        // The window's accessibility snapshot includes the native sheet's SwiftUI content
+        // even when XCTest's element queries cannot traverse to it.
+        let controls = ["clutch-projects-title", "clutch-projects-create", "clutch-projects-done"]
+        let showsProjectsControls = NSPredicate { _, _ in
+            let snapshot = app.debugDescription
+            return controls.allSatisfy { snapshot.contains("identifier: '\($0)'") }
+        }
+        let controlsVisible = XCTNSPredicateExpectation(predicate: showsProjectsControls, object: nil)
+        guard XCTWaiter.wait(for: [controlsVisible], timeout: 10) == .completed else {
+            setup.snap("mac-projects-controls-missing")
+            setup.dump("mac-projects-controls-tree")
+            XCTFail("The Projects sheet did not expose its title, New Project, and Done.")
+            return
+        }
+        setup.snap("mac-projects-open")
+        app.typeKey(.escape, modifierFlags: [])
+        guard setup.waitForGone(sheet, timeout: 10) else {
+            setup.snap("mac-projects-sheet-stuck")
+            setup.dump("mac-projects-dismissal-tree")
+            XCTFail("Escape did not close the Projects sheet.")
+            return
+        }
     }
 
     func testTheFixtureTurnRunsStopsAtItsPermissionCardAndEndsInATranscript() throws {

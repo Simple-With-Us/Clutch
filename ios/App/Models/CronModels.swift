@@ -100,6 +100,20 @@ public struct CronItem: Decodable, Equatable, Identifiable, Sendable {
         if seconds % 60 == 0 { return "\(seconds / 60) min" }
         return "\(seconds) sec"
     }
+
+    /// How long this reminder has been waiting past its time, at the
+    /// largest whole unit, or nil when it is not overdue at `now`.
+    ///
+    /// The host reports no run outcome for a reminder, so this is
+    /// schedule health only: how stale the schedule itself has gone.
+    public func overdueLabel(now: Date) -> String? {
+        guard state == "overdue", let scheduledDate, now > scheduledDate else { return nil }
+        let seconds = Int(now.timeIntervalSince(scheduledDate))
+        if seconds >= 86_400 { return "Overdue By \(seconds / 86_400) d" }
+        if seconds >= 3_600 { return "Overdue By \(seconds / 3_600) hr" }
+        if seconds >= 60 { return "Overdue By \(seconds / 60) min" }
+        return "Overdue By Less Than A Minute"
+    }
 }
 
 /// The list answer of `GET /clutch/v1/crons`.

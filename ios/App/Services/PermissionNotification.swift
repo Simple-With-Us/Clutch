@@ -85,7 +85,8 @@ public struct PermissionNotificationPayload: Codable, Equatable, Sendable {
 
     /// The payload a notification carried, when it carried one.
     public init?(userInfo: [AnyHashable: Any]) {
-        guard let hostRaw = userInfo["hostId"] as? String,
+        guard userInfo["kind"] == nil,
+              let hostRaw = userInfo["hostId"] as? String,
               let hostId = UUID(uuidString: hostRaw),
               let sessionId = userInfo["sessionId"] as? String,
               let requestId = userInfo["requestId"] as? String else { return nil }
@@ -98,6 +99,51 @@ public struct PermissionNotificationPayload: Codable, Equatable, Sendable {
             requestId: requestId,
             denyOptionId: (deny?.isEmpty == false) ? deny : nil
         )
+    }
+}
+
+/// Identifiers for opening the saved transcript from a finished-turn notification.
+public struct TurnNotificationPayload: Equatable, Sendable {
+    public let hostId: UUID
+    public let sessionId: String
+    public let engine: String
+    public let threadURL: URL
+
+    public static func make(
+        hostId: UUID?,
+        sessionId: String?,
+        engine: String?
+    ) -> TurnNotificationPayload? {
+        guard let hostId, let sessionId,
+              !sessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let engine, !engine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let url = ThreadLink.url(sessionId: sessionId, hostId: hostId, engine: engine),
+              let link = ThreadLink.parse(url),
+              link.sessionId == sessionId, link.hostId == hostId, link.engine == engine else { return nil }
+        return TurnNotificationPayload(hostId: hostId, sessionId: sessionId, engine: engine, threadURL: url)
+    }
+
+    private init(hostId: UUID, sessionId: String, engine: String, threadURL: URL) {
+        self.hostId = hostId
+        self.sessionId = sessionId
+        self.engine = engine
+        self.threadURL = threadURL
+    }
+
+    public var userInfo: [String: String] {
+        ["kind": "turn", "hostId": hostId.uuidString, "sessionId": sessionId, "engine": engine]
+    }
+
+    public init?(userInfo: [AnyHashable: Any]) {
+        guard userInfo["kind"] as? String == "turn",
+              userInfo["requestId"] == nil, userInfo["denyOptionId"] == nil,
+              let host = userInfo["hostId"] as? String,
+              let payload = Self.make(
+                  hostId: UUID(uuidString: host),
+                  sessionId: userInfo["sessionId"] as? String,
+                  engine: userInfo["engine"] as? String
+              ) else { return nil }
+        self = payload
     }
 }
 
@@ -150,6 +196,10 @@ public enum PermissionNotificationHandler {
     public static func open(_ payload: PermissionNotificationPayload) async {
         guard let url = reviewURL(for: payload) else { return }
         await MainActor.run { openURL(url) }
+    }
+
+    static func openTurn(_ payload: TurnNotificationPayload) async {
+        await MainActor.run { openURL(payload.threadURL) }
     }
 
     static func reviewURL(for payload: PermissionNotificationPayload) -> URL? {
@@ -224,6 +274,12 @@ public final class ClutchNotificationDelegate: NSObject, UNUserNotificationCente
         didReceive response: UNNotificationResponse
     ) async {
         let userInfo = response.notification.request.content.userInfo
+        if userInfo["kind"] != nil {
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+                  let payload = TurnNotificationPayload(userInfo: userInfo) else { return }
+            await PermissionNotificationHandler.openTurn(payload)
+            return
+        }
         guard let payload = PermissionNotificationPayload(userInfo: userInfo) else { return }
         switch response.actionIdentifier {
         case TurnNotifier.denyAction:

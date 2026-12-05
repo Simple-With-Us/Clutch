@@ -17,6 +17,25 @@ final class CronModelsTests: XCTestCase {
         XCTAssertNotNil(list.crons[0].scheduledDate)
     }
 
+    func testOverdueLabelNamesHowStaleTheScheduleIs() throws {
+        let cron = CronItem(
+            id: "d4", sessionId: "sess-1", kind: "at", prompt: "call",
+            scheduledAt: "2026-12-01T09:00:00.000Z", state: "overdue"
+        )
+        let due = try XCTUnwrap(cron.scheduledDate)
+        XCTAssertEqual(cron.overdueLabel(now: due.addingTimeInterval(30)), "Overdue By Less Than A Minute")
+        XCTAssertEqual(cron.overdueLabel(now: due.addingTimeInterval(45 * 60)), "Overdue By 45 min")
+        XCTAssertEqual(cron.overdueLabel(now: due.addingTimeInterval(5 * 3600)), "Overdue By 5 hr")
+        XCTAssertEqual(cron.overdueLabel(now: due.addingTimeInterval(2 * 86_400)), "Overdue By 2 d")
+        XCTAssertNil(cron.overdueLabel(now: due.addingTimeInterval(-60)))
+
+        let scheduled = CronItem(
+            id: "e5", sessionId: "sess-1", kind: "at", prompt: "call",
+            scheduledAt: "2026-12-01T09:00:00.000Z", state: "scheduled"
+        )
+        XCTAssertNil(scheduled.overdueLabel(now: due.addingTimeInterval(3600)))
+    }
+
     func testAtRuleNamesTheInstant() {
         let cron = CronItem(
             id: "c3", sessionId: "sess-1", kind: "at", prompt: "call",

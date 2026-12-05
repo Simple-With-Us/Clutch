@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     #if os(macOS)
     @State private var store = HostStore()
+    @Environment(\.openWindow) private var openWindow
     #else
     @State private var store = HostStore.shared
     #endif
@@ -116,7 +117,22 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $isShowingProjects) {
+            #if os(macOS)
+            ThreadProjectsView(hosts: store, initialProject: initialProject) { thread, previewCwd in
+                guard let host = thread.pairedHost(in: store.hosts) else { return }
+                let session = thread.session(usingPreviewCwd: previewCwd)
+                isShowingProjects = false
+                openWindow(value: MacThreadWindowRequest(
+                    hostID: host.id,
+                    engineID: thread.id.engineID,
+                    sessionID: session.sessionId,
+                    cwd: session.cwd,
+                    title: session.title
+                ))
+            }
+            #else
             ThreadProjectsView(hosts: store, initialProject: initialProject)
+            #endif
         }
         #if os(iOS)
         .sheet(item: permissionReview.binding(for: nil)) { target in
@@ -131,6 +147,9 @@ struct RootView: View {
         }
         .onOpenURL { url in
             if let link = ThreadLink.parse(url) {
+                #if os(macOS)
+                openMacThread(link)
+                #else
                 // A link that names a thread opens that thread, and the host
                 // it belongs to when the link names one.
                 if let hostId = link.hostId {
@@ -138,17 +157,16 @@ struct RootView: View {
                         unavailableThreadLink = true
                         return
                     }
-                    #if os(iOS)
                     if let requestId = link.permissionRequestId, let engine = link.engine {
                         permissionReview.open(PermissionReviewTarget(
                             host: host, threadId: link.sessionId, engine: engine, requestId: requestId
                         ))
                         return
                     }
-                    #endif
                     store.activate(host)
                 }
                 ThreadLinkRouter.shared.request(link)
+                #endif
             } else if ClutchApprovalsLink.matches(url) {
                 // A link that names the approvals list opens that list: it
                 // is what the Live Activity and the Control Center action
@@ -159,6 +177,27 @@ struct RootView: View {
             }
         }
     }
+
+    #if os(macOS)
+    private func openMacThread(_ link: ThreadLink) {
+        let host: ClutchHost?
+        if let id = link.hostId {
+            host = store.hosts.first { $0.id == id }
+        } else {
+            host = store.activeHost
+        }
+        guard let host else {
+            unavailableThreadLink = true
+            return
+        }
+        let known = Set(host.isMiniMaxCodeOnly ? [ChatEngine.mcode.sidecarId] : ChatEngine.allCases.map(\.sidecarId))
+        guard !link.isRefused(known: known) else { return }
+        let activityEngines = TurnActivity.shared.enginesWithActivity(hostId: host.id, sessionId: link.sessionId)
+        guard let engine = ThreadLink.resolveEngine(named: link.engine, activityEngines: activityEngines, known: known)
+            ?? (host.isMiniMaxCodeOnly ? ChatEngine.mcode.sidecarId : nil) else { return }
+        openWindow(value: MacThreadWindowRequest(hostID: host.id, engineID: engine, sessionID: link.sessionId))
+    }
+    #endif
 
     @ViewBuilder
     private func tabs(for host: ClutchHost) -> some View {
@@ -209,8 +248,12 @@ struct RootView: View {
         #if os(macOS)
         .frame(minWidth: 760, minHeight: 560)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                projectsButton
+            // The workspace supplies its own Projects button and uses its
+            // sheet to open threads in independent Mac windows.
+            if selectedTab != 0 {
+                ToolbarItem(placement: .primaryAction) {
+                    projectsButton
+                }
             }
         }
         #endif

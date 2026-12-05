@@ -16,6 +16,7 @@ public struct CronsView: View {
     @State private var deletedDuringLoad: Set<String> = []
     @State private var showCreate = false
     @State private var actionError: String?
+    @State private var lastCheckedAt: Date?
 
     enum Phase: Equatable {
         case idle
@@ -75,7 +76,11 @@ public struct CronsView: View {
                                 }
                         }
                     } footer: {
-                        Text("The host provides the schedule and current status.\u{00A0} Previous run results are unavailable.")
+                        if let lastCheckedAt {
+                            Text("The host provides the schedule and current status, checked \(Self.runDate.string(from: lastCheckedAt)).\u{00A0} Previous run results are unavailable.")
+                        } else {
+                            Text("The host provides the schedule and current status.\u{00A0} Previous run results are unavailable.")
+                        }
                     }
                 }
             }
@@ -110,7 +115,7 @@ public struct CronsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Label(
-                isOverdue ? "Overdue" : "Scheduled",
+                isOverdue ? (cron.overdueLabel(now: Date()) ?? "Overdue") : "Scheduled",
                 systemImage: isOverdue ? "exclamationmark.triangle" : "clock"
             )
             .font(.caption.weight(.semibold))
@@ -170,6 +175,7 @@ public struct CronsView: View {
             crons = result.filter { !deletedDuringLoad.contains($0.id) }.sorted {
                 ($0.scheduledDate ?? .distantFuture) < ($1.scheduledDate ?? .distantFuture)
             }
+            lastCheckedAt = Date()
             phase = .ready
         } catch {
             guard !Task.isCancelled else { return }
