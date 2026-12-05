@@ -71,20 +71,26 @@ final class ClutchMacFixtureUITests: XCTestCase {
             return
         }
 
-        let title = sheet.staticTexts["clutch-projects-title"].firstMatch
-        let create = sheet.buttons["clutch-projects-create"].firstMatch
-        let done = sheet.buttons["clutch-projects-done"].firstMatch
-        guard title.waitForExistence(timeout: 10), create.exists, done.exists else {
+        // The window's accessibility snapshot includes the native sheet's SwiftUI content
+        // even when XCTest's element queries cannot traverse to it.
+        let controls = ["clutch-projects-title", "clutch-projects-create", "clutch-projects-done"]
+        let showsProjectsControls = NSPredicate { _, _ in
+            let snapshot = app.debugDescription
+            return controls.allSatisfy { snapshot.contains("identifier: '\($0)'") }
+        }
+        let controlsVisible = XCTNSPredicateExpectation(predicate: showsProjectsControls, object: nil)
+        guard XCTWaiter.wait(for: [controlsVisible], timeout: 10) == .completed else {
             setup.snap("mac-projects-controls-missing")
             setup.dump("mac-projects-controls-tree")
-            XCTFail("The Projects sheet did not show New Project and Done.")
+            XCTFail("The Projects sheet did not expose its title, New Project, and Done.")
             return
         }
         setup.snap("mac-projects-open")
-        guard setup.tap(done), setup.waitForGone(sheet, timeout: 10) else {
+        app.typeKey(.escape, modifierFlags: [])
+        guard setup.waitForGone(sheet, timeout: 10) else {
             setup.snap("mac-projects-sheet-stuck")
             setup.dump("mac-projects-dismissal-tree")
-            XCTFail("Done did not close the Projects sheet.")
+            XCTFail("Escape did not close the Projects sheet.")
             return
         }
     }
