@@ -177,6 +177,25 @@ final class TurnUsageLedgerTests: XCTestCase {
         XCTAssertTrue(empty.models.isEmpty)
     }
 
+    func testTurnDurationAveragesOnlyRecordedTimes() throws {
+        let date = day(2026, 12, 2)
+        let sample = try metrics(output: 12)
+        var short = record(prompt: "short", date: date, metrics: sample)
+        var long = record(prompt: "long", date: date, metrics: sample)
+        var unreported = record(prompt: "unreported", date: date, metrics: sample)
+        short.elapsedMs = 500
+        long.elapsedMs = 2_000
+        unreported.elapsedMs = nil
+
+        let report = TurnUsageLedger.report(records: [short, long, unreported], calendar: utc)
+        let dayMetrics = try XCTUnwrap(report.days.first?.metrics)
+        XCTAssertEqual(report.models.first?.metrics, dayMetrics)
+        XCTAssertEqual(dayMetrics.turns, 3)
+        XCTAssertEqual(dayMetrics.meanElapsedMs, 1_250)
+        XCTAssertEqual(dayMetrics.elapsedMeasuredTurns, 2)
+        XCTAssertNil(TurnUsageLedger.report(records: [unreported], calendar: utc).models.first?.metrics.meanElapsedMs)
+    }
+
     func testReportGroupsOnlyMatchingReportedModelIdentities() throws {
         let date = day(2026, 12, 2)
         func row(

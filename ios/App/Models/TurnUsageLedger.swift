@@ -106,6 +106,9 @@ public struct TurnUsageMetrics: Equatable, Sendable {
     /// Mean time to first visible text, over the turns that reported it.
     public var meanFirstVisibleTextMs: Int?
     public var firstVisibleTextMeasuredTurns: Int
+    /// Mean end-to-end turn duration for turns with an elapsed time.
+    public var meanElapsedMs: Int?
+    public var elapsedMeasuredTurns: Int
 }
 
 /// The on-device turn ledger: a bounded JSON store in user defaults, in
@@ -220,6 +223,7 @@ public enum TurnUsageLedger {
         let inputs = rows.compactMap(\.inputTokens)
         let outputs = rows.compactMap(\.outputTokens)
         let firstTexts = rows.compactMap(\.firstVisibleTextMs)
+        let elapsed = rows.compactMap(\.elapsedMs)
         let generation = generationRate(rows)
         return TurnUsageMetrics(
             turns: rows.count,
@@ -230,7 +234,9 @@ public enum TurnUsageLedger {
             meanOutputTokensPerSecond: generation.rate,
             generationRateMeasuredTurns: generation.measuredTurns,
             meanFirstVisibleTextMs: roundedAverage(firstTexts),
-            firstVisibleTextMeasuredTurns: firstTexts.count
+            firstVisibleTextMeasuredTurns: firstTexts.count,
+            meanElapsedMs: roundedAverage(elapsed),
+            elapsedMeasuredTurns: elapsed.count
         )
     }
 
