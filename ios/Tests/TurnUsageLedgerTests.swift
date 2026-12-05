@@ -83,19 +83,19 @@ final class TurnUsageLedgerTests: XCTestCase {
         ]
         let days = TurnUsageLedger.dailySummaries(records: rows, calendar: utc)
         XCTAssertEqual(days.count, 2)
-        XCTAssertEqual(days.first?.turns, 4)
-        XCTAssertEqual(days.first?.inputTokens, 400)
-        XCTAssertEqual(days.first?.outputTokens, 400)
+        XCTAssertEqual(days.first?.metrics.turns, 4)
+        XCTAssertEqual(days.first?.metrics.inputTokens, 400)
+        XCTAssertEqual(days.first?.metrics.outputTokens, 400)
         // The two usable turns generated 400 tokens in 10 + 15 seconds.
-        XCTAssertEqual(days.first?.meanOutputTokensPerSecond ?? 0, 16, accuracy: 0.001)
-        XCTAssertEqual(days.first?.inputMeasuredTurns, 2)
-        XCTAssertEqual(days.first?.outputMeasuredTurns, 3)
-        XCTAssertEqual(days.first?.generationRateMeasuredTurns, 2)
-        XCTAssertEqual(days.first?.firstVisibleTextMeasuredTurns, 2)
-        XCTAssertEqual(days.first?.meanFirstVisibleTextMs, 2000)
-        XCTAssertNil(days.last?.inputTokens)
-        XCTAssertEqual(days.last?.outputTokens, 40)
-        XCTAssertNil(days.last?.meanOutputTokensPerSecond)
+        XCTAssertEqual(days.first?.metrics.meanOutputTokensPerSecond ?? 0, 16, accuracy: 0.001)
+        XCTAssertEqual(days.first?.metrics.inputMeasuredTurns, 2)
+        XCTAssertEqual(days.first?.metrics.outputMeasuredTurns, 3)
+        XCTAssertEqual(days.first?.metrics.generationRateMeasuredTurns, 2)
+        XCTAssertEqual(days.first?.metrics.firstVisibleTextMeasuredTurns, 2)
+        XCTAssertEqual(days.first?.metrics.meanFirstVisibleTextMs, 2000)
+        XCTAssertNil(days.last?.metrics.inputTokens)
+        XCTAssertEqual(days.last?.metrics.outputTokens, 40)
+        XCTAssertNil(days.last?.metrics.meanOutputTokensPerSecond)
     }
 
     func testSummariesFilterByExactRouteAndRange() throws {
@@ -110,7 +110,7 @@ final class TurnUsageLedgerTests: XCTestCase {
             records: rows, routes: [rows[0].route], since: day(2026, 11, 15, hour: 0), calendar: utc
         )
         XCTAssertEqual(days.count, 1)
-        XCTAssertEqual(days.first?.outputTokens, 10)
+        XCTAssertEqual(days.first?.metrics.outputTokens, 10)
     }
 
     func testOldJSONAndRecordsWithDelimitersKeepDistinctIdentities() throws {
@@ -140,11 +140,88 @@ final class TurnUsageLedgerTests: XCTestCase {
         let json = rows.reduce(nil as String?) { TurnUsageLedger.recording($1, preferencesJSON: $0) }
         XCTAssertEqual(TurnUsageLedger.records(preferencesJSON: json).count, 2)
         let summary = try XCTUnwrap(TurnUsageLedger.dailySummaries(records: rows, calendar: utc).first)
-        XCTAssertEqual(summary.turns, 2)
-        XCTAssertEqual(summary.inputTokens, Decimal(Int.max) * 2)
-        XCTAssertEqual(summary.outputTokens, Decimal(Int.max) * 2)
-        XCTAssertEqual(summary.meanFirstVisibleTextMs, .max)
-        XCTAssertNil(summary.meanOutputTokensPerSecond)
+        XCTAssertEqual(summary.metrics.turns, 2)
+        XCTAssertEqual(summary.metrics.inputTokens, Decimal(Int.max) * 2)
+        XCTAssertEqual(summary.metrics.outputTokens, Decimal(Int.max) * 2)
+        XCTAssertEqual(summary.metrics.meanFirstVisibleTextMs, .max)
+        XCTAssertNil(summary.metrics.meanOutputTokensPerSecond)
+    }
+
+    func testReportUsesTheSameInclusiveExactFiltersForDaysAndModels() throws {
+        let lower = day(2026, 12, 2)
+        let upper = day(2026, 12, 3)
+        let sample = try metrics(input: 12, output: 20, rate: 10, firstText: 300)
+        let matching = [
+            record(session: "mine", prompt: "first", date: lower, metrics: sample),
+            record(session: "mine", prompt: "second", date: upper, metrics: sample),
+        ]
+        let other = [
+            record(host: "host-b", session: "mine", prompt: "first", date: lower, metrics: sample),
+            record(engine: "muse", session: "mine", prompt: "first", date: lower, metrics: sample),
+            record(session: "other", prompt: "first", date: lower, metrics: sample),
+            record(session: "mine", prompt: "early", date: lower.addingTimeInterval(-1), metrics: sample),
+            record(session: "mine", prompt: "late", date: upper.addingTimeInterval(1), metrics: sample),
+        ]
+        let report = TurnUsageLedger.report(records: matching + other, routes: [matching[0].route],
+                                            since: lower, through: upper, calendar: utc)
+        XCTAssertEqual(report.days.map(\.day), [day(2026, 12, 3, hour: 0), day(2026, 12, 2, hour: 0)])
+        XCTAssertEqual(report.days, TurnUsageLedger.dailySummaries(records: matching, calendar: utc))
+        let model = try XCTUnwrap(report.models.first)
+        XCTAssertEqual(report.models.count, 1)
+        XCTAssertEqual(model.metrics.turns, 2)
+        XCTAssertEqual(model.metrics.outputTokens, 40)
+        XCTAssertEqual(model.metrics.outputMeasuredTurns, 2)
+        XCTAssertEqual(model.metrics.generationRateMeasuredTurns, 2)
+        let empty = TurnUsageLedger.report(records: matching, routes: [], calendar: utc)
+        XCTAssertTrue(empty.days.isEmpty)
+        XCTAssertTrue(empty.models.isEmpty)
+    }
+
+    func testReportGroupsOnlyMatchingReportedModelIdentities() throws {
+        let date = day(2026, 12, 2)
+        func row(
+            _ prompt: String, engine: String = "mcode", model: String?, provider: String?,
+            sample: AcpTurnMetrics
+        ) -> TurnUsageRecord {
+            var row = record(engine: engine, prompt: prompt, date: date, metrics: sample)
+            row.model = model
+            row.provider = provider
+            return row
+        }
+
+        let fast = try metrics(input: 11, output: 30, rate: 30, firstText: 200)
+        let slow = try metrics(output: 40, rate: 10, firstText: 400)
+        let partial = try metrics(input: 0, rate: 999)
+        let records = [
+            row("p1", model: " Model ", provider: "Provider\n", sample: fast),
+            row("p2", model: "Model", provider: "Provider", sample: slow),
+            row("p3", model: "Model", provider: "Provider", sample: partial),
+            row("p4", model: "Model", provider: "Other", sample: fast),
+            row("p5", engine: "muse", model: "Model", provider: "Provider", sample: fast),
+            row("p6", model: "Model", provider: " \t", sample: slow),
+            row("p7", model: " \t", provider: "Provider", sample: fast),
+            row("p8", model: nil, provider: " Provider ", sample: partial),
+            row("p9", model: "model", provider: "Provider", sample: fast),
+        ]
+        let report = TurnUsageLedger.report(records: records, calendar: utc)
+        XCTAssertEqual(report.models.count, 6)
+        XCTAssertEqual(report.days.first?.metrics.turns, 9)
+        XCTAssertEqual(report.models.reduce(0) { $0 + $1.metrics.turns }, 9)
+        let comparison = try XCTUnwrap(report.models.first)
+        XCTAssertEqual(comparison.id.engine, "mcode")
+        XCTAssertEqual(comparison.id.model, "Model")
+        XCTAssertEqual(comparison.id.provider, "Provider")
+        XCTAssertEqual(comparison.metrics.turns, 3)
+        XCTAssertEqual(comparison.metrics.inputTokens, 11)
+        XCTAssertEqual(comparison.metrics.inputMeasuredTurns, 2)
+        XCTAssertEqual(comparison.metrics.outputTokens, 70)
+        XCTAssertEqual(comparison.metrics.outputMeasuredTurns, 2)
+        XCTAssertEqual(comparison.metrics.meanOutputTokensPerSecond, 14)
+        XCTAssertEqual(comparison.metrics.generationRateMeasuredTurns, 2)
+        XCTAssertEqual(comparison.metrics.meanFirstVisibleTextMs, 300)
+        XCTAssertEqual(comparison.metrics.firstVisibleTextMeasuredTurns, 2)
+        XCTAssertTrue(report.models.contains { $0.id.model == "Model" && $0.id.provider == nil })
+        XCTAssertTrue(report.models.contains { $0.id.model == nil && $0.id.provider == "Provider" && $0.metrics.turns == 2 })
     }
 
     func testTheLedgerKeepsOnlyTheNewestRowsPastItsCap() throws {
