@@ -71,6 +71,7 @@ public struct ClutchHost: Identifiable, Codable, Equatable, Hashable {
     public var chatPort: Int
     public var status: HostStatus
     public var lastChecked: Date?
+    public var lastConfirmedOnlineAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -81,7 +82,8 @@ public struct ClutchHost: Identifiable, Codable, Equatable, Hashable {
         chatToken: String? = nil,
         chatPort: Int = 3181,
         status: HostStatus = .unknown,
-        lastChecked: Date? = nil
+        lastChecked: Date? = nil,
+        lastConfirmedOnlineAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -92,12 +94,14 @@ public struct ClutchHost: Identifiable, Codable, Equatable, Hashable {
         self.chatPort = chatPort
         self.status = status
         self.lastChecked = lastChecked
+        self.lastConfirmedOnlineAt = lastConfirmedOnlineAt ?? (status == .online ? lastChecked : nil)
     }
 
     // MARK: - Codable (chatToken/chatPort decode to defaults from pre-chat archives)
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, origin, pendingLaunchToken, chatToken, chatPort, status, lastChecked
+        case lastConfirmedOnlineAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -113,6 +117,8 @@ public struct ClutchHost: Identifiable, Codable, Equatable, Hashable {
         chatPort = try c.decodeIfPresent(Int.self, forKey: .chatPort) ?? 3181
         status = try c.decodeIfPresent(HostStatus.self, forKey: .status) ?? .unknown
         lastChecked = try c.decodeIfPresent(Date.self, forKey: .lastChecked)
+        lastConfirmedOnlineAt = try c.decodeIfPresent(Date.self, forKey: .lastConfirmedOnlineAt)
+            ?? (status == .online ? lastChecked : nil)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -126,6 +132,7 @@ public struct ClutchHost: Identifiable, Codable, Equatable, Hashable {
         try c.encode(chatPort, forKey: .chatPort)
         try c.encode(status, forKey: .status)
         try c.encodeIfPresent(lastChecked, forKey: .lastChecked)
+        try c.encodeIfPresent(lastConfirmedOnlineAt, forKey: .lastConfirmedOnlineAt)
     }
 
     public init(pairing: PairingPayload) {
@@ -202,11 +209,11 @@ public struct ClutchHost: Identifiable, Codable, Equatable, Hashable {
     /// The URL the web view opens: `/?token=…` while a launch token is
     /// pending, otherwise plain `/` (the cookie authenticates).
     public var launchURL: URL {
-        guard let token = pendingLaunchToken, !token.isEmpty,
+        guard let pendingLaunchToken, !pendingLaunchToken.isEmpty,
               var comps = URLComponents(url: rootURL, resolvingAgainstBaseURL: false) else {
             return rootURL
         }
-        comps.queryItems = [URLQueryItem(name: "token", value: token)]
+        comps.queryItems = [URLQueryItem(name: "token", value: pendingLaunchToken)]
         return comps.url ?? rootURL
     }
 

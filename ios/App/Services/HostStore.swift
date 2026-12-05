@@ -114,12 +114,16 @@ public final class HostStore {
             if let chat = payload.chatToken { hosts[index].chatToken = chat }
             if let port = payload.chatPort { hosts[index].chatPort = port }
             if let kind = payload.kind { hosts[index].kind = kind }
-            if !Self.matchesProbeTarget(hosts[index], previous) {
+            let resetsCheck = !Self.matchesProbeTarget(hosts[index], previous)
+            if resetsCheck {
                 hosts[index].status = .unknown
                 hosts[index].lastChecked = nil
             }
+            if !Self.matchesReachabilityTarget(hosts[index], previous) {
+                hosts[index].lastConfirmedOnlineAt = nil
+            }
             activeHostID = hosts[index].id
-            save()
+            save(resettingCheckFor: resetsCheck ? hosts[index].id : nil)
             return hosts[index]
         }
         let host = ClutchHost(pairing: payload)
@@ -155,10 +159,8 @@ public final class HostStore {
     }
 
     public func setStatus(_ status: HostStatus, for hostID: UUID) {
-        guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
-        hosts[index].status = status
-        hosts[index].lastChecked = Date()
-        save()
+        guard let host = hosts.first(where: { $0.id == hostID }) else { return }
+        applyProbeResults([(host, status, Date())])
     }
 
     /// Probes every host at once and persists the answers together.
@@ -169,37 +171,67 @@ public final class HostStore {
     /// every foreground.  Now the wait is the slowest single probe and the
     /// archive is written once.
     public func refreshStatuses() async {
+        await refreshStatuses(using: { await HostProbe.probe($0) })
+    }
+
+    func refreshStatuses(using probe: @escaping @Sendable (ClutchHost) async -> HostStatus) async {
         let current = hosts
         guard !current.isEmpty else { return }
         statusRequest += 1
         let request = statusRequest
-        let answers = await withTaskGroup(of: (UUID, HostStatus).self) { group in
+        let answers = await withTaskGroup(of: (ClutchHost, HostStatus, Date).self) { group in
             for host in current {
-                group.addTask { (host.id, await HostProbe.probe(host)) }
+                group.addTask {
+                    let status = await probe(host)
+                    return (host, status, Date())
+                }
             }
-            var collected: [(UUID, HostStatus)] = []
+            var collected: [(ClutchHost, HostStatus, Date)] = []
             for await answer in group { collected.append(answer) }
             return collected
         }
         guard !Task.isCancelled, statusRequest == request else { return }
+        applyProbeResults(answers)
+    }
+
+    private func applyProbeResults(_ answers: [(ClutchHost, HostStatus, Date)]) {
+        // Another window can re-pair or remove a host while a probe is running.
+        // A probe only updates reachability fields on the latest saved pairing.
+        guard var stored = archivedHosts() else { return }
         var changed = false
-        for (hostID, status) in answers {
-            guard let index = hosts.firstIndex(where: { $0.id == hostID }),
-                  let probed = current.first(where: { $0.id == hostID }),
-                  Self.matchesProbeTarget(hosts[index], probed) else { continue }
-            // The check time always moves in memory; the archive is only
-            // rewritten when a status actually flipped, so a quiet
-            // foreground costs no write at all.
-            if hosts[index].status != status { changed = true }
-            hosts[index].status = status
-            hosts[index].lastChecked = Date()
+        for (probed, status, checkedAt) in answers {
+            guard let index = hosts.firstIndex(where: { $0.id == probed.id }),
+                  Self.matchesProbeTarget(hosts[index], probed),
+                  let savedIndex = stored.firstIndex(where: {
+                      $0.id == probed.id && Self.matchesReachabilityTarget($0, probed)
+                  }) else { continue }
+
+            let previous = stored[savedIndex]
+            let confirmed = status == .online && checkedAt > (previous.lastConfirmedOnlineAt ?? .distantPast)
+            if confirmed {
+                stored[savedIndex].lastConfirmedOnlineAt = checkedAt
+                changed = true
+            }
+            if checkedAt > (previous.lastChecked ?? .distantPast) {
+                stored[savedIndex].status = status
+                stored[savedIndex].lastChecked = checkedAt
+                changed = true
+            }
+            hosts[index].status = stored[savedIndex].status
+            hosts[index].lastChecked = stored[savedIndex].lastChecked
+            hosts[index].lastConfirmedOnlineAt = stored[savedIndex].lastConfirmedOnlineAt
         }
-        if changed { save() }
+        if changed { archive(stored) }
     }
 
     private static func matchesProbeTarget(_ current: ClutchHost, _ probed: ClutchHost) -> Bool {
         current.pairingKey == probed.pairingKey && current.origin == probed.origin
             && current.chatPort == probed.chatPort && current.kind == probed.kind
+    }
+
+    private static func matchesReachabilityTarget(_ current: ClutchHost, _ previous: ClutchHost) -> Bool {
+        current.origin == previous.origin && current.kind == previous.kind
+            && (!current.isMiniMaxCodeOnly || current.chatPort == previous.chatPort)
     }
 
     // MARK: - Persistence
@@ -239,10 +271,7 @@ public final class HostStore {
     #endif
 
     private func load() {
-        if let data = defaults.data(forKey: Self.storageKey),
-           let decoded = try? JSONDecoder().decode([ClutchHost].self, from: data) {
-            hosts = decoded
-        }
+        hosts = archivedHosts() ?? []
         if let raw = defaults.string(forKey: Self.activeKey), let id = UUID(uuidString: raw),
            hosts.contains(where: { $0.id == id }) {
             activeHostID = id
@@ -322,7 +351,35 @@ public final class HostStore {
     }
     #endif
 
-    private func save() {
+    private func archivedHosts() -> [ClutchHost]? {
+        defaults.data(forKey: Self.storageKey)
+            .flatMap { try? JSONDecoder().decode([ClutchHost].self, from: $0) }
+    }
+
+    private func archive(_ hosts: [ClutchHost]) {
+        if let data = try? JSONEncoder().encode(hosts) {
+            defaults.set(data, forKey: Self.storageKey)
+        }
+    }
+
+    private func save(resettingCheckFor hostID: UUID? = nil) {
+        let previous = archivedHosts() ?? []
+        for index in hosts.indices {
+            let host = hosts[index]
+            guard let saved = previous.first(where: {
+                $0.id == host.id && Self.matchesReachabilityTarget(host, $0)
+            }) else { continue }
+
+            if let latest = saved.lastConfirmedOnlineAt, latest > (host.lastConfirmedOnlineAt ?? .distantPast) {
+                hosts[index].lastConfirmedOnlineAt = latest
+            }
+            // A rename or active-host change from another window must keep
+            // the newer reachability result. Re-pairing can reset the check.
+            if host.id != hostID, let latest = saved.lastChecked, latest > (host.lastChecked ?? .distantPast) {
+                hosts[index].status = saved.status
+                hosts[index].lastChecked = latest
+            }
+        }
         // The archive carries the hosts without their tokens, and the tokens
         // go to the keychain instead.
         var stored = hosts
@@ -344,9 +401,7 @@ public final class HostStore {
                 }
             }
         }
-        if let data = try? JSONEncoder().encode(stored) {
-            defaults.set(data, forKey: Self.storageKey)
-        }
+        archive(stored)
         if persistsActiveHost {
             defaults.set(activeHostID?.uuidString, forKey: Self.activeKey)
         }
