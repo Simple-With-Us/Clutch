@@ -323,6 +323,51 @@ final class PermissionNotificationTests: XCTestCase {
         XCTAssertEqual(read.engine, "muse")
     }
 
+    func testFinishedTurnLinkRoundTripsItsExactTranscriptIdentity() throws {
+        let host = UUID()
+        let session = "folder/レビュー #4?&%2F"
+        let turn = try XCTUnwrap(TurnNotificationPayload.make(hostId: host, sessionId: session, engine: "muse"))
+        let content = TurnNotifier.finishedContent(title: "Turn Finished", body: "Thread", payload: turn)
+        let read = try XCTUnwrap(TurnNotificationPayload(userInfo: content.userInfo))
+
+        XCTAssertEqual(read, turn)
+        XCTAssertEqual(ThreadLink.parse(read.threadURL), ThreadLink(sessionId: session, hostId: host, engine: "muse"))
+        XCTAssertEqual(Set(content.userInfo.keys.compactMap { $0 as? String }),
+                       ["kind", "hostId", "sessionId", "engine"])
+        XCTAssertTrue(TurnNotifier.finishedContent(title: "Turn Finished", body: "Thread").userInfo.isEmpty)
+    }
+
+    func testFinishedTurnLinkRequiresACompleteCanonicalIdentity() {
+        let host = UUID()
+        for invalidSession in ["", "/", "///", "/nested/id", "nested/id/", "  "] {
+            XCTAssertNil(TurnNotificationPayload.make(hostId: host, sessionId: invalidSession, engine: "muse"))
+        }
+        XCTAssertNil(TurnNotificationPayload.make(hostId: nil, sessionId: "session", engine: "muse"))
+        XCTAssertNil(TurnNotificationPayload.make(hostId: host, sessionId: nil, engine: "muse"))
+        XCTAssertNil(TurnNotificationPayload.make(hostId: host, sessionId: "session", engine: nil))
+        XCTAssertNil(TurnNotificationPayload.make(hostId: host, sessionId: "session", engine: " "))
+    }
+
+    func testMarkedAndMixedPayloadsNeverDecodeAsPermissions() throws {
+        let legacy = payload().userInfo
+        XCTAssertNotNil(PermissionNotificationPayload(userInfo: legacy))
+        XCTAssertNil(TurnNotificationPayload(userInfo: legacy))
+
+        let turn = try XCTUnwrap(TurnNotificationPayload.make(hostId: UUID(), sessionId: "session", engine: "muse"))
+        var mixed = turn.userInfo
+        mixed["requestId"] = "permission-1"
+        XCTAssertNil(TurnNotificationPayload(userInfo: mixed))
+        XCTAssertNil(PermissionNotificationPayload(userInfo: mixed))
+
+        mixed["kind"] = "unknown"
+        XCTAssertNil(TurnNotificationPayload(userInfo: mixed))
+        XCTAssertNil(PermissionNotificationPayload(userInfo: mixed))
+
+        var malformed = turn.userInfo
+        malformed["hostId"] = "unknown"
+        XCTAssertNil(TurnNotificationPayload(userInfo: malformed))
+    }
+
     func testAPayloadFromBeforeTheEngineReadsBackWithoutOne() throws {
         let older: [String: String] = [
             "hostId": "11111111-2222-3333-4444-555555555555",

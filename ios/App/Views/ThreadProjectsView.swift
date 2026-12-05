@@ -61,7 +61,25 @@ struct ThreadProjectsView: View {
                     projectRow(project)
                 }
             }
+            #if os(macOS)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Projects")
+                            .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("clutch-projects-title")
+                        Spacer()
+                        newProjectButton
+                    }
+                    .padding()
+                    Divider()
+                }
+                .background(.background)
+            }
+            #else
             .navigationTitle("Projects")
+            #endif
             .searchable(text: $query, prompt: "Find A Project")
             .navigationDestination(for: ProjectRoute.self) { route in
                 switch route {
@@ -116,21 +134,16 @@ struct ThreadProjectsView: View {
                     }
                 }
             }
+            #if !os(macOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        name = ""
-                        creating = true
-                    } label: {
-                        Label("New Project", systemImage: "plus")
-                    }
-                    .accessibilityIdentifier("clutch-projects-create")
-                    .disabled(store.storageError)
+                    newProjectButton
                 }
             }
+            #endif
             .alert("New Project", isPresented: $creating) {
                 TextField("Project Name", text: $name)
                 Button("Cancel", role: .cancel) {}
@@ -141,17 +154,46 @@ struct ThreadProjectsView: View {
                 .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .projectWriteFailure(isPresented: $writeFailed)
-            .safeAreaInset(edge: .bottom) {
-                Text("Projects on this device don’t change projects on your hosts.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-            }
+            #if !os(macOS)
+            .safeAreaInset(edge: .bottom) { localProjectsNote.padding(8) }
+            #endif
         }
         #if os(macOS)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                HStack {
+                    if path.isEmpty {
+                        localProjectsNote
+                    }
+                    Spacer()
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("clutch-projects-done")
+                }
+                .padding()
+            }
+            .background(.background)
+        }
         .frame(minWidth: 620, minHeight: 480)
         #endif
     }
+
+    private var newProjectButton: some View {
+        Button("New Project", systemImage: "plus") {
+            name = ""
+            creating = true
+        }
+        .accessibilityIdentifier("clutch-projects-create")
+        .disabled(store.storageError)
+    }
+
+    private var localProjectsNote: some View {
+        Text("Projects on this device don’t change projects on your hosts.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+
     private func projectRow(_ project: ThreadProject) -> some View {
         NavigationLink(value: ProjectRoute.project(project.id)) {
             Label(project.name, systemImage: project.pinned == true ? "pin" : "folder")
@@ -271,6 +313,19 @@ private struct ProjectUsageView: View {
     @State private var selectedHost: UUID?
     @State private var range: ProjectUsageReport.ActivityRange = .all
     @State private var refreshID = UUID()
+    @AppStorage(TurnUsageLedger.storageKey) private var ledgerJSON = ""
+
+    private var historyDays: [TurnUsageDay] {
+        let routes = Set(threads.compactMap { thread -> TurnUsageRecord.Route? in
+            let id = thread.id
+            guard selectedHost == nil || selectedHost == id.hostID,
+                  selectedEngine == nil || selectedEngine == id.engineID else { return nil }
+            return .init(hostKey: id.hostID.uuidString, engine: id.engineID, sessionId: id.sessionID)
+        })
+        let now = Date.now
+        let records = TurnUsageLedger.records(preferencesJSON: ledgerJSON).filter { $0.recordedAt <= now }
+        return TurnUsageLedger.dailySummaries(records: records, routes: routes, since: range.cutoff(relativeTo: now))
+    }
 
     private var engines: [String] {
         Set(threads.map(\.id.engineID)).sorted {
@@ -312,6 +367,51 @@ private struct ProjectUsageView: View {
                 hostIssues(snapshots)
             } else {
                 ProgressView("Reading Host Usage…")
+            }
+            Section {
+                let days = historyDays
+                if days.isEmpty {
+                    Text("No Recorded Turns In This Selection")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(days) { day in
+                        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+                            Text(day.day, format: .dateTime.weekday(.abbreviated).month().day().year())
+                                .font(ClutchFont.captionStrong)
+                            LabeledContent("Measured Turns", value: day.turns.formatted())
+                            if let input = day.inputTokens {
+                                historyMetric("Input Tokens", value: input.formatted(),
+                                              measured: day.inputMeasuredTurns, turns: day.turns)
+                            }
+                            if let output = day.outputTokens {
+                                historyMetric("Output Tokens", value: output.formatted(),
+                                              measured: day.outputMeasuredTurns, turns: day.turns)
+                            }
+                            if let rate = day.meanOutputTokensPerSecond {
+                                historyMetric(
+                                    "Output Rate", value: "\(rate.formatted(.number.precision(.fractionLength(0...1)))) tok/s",
+                                    measured: day.generationRateMeasuredTurns, turns: day.turns
+                                )
+                            }
+                            if let firstText = day.meanFirstVisibleTextMs {
+                                historyMetric(
+                                    "Time To First Text",
+                                    value: "\((Double(firstText) / 1000).formatted(.number.precision(.fractionLength(1)))) s",
+                                    measured: day.firstVisibleTextMeasuredTurns, turns: day.turns
+                                )
+                            }
+                        }
+                        .font(ClutchFont.caption)
+                        .monospacedDigit()
+                        .padding(.vertical, ClutchSpacing.tight)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            } header: {
+                Text("Turn History On This Device")
+                    .accessibilityIdentifier("clutch-project-turn-history")
+            } footer: {
+                Text("Includes up to 500 recent measured turns across projects on this device.\u{00A0} The activity filter uses each turn’s recorded completion time.")
             }
         }
         .navigationTitle("Project Usage")
@@ -380,6 +480,11 @@ private struct ProjectUsageView: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func historyMetric(_ label: String, value: String, measured: Int, turns: Int) -> some View {
+        let coverage = measured == turns ? value : "\(value) · \(measured.formatted()) of \(turns.formatted()) turns"
+        return LabeledContent(label, value: coverage)
     }
 
     private func tokenSummary(_ report: ProjectUsageReport) -> some View {

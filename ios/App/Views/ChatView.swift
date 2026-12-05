@@ -833,13 +833,18 @@ public struct ChatView: View {
                         )
                     case .plan:
                         break // the plan panel belongs to the workspace
-                    case .done(let stop, let id, _):
+                    case .done(let stop, let id, let transcriptId):
                         sessionId = id
                         thoughtLine = nil
                         pendingPermissions.clearAll()
                         permissionNotifiedAt.removeAll()
                         turnTick += 1
-                        TurnNotifier.turnFinished(threadTitle: activeHost?.name ?? "Agent")
+                        TurnNotifier.turnFinished(
+                            threadTitle: host.name,
+                            payload: TurnNotificationPayload.make(
+                                hostId: host.id, sessionId: transcriptId, engine: turnEngine
+                            )
+                        )
                         // The host ends a turn with its own name for it, and
                         // the bridge with ACP's, so both are a normal end.
                         // A turn the owner stopped is "cancelled": its queued

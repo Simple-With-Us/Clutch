@@ -54,10 +54,36 @@ final class ClutchMacFixtureUITests: XCTestCase {
         setup.dismissSystemPanel()
 
         let projects = app.buttons["clutch-projects"].firstMatch
-        XCTAssertTrue(projects.waitForExistence(timeout: 30))
-        XCTAssertTrue(setup.tap(projects))
-        XCTAssertTrue(app.buttons["clutch-projects-create"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(setup.tap(app.buttons["Done"].firstMatch))
+        guard projects.waitForExistence(timeout: 30), setup.tap(projects) else {
+            setup.snap("mac-projects-entry-unavailable")
+            setup.dump("mac-projects-entry-tree")
+            XCTFail("The workspace Projects button could not be opened.")
+            return
+        }
+
+        let title = app.staticTexts["clutch-projects-title"].firstMatch
+        guard title.waitForExistence(timeout: 10) else {
+            setup.snap("mac-projects-sheet-missing")
+            setup.dump("mac-projects-sheet-tree")
+            XCTFail("The Projects sheet did not open after clicking Projects.")
+            return
+        }
+
+        let create = app.buttons["clutch-projects-create"].firstMatch
+        let done = app.buttons["clutch-projects-done"].firstMatch
+        guard create.exists, done.exists else {
+            setup.snap("mac-projects-controls-missing")
+            setup.dump("mac-projects-controls-tree")
+            XCTFail("The Projects sheet did not show New Project and Done.")
+            return
+        }
+        setup.snap("mac-projects-open")
+        guard setup.tap(done), setup.waitForGone(title, timeout: 10) else {
+            setup.snap("mac-projects-sheet-stuck")
+            setup.dump("mac-projects-dismissal-tree")
+            XCTFail("Done did not close the Projects sheet.")
+            return
+        }
     }
 
     func testTheFixtureTurnRunsStopsAtItsPermissionCardAndEndsInATranscript() throws {

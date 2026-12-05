@@ -114,8 +114,14 @@ final class SessionThreadModel {
     var plan: [AcpPlanEntry] = []
     /// Whether the sidecar reported the running turn accepts steering.
     var supportsSteering = false
-    /// The prompt held back while a turn runs, sent the moment it ends.
-    var queuedPrompt: String?
+    /// The prompt and its requested route stay together while a turn runs.
+    private struct QueuedTurn {
+        var text: String
+        var choice: RolePresetChoice
+    }
+
+    private var queuedTurn: QueuedTurn?
+    var queuedPrompt: String? { queuedTurn?.text }
     /// How many history entries the sidecar replayed.  At the client's
     /// load cap this is also the "earlier history isn't loaded" flag.
     var historyCount = 0
@@ -226,14 +232,6 @@ final class SessionThreadModel {
         catalog?.descriptor(engine)?.effortLevels ?? []
     }
 
-    /// A requested override takes precedence in the picker. The details retain the last reported model.
-    var pickerLabel: String {
-        if let modelId {
-            return catalog?.model(engineId: engine, modelId: modelId)?.displayLabel ?? modelId
-        }
-        return reportedModel ?? "Session Model"
-    }
-
     var reportedModel: String? { latestTurnMetrics?.model ?? latestUsage?.model ?? session.model }
     var reportedProvider: String? { latestTurnMetrics?.provider ?? latestUsage?.provider ?? session.provider }
 
@@ -313,12 +311,15 @@ final class SessionThreadModel {
         }
     }
 
-    func send() { send(queuedText: nil) }
+    func send(preset: RolePresetResolution? = nil) {
+        send(queued: nil, preset: preset)
+    }
 
-    private func send(queuedText: String?) {
-        let prompt = queuedText ?? draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !isSending, phase == .ready else { return }
-        if queuedText == nil { draft = "" }
+    private func send(queued: QueuedTurn?, preset: RolePresetResolution? = nil) {
+        let prompt = queued?.text ?? draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, !isSending, phase == .ready, preset?.canSend != false else { return }
+        let requested = queued?.choice ?? turnChoice(preset)
+        if queued == nil { draft = "" }
         sendError = nil
         isSending = true
         runStartedAt = .now
@@ -336,17 +337,17 @@ final class SessionThreadModel {
         // them: an untouched thread keeps the ones it was created with.
         let client = ChatSessionClient(
             host: host,
-            model: modelId ?? "",
+            model: requested.modelId ?? "",
             sessionId: chatId,
             relayReceiverUid: "",
             engine: engine,
             cwd: cwd,
-            effort: effort,
+            effort: requested.effort,
             museOptions: engine == "muse" ? MuseLaunchPreferences.options(for: host) : nil,
             contextPolicy: engine == "muse" ? MuseContextPreferences.policy(for: host) : nil,
-            images: queuedText == nil ? attachments : []
+            images: queued == nil ? attachments : []
         )
-        if queuedText == nil { attachments = [] }
+        if queued == nil { attachments = [] }
         let replyId = UUID().uuidString
         activeReplyId = replyId
         var reply = ""
@@ -418,15 +419,36 @@ final class SessionThreadModel {
                             turnMetrics.removeAll()
                             latestTurnMetrics = pendingTurnMetrics
                         }
-                        if stopReason == "endTurn" || stopReason == "end_turn", let pendingTurnMetrics {
+                        let completed = stopReason == "endTurn" || stopReason == "end_turn"
+                        if completed, let pendingTurnMetrics {
                             turnMetrics[promptId] = pendingTurnMetrics
+                            // The ledger is this device's per-turn history:
+                            // hosts publish session totals only, so a turn
+                            // is recorded when it finishes here, keyed by
+                            // its prompt id so replay cannot count it twice.
+                            TurnUsageLedger.record(TurnUsageRecord(
+                                hostKey: host.id.uuidString,
+                                engine: engine,
+                                sessionId: remoteSessionId,
+                                promptId: promptId,
+                                recordedAt: Date(),
+                                metrics: pendingTurnMetrics
+                            ))
                         }
                         pendingPermissions.clearAll()
                         TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
                         TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
                         turnTick += 1
-                        TurnNotifier.turnFinished(threadTitle: session.displayTitle)
-                        didFinish = true
+                        if stopReason != "cancelled" {
+                            TurnNotifier.turnFinished(
+                                threadTitle: session.displayTitle,
+                                failed: !completed,
+                                payload: TurnNotificationPayload.make(
+                                    hostId: host.id, sessionId: remoteSessionId, engine: engine
+                                )
+                            )
+                        }
+                        didFinish = completed
                     case .turnMetrics(let metrics):
                         latestTurnMetrics = metrics
                         pendingTurnMetrics = metrics
@@ -441,7 +463,15 @@ final class SessionThreadModel {
                         TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
                         TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
                         turnTick += 1
-                        TurnNotifier.turnFinished(threadTitle: session.displayTitle, failed: true)
+                        TurnNotifier.turnFinished(
+                            threadTitle: session.displayTitle,
+                            failed: true,
+                            payload: TurnNotificationPayload.make(
+                                hostId: host.id,
+                                sessionId: remoteSessionId,
+                                engine: engine
+                            )
+                        )
                     }
                 }
             } catch {
@@ -461,31 +491,54 @@ final class SessionThreadModel {
             // A prompt held back while the turn ran goes out now: the turn
             // has ended, so sending again is allowed and the queue cannot
             // chain inside the stream loop.
-            if didFinish, let queued = queuedPrompt, phase == .ready {
-                queuedPrompt = nil
-                send(queuedText: queued)
+            if didFinish, let queued = queuedTurn, phase == .ready {
+                queuedTurn = nil
+                send(queued: queued)
             }
         }
     }
 
-    /// Holds the draft for the next turn while the current one streams.
-    func queueDraft() {
+    private func turnChoice(_ preset: RolePresetResolution?) -> RolePresetChoice {
+        if let preset { return RolePresetChoice(modelId: preset.modelId, effort: preset.effort) }
+        return RolePresetChoice(modelId: modelId, effort: effort)
+    }
+
+    func queueDraft(preset: RolePresetResolution? = nil) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, isSending else { return }
-        draft = ""
-        // A second prompt joins the first instead of replacing it: a queued
-        // message that is silently dropped is a message the owner lost.
-        if let queued = queuedPrompt, !queued.isEmpty {
-            queuedPrompt = queued + "\n" + prompt
-        } else {
-            queuedPrompt = prompt
+        guard attachments.isEmpty else {
+            sendError = "Send this draft with its images after the current turn."
+            return
         }
+        guard preset?.canSend != false else { return }
+        let choice = turnChoice(preset)
+        if var queued = queuedTurn {
+            guard queued.choice == choice else {
+                sendError = "The queued message uses a different model or effort.\u{00A0} Send this draft after it runs."
+                return
+            }
+            queued.text += "\n" + prompt
+            queuedTurn = queued
+        } else {
+            queuedTurn = QueuedTurn(text: prompt, choice: choice)
+        }
+        draft = ""
+    }
+
+    func takeQueuedPrompt() -> String? {
+        let text = queuedTurn?.text
+        queuedTurn = nil
+        return text
     }
 
     /// Injects the draft into the running turn when the sidecar allows it.
     func steerDraft() {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, isSending, supportsSteering, let chatId else { return }
+        guard attachments.isEmpty else {
+            sendError = "Send this draft with its images after the current turn."
+            return
+        }
         draft = ""
         let target = chatId
         let owner = host
@@ -588,8 +641,7 @@ final class SessionThreadModel {
         // The prompt held for the stopped turn goes back into the composer:
         // it must not ride the next turn on its own, and it must not be
         // lost either.  The owner sends it again or deletes it.
-        if let queued = queuedPrompt {
-            queuedPrompt = nil
+        if let queued = takeQueuedPrompt() {
             restoreToComposer(queued)
         }
         supportsSteering = false
@@ -832,6 +884,9 @@ public struct SessionThreadView: View {
     @State private var handoffMode: ClutchHandoffMode = .handoff
     @State private var showsHandoff = false
     @State private var destination: ThreadHandoffDestination?
+    @State private var selectedPreset: ThreadRolePreset?
+    @AppStorage(RolePresetPreferences.storageKey) private var rolePresetJSON = ""
+    @AppStorage(ModelVisibilityPreferences.storageKey) private var modelVisibilityJSON = ""
     /// Whether the user asked for reduced motion.  The scroll to the latest
     /// turn is the one animation here, and it is skipped when it is on.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -969,19 +1024,26 @@ public struct SessionThreadView: View {
     }
 
     private var modelBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: ClutchSpacing.snug) {
-                routeLabel
-                Spacer(minLength: ClutchSpacing.tight)
-                modelMenu
-                runDetails
-            }
-            VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
-                routeLabel
+        VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+            ViewThatFits(in: .horizontal) {
                 HStack(spacing: ClutchSpacing.snug) {
+                    routeLabel
+                    Spacer(minLength: ClutchSpacing.tight)
                     modelMenu
                     runDetails
                 }
+                VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+                    routeLabel
+                    HStack(spacing: ClutchSpacing.snug) {
+                        modelMenu
+                        runDetails
+                    }
+                }
+            }
+            if let resolution = presetResolution {
+                Text(resolution.explanation)
+                    .foregroundStyle(resolution.canSend ? Color.secondary : ClutchColor.danger)
+                    .accessibilityIdentifier("clutch-role-resolution")
             }
         }
         .font(.caption)
@@ -999,27 +1061,97 @@ public struct SessionThreadView: View {
 
     private var modelMenu: some View {
         Menu {
-            Picker("Model For Next Turn", selection: $model.modelId) {
+            Picker("Role Preset", selection: $selectedPreset) {
+                Text("No Preset").tag(nil as ThreadRolePreset?)
+                ForEach(ThreadRolePreset.allCases) { preset in
+                    Text(preset.label).tag(Optional(preset))
+                }
+            }
+            .accessibilityIdentifier("clutch-role-preset")
+            Picker("Model For Next Turn", selection: Binding(get: { nextModel }, set: setNextModel)) {
                 Text("Keep Session Model").tag(nil as String?)
-                ForEach(model.models) { entry in
+                ForEach(modelsForPicker) { entry in
                     Text(entry.displayLabel).tag(Optional(entry.id))
                 }
             }
-            if !model.effortLevels.isEmpty {
-                Picker("Reasoning Effort", selection: $model.effort) {
-                    Text("Keep Session Effort").tag(nil as String?)
-                    ForEach(model.effortLevels, id: \.self) { level in
+            if !effortsForPicker.isEmpty {
+                Picker("Reasoning Effort", selection: Binding(get: { nextEffort }, set: setNextEffort)) {
+                    Text(selectedPreset?.remembersOverrides == true ? "Use Preset Effort" : "Keep Session Effort")
+                        .tag(nil as String?)
+                    ForEach(effortsForPicker, id: \.self) { level in
                         Text(level.capitalized).tag(Optional(level))
                     }
                 }
             }
         } label: {
-            Label(model.pickerLabel, systemImage: "cpu")
+            Label(nextModelLabel, systemImage: "cpu")
                 .fontWeight(.semibold)
                 .lineLimit(2)
         }
         .disabled(model.models.isEmpty && model.effortLevels.isEmpty)
-        .accessibilityLabel(model.modelId == nil ? "Session Model, \(model.pickerLabel)" : "Next Turn Model, \(model.pickerLabel)")
+        .accessibilityLabel("Next Turn Model, \(nextModelLabel)")
+    }
+
+    private var presetResolution: RolePresetResolution? {
+        RolePresetPreferences.resolve(
+            selectedPreset, descriptor: model.catalog?.descriptor(model.engine),
+            engineID: model.engine, hostKey: host.id.uuidString,
+            preferencesJSON: rolePresetJSON, visibilityJSON: modelVisibilityJSON,
+            requiresImages: !model.attachments.isEmpty
+        )
+    }
+
+    private var nextModel: String? {
+        if let presetResolution { return presetResolution.modelId }
+        return model.modelId
+    }
+
+    private var nextModelLabel: String {
+        guard let nextModel else { return model.reportedModel ?? "Session Model" }
+        return model.models.first(where: { $0.id == nextModel })?.displayLabel ?? nextModel
+    }
+
+    private var nextEffort: String? {
+        if let presetResolution { return presetResolution.effort }
+        return model.effort
+    }
+
+    private var modelsForPicker: [EngineModel] {
+        guard selectedPreset?.remembersOverrides == true else { return model.models }
+        return ModelVisibilityPreferences.visibleModels(
+            all: model.models, engineID: model.engine, hostKey: host.id.uuidString, preferencesJSON: modelVisibilityJSON
+        )
+    }
+
+    private var effortsForPicker: [String] {
+        guard selectedPreset?.remembersOverrides == true else { return model.effortLevels }
+        return model.catalog?.descriptor(model.engine)?.advertisedEffortLevels ?? []
+    }
+
+    private func setNextModel(_ id: String?) {
+        if !rememberPresetChange({ choice in
+            choice.modelId = id
+            choice.keepSessionModel = id == nil
+        }) {
+            model.modelId = id
+        }
+    }
+
+    private func setNextEffort(_ effort: String?) {
+        if !rememberPresetChange({ $0.effort = effort }) {
+            model.effort = effort
+        }
+    }
+
+    private func rememberPresetChange(_ edit: (inout RolePresetChoice) -> Void) -> Bool {
+        guard let preset = selectedPreset, preset.remembersOverrides else {
+            selectedPreset = nil
+            return false
+        }
+        rolePresetJSON = RolePresetPreferences.updating(
+            preset: preset, engineID: model.engine, hostKey: host.id.uuidString, preferencesJSON: rolePresetJSON, edit
+        )
+        return true
     }
 
     private var runDetails: some View {
@@ -1027,8 +1159,8 @@ public struct SessionThreadView: View {
             Text("Session Model: \(model.reportedModel ?? "Unreported")")
             Text("Provider: \(model.reportedProvider ?? "Unreported")")
             Text("Account: Unreported")
-            Text("Effort Override: \(model.effort?.capitalized ?? "None")")
-            if let modelId = model.modelId,
+            Text("Requested Effort: \(nextEffort?.capitalized ?? "Session Default")")
+            if let modelId = nextModel,
                let images = model.catalog?.model(engineId: model.engine, modelId: modelId)?.images {
                 Text(images ? "Selected Model Supports Images" : "Selected Model Does Not Support Images")
             } else {
@@ -1389,7 +1521,11 @@ public struct SessionThreadView: View {
                 .frame(minWidth: ClutchMetric.minTapTarget, minHeight: ClutchMetric.minTapTarget)
                 .accessibilityLabel("Stop")
                 Button {
-                    if model.supportsSteering { model.steerDraft() } else { model.queueDraft() }
+                    if model.supportsSteering {
+                        model.steerDraft()
+                    } else {
+                        model.queueDraft(preset: presetResolution)
+                    }
                 } label: {
                     Image(systemName: model.supportsSteering ? "paperplane.circle.fill" : "tray.and.arrow.down.circle.fill")
                         .font(.title2)
@@ -1401,13 +1537,13 @@ public struct SessionThreadView: View {
                 Button {
                     composerFocused = false
                     if !showFind { followLatest = true }
-                    model.send()
+                    model.send(preset: presetResolution)
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)
                 }
                 .frame(minWidth: ClutchMetric.minTapTarget, minHeight: ClutchMetric.minTapTarget)
-                .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || presetResolution?.canSend == false)
                 .accessibilityLabel("Send Message")
             }
             }
@@ -1522,8 +1658,7 @@ public struct SessionThreadView: View {
                 .lineLimit(2)
             Spacer(minLength: 0)
             Button {
-                model.queuedPrompt = nil
-                applyRestore(queued)
+                if let restored = model.takeQueuedPrompt() { applyRestore(restored) }
             } label: {
                 Image(systemName: "xmark.circle.fill")
                     .foregroundStyle(.secondary)

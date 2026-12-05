@@ -323,6 +323,9 @@ public struct ChatView: View {
     /// The reasoning effort the owner picked, if any.
     @State private var selectedEffort: String?
     @State private var showingModelVisibility = false
+    @State private var selectedPreset: ThreadRolePreset?
+    @AppStorage(RolePresetPreferences.storageKey)
+    private var rolePresetPreferencesJSON = ""
     @AppStorage(ModelVisibilityPreferences.storageKey)
     private var modelVisibilityPreferencesJSON = ""
     @AppStorage(MuseLaunchPreferences.storageKey)
@@ -412,6 +415,52 @@ public struct ChatView: View {
         activeHost?.id.uuidString ?? "unpaired"
     }
 
+    private var presetResolution: RolePresetResolution? {
+        RolePresetPreferences.resolve(
+            selectedPreset, descriptor: catalog?.descriptor(engine.sidecarId),
+            engineID: engine.sidecarId, hostKey: modelVisibilityHostKey,
+            preferencesJSON: rolePresetPreferencesJSON, visibilityJSON: modelVisibilityPreferencesJSON,
+            requiresImages: !attachments.isEmpty
+        )
+    }
+
+    private var nextModel: String? {
+        if let presetResolution { return presetResolution.modelId }
+        return selectedModel
+    }
+
+    private var nextEffort: String? {
+        if let presetResolution { return presetResolution.effort }
+        return selectedEffort
+    }
+
+    private func setNextModel(_ model: String?) {
+        if !rememberPresetChange({ choice in
+            choice.modelId = model
+            choice.keepSessionModel = model == nil
+        }) {
+            selectedModel = model
+        }
+    }
+
+    private func setNextEffort(_ effort: String?) {
+        if !rememberPresetChange({ $0.effort = effort }) {
+            selectedEffort = effort
+        }
+    }
+
+    private func rememberPresetChange(_ edit: (inout RolePresetChoice) -> Void) -> Bool {
+        guard let preset = selectedPreset, preset.remembersOverrides else {
+            selectedPreset = nil
+            return false
+        }
+        rolePresetPreferencesJSON = RolePresetPreferences.updating(
+            preset: preset, engineID: engine.sidecarId, hostKey: modelVisibilityHostKey,
+            preferencesJSON: rolePresetPreferencesJSON, edit
+        )
+        return true
+    }
+
     private var museLaunchOptions: MuseLaunchOptions? {
         guard engine == .muse, activeHost != nil else { return nil }
         return MuseLaunchPreferences.options(
@@ -439,7 +488,8 @@ public struct ChatView: View {
 
     /// The effort levels the picked engine accepts, from the catalog.
     private var engineEfforts: [String] {
-        catalog?.descriptor(engine.sidecarId)?.effortLevels ?? []
+        let descriptor = catalog?.descriptor(engine.sidecarId)
+        return (selectedPreset?.remembersOverrides == true ? descriptor?.advertisedEffortLevels : descriptor?.effortLevels) ?? []
     }
 
     /// Load the host's catalog.
@@ -472,8 +522,8 @@ public struct ChatView: View {
     /// an untouched thread keeps whatever model it was created with —
     /// which the client does not know.
     private var displayModel: String {
-        if let selectedModel {
-            return engineModels.first(where: { $0.id == selectedModel })?.displayLabel ?? selectedModel
+        if let nextModel {
+            return engineModels.first(where: { $0.id == nextModel })?.displayLabel ?? nextModel
         }
         if let reported = activeUsage?.model ?? sidebarSessions.first(where: { $0.sessionId == codeRemoteId })?.model {
             return engineModels.first(where: { $0.id == reported })?.displayLabel ?? reported
@@ -1019,6 +1069,7 @@ public struct ChatView: View {
         .onChange(of: activeHost?.id) { _, _ in
             cancelSessionLoad()
             catalog = nil
+            selectedPreset = nil
             selectedModel = nil
             selectedEffort = nil
             // A different host means a different engine catalog and a
@@ -1210,7 +1261,7 @@ public struct ChatView: View {
                     host: host.name,
                     engine: engineName(engine),
                     model: runningModel ?? displayModel,
-                    status: sending ? "Running" : (selectedModel == nil ? nil : "Next Turn")
+                    status: sending ? "Running" : (nextModel == nil ? nil : "Requested For Next Turn")
                 )
                 .padding(.horizontal, ClutchSpacing.base)
                 .padding(.top, ClutchSpacing.tight)
@@ -1665,12 +1716,24 @@ public struct ChatView: View {
 
             if !isPreviewingThread && (!engineModels.isEmpty || !engineEfforts.isEmpty) {
                 HStack(spacing: 8) {
+                    Picker("Role Preset", selection: $selectedPreset) {
+                        Text("No Preset").tag(nil as ThreadRolePreset?)
+                        ForEach(ThreadRolePreset.allCases) { preset in
+                            Text(preset.label).tag(Optional(preset))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .accessibilityLabel("Role Preset")
+                    .accessibilityIdentifier("clutch-role-preset")
+                    .help("Choose how to request a model and effort for the next turn.")
+
                     if !engineModels.isEmpty {
                         Menu {
                             Button {
-                                selectedModel = nil
+                                setNextModel(nil)
                             } label: {
-                                if selectedModel == nil {
+                                if nextModel == nil {
                                     Label("Default Model", systemImage: "checkmark")
                                 } else {
                                     Text("Default Model")
@@ -1679,9 +1742,9 @@ public struct ChatView: View {
                             Divider()
                             ForEach(visibleEngineModels) { entry in
                                 Button {
-                                    selectedModel = entry.id
+                                    setNextModel(entry.id)
                                 } label: {
-                                    if entry.id == selectedModel {
+                                    if entry.id == nextModel {
                                         Label(entry.displayLabel, systemImage: "checkmark")
                                     } else {
                                         Text(entry.displayLabel)
@@ -1705,11 +1768,14 @@ public struct ChatView: View {
 
                     if !engineEfforts.isEmpty {
                         Menu {
+                            Button(selectedPreset?.remembersOverrides == true ? "Use Preset Effort" : "Use Default Effort") {
+                                setNextEffort(nil)
+                            }
                             ForEach(engineEfforts, id: \.self) { level in
                                 Button {
-                                    selectedEffort = level
+                                    setNextEffort(level)
                                 } label: {
-                                    if level == selectedEffort {
+                                    if level == nextEffort {
                                         Label(level.capitalized, systemImage: "checkmark")
                                     } else {
                                         Text(level.capitalized)
@@ -1717,13 +1783,20 @@ public struct ChatView: View {
                                 }
                             }
                         } label: {
-                            pickerLabel(entryLabel: (selectedEffort ?? "Default Effort").capitalized, symbol: "gauge.with.dots.needle.50percent")
+                            pickerLabel(entryLabel: (nextEffort ?? "Default Effort").capitalized, symbol: "gauge.with.dots.needle.50percent")
                         }
-                        .accessibilityLabel("Reasoning Effort: \(selectedEffort?.capitalized ?? "Default")")
+                        .accessibilityLabel("Reasoning Effort: \(nextEffort?.capitalized ?? "Default")")
                         .menuIndicator(.hidden)
                     }
 
                     Spacer(minLength: 0)
+                }
+                if let resolution = presetResolution {
+                    Text(resolution.explanation)
+                        .font(ClutchFont.caption)
+                        .foregroundStyle(resolution.canSend ? Color.secondary : ClutchColor.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("clutch-role-resolution")
                 }
             }
 
@@ -1916,6 +1989,7 @@ public struct ChatView: View {
         }
         cancelSessionLoad()
         engine = next
+        selectedPreset = nil
         previewSession = nil
         previewTarget = nil
         setContextControls(nil)
@@ -2366,6 +2440,7 @@ public struct ChatView: View {
         resetTurnState()
         // A fresh conversation keeps the user's current model, effort, and
         // working-directory choices; only thread-owned content is cleared.
+        selectedPreset = nil
         sessionId = nil
         codeChatId = nil
         codeRemoteId = nil
@@ -2396,6 +2471,7 @@ public struct ChatView: View {
         // The picked model and effort belong to the thread that was open,
         // so they are cleared here: a new thread must not inherit the
         // previous thread's choice.
+        selectedPreset = nil
         selectedModel = nil
         selectedEffort = nil
         codeChatId = chatId
@@ -2997,14 +3073,19 @@ public struct ChatView: View {
             sendError = "The queue is full; remove a queued message before adding another."
             return
         }
+        let resolution = presetResolution
+        if let resolution, !resolution.canSend {
+            sendError = resolution.explanation
+            return
+        }
         // A newly created queue resumes automatic delivery; a paused queue
         // that still contains messages keeps its explicit review boundary.
         if queuedMessages.isEmpty { queuePaused = false }
         queuedMessages.append(QueuedMessage(
             text: text,
             images: attachments,
-            model: selectedModel ?? "",
-            effort: selectedEffort,
+            model: nextModel ?? "",
+            effort: nextEffort,
             museOptions: museLaunchOptions,
             contextPolicy: museContextPolicy,
             hostId: activeHost?.id,
@@ -3022,7 +3103,7 @@ public struct ChatView: View {
         let savedAttachments = attachments
         draft = "/compact"
         attachments = []
-        send("/compact")
+        send("/compact", usesPreset: false)
         draft = savedDraft
         attachments = savedAttachments
     }
@@ -3083,7 +3164,7 @@ public struct ChatView: View {
         }
     }
 
-    private func send(_ text: String, queued: QueuedMessage? = nil) {
+    private func send(_ text: String, queued: QueuedMessage? = nil, usesPreset: Bool = true) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard previewSession == nil, previewLoadingId == nil, previewError == nil else { return }
         guard !prompt.isEmpty, !sending else { return }
@@ -3096,6 +3177,13 @@ public struct ChatView: View {
             sendError = chatErrorMessage(ChatClientError.missingToken)
             return
         }
+        let resolution = queued == nil && usesPreset ? presetResolution : nil
+        if let resolution, !resolution.canSend {
+            sendError = resolution.explanation
+            return
+        }
+        let requestedModel = queued?.model ?? (resolution.map(\.modelId) ?? selectedModel) ?? ""
+        let requestedEffort = queued == nil ? (resolution.map(\.effort) ?? selectedEffort) : queued?.effort
         if isWorkspace, let remoteID = codeRemoteId {
             guard runningSessionRegistry.claim(
                 hostID: host.id,
@@ -3131,7 +3219,6 @@ public struct ChatView: View {
             MacChatStore.savePrompts(localPrompts)
             reportRowID = localPrompt.id.uuidString
         }
-        let requestedModel = queued?.model ?? selectedModel ?? ""
         runningModel = requestedModel.isEmpty
             ? (activeUsage?.model ?? "Engine Default")
             : (engineModels.first(where: { $0.id == requestedModel })?.displayLabel ?? requestedModel)
@@ -3145,12 +3232,13 @@ public struct ChatView: View {
             // land on DeepSeek.
             engine: engine.sidecarId,
             cwd: isWorkspace ? codeCwd : nil,
-            effort: queued == nil ? selectedEffort : queued?.effort,
+            effort: requestedEffort,
             museOptions: queued == nil ? museLaunchOptions : queued?.museOptions,
             contextPolicy: queued == nil ? museContextPolicy : queued?.contextPolicy,
             images: outgoingImages
         )
         sendTask = Task {
+            var completedTurnMetrics: AcpTurnMetrics?
             do {
                 for try await event in client.stream(prompt: prompt) {
                     guard !Task.isCancelled, turnGeneration == generation else { return }
@@ -3208,7 +3296,29 @@ public struct ChatView: View {
                             sessionId = id
                         }
                         retainTurnOutput(includeInHandoff: stop == "endTurn" || stop == "end_turn")
-                        TurnNotifier.turnFinished(threadTitle: isWorkspace ? (sidebarSessions.first(where: { $0.sessionId == codeRemoteId })?.displayTitle ?? engine.label) : (selectedModel ?? engine.label))
+                        let isNormalEnd = stop == "endTurn" || stop == "end_turn"
+                        let transcriptId = isWorkspace ? codeRemoteId : remoteId
+                        if isNormalEnd, let transcriptId, !transcriptId.isEmpty, let report = completedTurnMetrics {
+                            TurnUsageLedger.record(TurnUsageRecord(
+                                hostKey: host.id.uuidString,
+                                engine: engine.sidecarId,
+                                sessionId: transcriptId,
+                                promptId: localPrompt.id.uuidString,
+                                recordedAt: .now,
+                                metrics: report
+                            ))
+                        }
+                        if stop != "cancelled" {
+                            let threadTitle = isWorkspace
+                                ? sidebarSessions.first(where: { $0.sessionId == codeRemoteId })?.displayTitle ?? engine.label
+                                : runningModel ?? engine.label
+                            TurnNotifier.turnFinished(
+                                threadTitle: threadTitle, failed: !isNormalEnd,
+                                payload: TurnNotificationPayload.make(
+                                    hostId: host.id, sessionId: transcriptId, engine: engine.sidecarId
+                                )
+                            )
+                        }
                         if stop != "endTurn" && stop != "end_turn" && stop != "cancelled" {
                             sendError = "Turn ended: \(stop)"
                         } else if !isWorkspace {
@@ -3221,6 +3331,7 @@ public struct ChatView: View {
                         }
                         return
                     case .turnMetrics(let report):
+                        completedTurnMetrics = report
                         latestTurnMetrics = report
                         turnMetrics[reportRowID] = report
                     case .usage(let usage):
@@ -3240,7 +3351,12 @@ public struct ChatView: View {
                         queuePaused = true
                         sendError = message
                         ErrorReporting.turnFailed(engine: engine.sidecarId, message: message)
-                        TurnNotifier.turnFinished(threadTitle: isWorkspace ? engine.label : (selectedModel ?? engine.label), failed: true)
+                        TurnNotifier.turnFinished(
+                            threadTitle: isWorkspace ? engine.label : runningModel ?? engine.label, failed: true,
+                            payload: TurnNotificationPayload.make(
+                                hostId: host.id, sessionId: isWorkspace ? codeRemoteId : nil, engine: engine.sidecarId
+                            )
+                        )
                         return
                     }
                 }
