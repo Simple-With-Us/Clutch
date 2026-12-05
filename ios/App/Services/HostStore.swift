@@ -118,6 +118,9 @@ public final class HostStore {
                 hosts[index].status = .unknown
                 hosts[index].lastChecked = nil
             }
+            if !Self.matchesReachabilityTarget(hosts[index], previous) {
+                hosts[index].lastConfirmedOnlineAt = nil
+            }
             activeHostID = hosts[index].id
             save()
             return hosts[index]
@@ -156,8 +159,7 @@ public final class HostStore {
 
     public func setStatus(_ status: HostStatus, for hostID: UUID) {
         guard let index = hosts.firstIndex(where: { $0.id == hostID }) else { return }
-        hosts[index].status = status
-        hosts[index].lastChecked = Date()
+        _ = applyProbeResult(status, checkedAt: Date(), to: index)
         save()
     }
 
@@ -169,37 +171,55 @@ public final class HostStore {
     /// every foreground.  Now the wait is the slowest single probe and the
     /// archive is written once.
     public func refreshStatuses() async {
+        await refreshStatuses(using: { await HostProbe.probe($0) })
+    }
+
+    func refreshStatuses(using probe: @escaping @Sendable (ClutchHost) async -> HostStatus) async {
         let current = hosts
         guard !current.isEmpty else { return }
         statusRequest += 1
         let request = statusRequest
-        let answers = await withTaskGroup(of: (UUID, HostStatus).self) { group in
+        let answers = await withTaskGroup(of: (UUID, HostStatus, Date).self) { group in
             for host in current {
-                group.addTask { (host.id, await HostProbe.probe(host)) }
+                group.addTask {
+                    let status = await probe(host)
+                    return (host.id, status, Date())
+                }
             }
-            var collected: [(UUID, HostStatus)] = []
+            var collected: [(UUID, HostStatus, Date)] = []
             for await answer in group { collected.append(answer) }
             return collected
         }
         guard !Task.isCancelled, statusRequest == request else { return }
         var changed = false
-        for (hostID, status) in answers {
+        for (hostID, status, checkedAt) in answers {
             guard let index = hosts.firstIndex(where: { $0.id == hostID }),
                   let probed = current.first(where: { $0.id == hostID }),
                   Self.matchesProbeTarget(hosts[index], probed) else { continue }
-            // The check time always moves in memory; the archive is only
-            // rewritten when a status actually flipped, so a quiet
-            // foreground costs no write at all.
-            if hosts[index].status != status { changed = true }
-            hosts[index].status = status
-            hosts[index].lastChecked = Date()
+            if applyProbeResult(status, checkedAt: checkedAt, to: index) { changed = true }
         }
         if changed { save() }
+    }
+
+    private func applyProbeResult(_ status: HostStatus, checkedAt: Date, to index: Int) -> Bool {
+        let statusChanged = hosts[index].status != status
+        hosts[index].status = status
+        hosts[index].lastChecked = checkedAt
+        if status == .online, checkedAt > (hosts[index].lastConfirmedOnlineAt ?? .distantPast) {
+            hosts[index].lastConfirmedOnlineAt = checkedAt
+            return true
+        }
+        return statusChanged
     }
 
     private static func matchesProbeTarget(_ current: ClutchHost, _ probed: ClutchHost) -> Bool {
         current.pairingKey == probed.pairingKey && current.origin == probed.origin
             && current.chatPort == probed.chatPort && current.kind == probed.kind
+    }
+
+    private static func matchesReachabilityTarget(_ current: ClutchHost, _ previous: ClutchHost) -> Bool {
+        current.origin == previous.origin && current.kind == previous.kind
+            && (!current.isMiniMaxCodeOnly || current.chatPort == previous.chatPort)
     }
 
     // MARK: - Persistence
@@ -325,8 +345,18 @@ public final class HostStore {
     private func save() {
         // The archive carries the hosts without their tokens, and the tokens
         // go to the keychain instead.
+        let previous = defaults.data(forKey: Self.storageKey)
+            .flatMap { try? JSONDecoder().decode([ClutchHost].self, from: $0) } ?? []
         var stored = hosts
         for index in stored.indices {
+            // A separate Mac window can have an older copy of the host list.
+            let host = stored[index]
+            if let latest = previous.first(where: {
+                $0.id == host.id && Self.matchesReachabilityTarget(host, $0)
+            })?.lastConfirmedOnlineAt, latest > (host.lastConfirmedOnlineAt ?? .distantPast) {
+                stored[index].lastConfirmedOnlineAt = latest
+                hosts[index].lastConfirmedOnlineAt = latest
+            }
             let chat = stored[index].chatToken
             let launch = stored[index].pendingLaunchToken
             stored[index].chatToken = nil

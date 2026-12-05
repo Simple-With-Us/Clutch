@@ -217,6 +217,75 @@ final class HostStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.activeHost?.pendingLaunchToken, "one")
     }
 
+    func testSuccessfulRecheckPersistsAndFailedRetriesKeepTheConfirmation() async throws {
+        let defaults = freshDefaults()
+        let firstCheck = Date(timeIntervalSince1970: 1_700_000_000)
+        let host = ClutchHost(
+            name: "Fixture", origin: URL(string: "https://fixture.example")!,
+            status: .online, lastChecked: firstCheck
+        )
+        defaults.set(try JSONEncoder().encode([host]), forKey: HostStore.storageKey)
+        let store = HostStore(defaults: defaults)
+
+        await store.refreshStatuses(using: { _ in .online })
+        let confirmed = try XCTUnwrap(store.activeHost?.lastConfirmedOnlineAt)
+        XCTAssertGreaterThan(confirmed, firstCheck)
+        XCTAssertEqual(HostStore(defaults: defaults).activeHost?.lastConfirmedOnlineAt, confirmed)
+
+        await store.refreshStatuses(using: { _ in .offline })
+        await store.refreshStatuses(using: { _ in .offline })
+        XCTAssertEqual(store.activeHost?.status, .offline)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(store.activeHost?.lastChecked), confirmed)
+        XCTAssertEqual(store.activeHost?.lastConfirmedOnlineAt, confirmed)
+
+        await store.refreshStatuses(using: { _ in .notClutch })
+        let reloaded = HostStore(defaults: defaults)
+        XCTAssertEqual(reloaded.activeHost?.status, .notClutch)
+        XCTAssertEqual(reloaded.activeHost?.lastConfirmedOnlineAt, confirmed)
+    }
+
+    func testStaleWindowSaveKeepsTheLatestConfirmation() throws {
+        let defaults = freshDefaults()
+        let store = HostStore(defaults: defaults)
+        let host = store.pair(PairingPayload(name: "Fixture", origin: URL(string: "https://fixture.example")!, launchToken: nil))
+        let window = HostStore(defaults: defaults, persistsActiveHost: false)
+        XCTAssertNil(window.activeHost?.lastConfirmedOnlineAt)
+
+        store.setStatus(.online, for: host.id)
+        let confirmed = try XCTUnwrap(store.activeHost?.lastConfirmedOnlineAt)
+        window.rename(host, to: "Renamed Fixture")
+        XCTAssertEqual(window.activeHost?.lastConfirmedOnlineAt, confirmed)
+        XCTAssertEqual(HostStore(defaults: defaults).activeHost?.lastConfirmedOnlineAt, confirmed)
+    }
+
+    func testRepairKeepsConfirmationForTheSameEndpointAndClearsItForANewOne() throws {
+        let defaults = freshDefaults()
+        let store = HostStore(defaults: defaults)
+        var pairing = PairingPayload(name: "Fixture", origin: URL(string: "https://fixture.example")!, launchToken: nil)
+        pairing.kind = .codeServer
+        let host = store.pair(pairing)
+        store.setStatus(.online, for: host.id)
+        let confirmed = try XCTUnwrap(store.activeHost?.lastConfirmedOnlineAt)
+
+        pairing.chatToken = "fixture-token"
+        XCTAssertEqual(store.pair(pairing).lastConfirmedOnlineAt, confirmed)
+        pairing.chatPort = 4381
+        XCTAssertNil(store.pair(pairing).lastConfirmedOnlineAt)
+        XCTAssertNil(HostStore(defaults: defaults).activeHost?.lastConfirmedOnlineAt)
+    }
+
+    func testLegacyHostUsesLastCheckOnlyWhenItWasOnline() throws {
+        func decode(_ status: HostStatus) throws -> ClutchHost {
+            let json = """
+            {"id":"\(UUID().uuidString)","name":"Fixture","origin":"https://fixture.example","status":"\(status.rawValue)","lastChecked":123}
+            """
+            return try JSONDecoder().decode(ClutchHost.self, from: Data(json.utf8))
+        }
+
+        XCTAssertEqual(try decode(.online).lastConfirmedOnlineAt, Date(timeIntervalSinceReferenceDate: 123))
+        XCTAssertNil(try decode(.offline).lastConfirmedOnlineAt)
+    }
+
     func testTheFirstRunResetHappensOnceForEachSetOfPreferences() {
         let preferences = self.freshDefaults()
         let other = self.freshDefaults()

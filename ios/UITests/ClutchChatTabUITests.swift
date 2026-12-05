@@ -84,4 +84,46 @@ final class ClutchChatTabUITests: XCTestCase {
         snap("ios-cannot-reach")
         try assertSnapshot("ios-cannot-reach", of: app.windows.firstMatch)
     }
+
+    func testOfflineHostShowsItsLastOnlineConfirmationAfterRelaunch() throws {
+        app.launchArguments = ["-ClutchDefaultsSuite", "codes.clutch.uitest.host-status.\(UUID().uuidString)"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Pair With Clutch"].waitForExistence(timeout: 30))
+        let link = try XCTUnwrap(URL(string:
+            "clutch://pair?h=127.0.0.1&tls=0&kind=mcode&name=FixtureHost&chat=\(StubSidecar.chatToken)&chatPort=\(stub.port)"))
+        app.open(link)
+
+        let host = app.buttons["Host: FixtureHost"]
+        XCTAssertTrue(host.waitForExistence(timeout: 30))
+        host.tap()
+        let settings = app.buttons["Hosts and Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let settingsTitle = app.navigationBars["Hosts and Settings"]
+        XCTAssertTrue(settingsTitle.waitForExistence(timeout: 15))
+
+        let showsOnlineHost = NSPredicate { _, _ in
+            let tree = self.app.debugDescription
+            return tree.contains("FixtureHost") && tree.contains("Online")
+        }
+        let online = XCTNSPredicateExpectation(predicate: showsOnlineHost, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [online], timeout: 15), .completed)
+
+        stub.stop()
+        app.terminate()
+        app.launch()
+        let switchHost = app.buttons["Switch Host"]
+        XCTAssertTrue(switchHost.waitForExistence(timeout: 30))
+        switchHost.tap()
+        XCTAssertTrue(settingsTitle.waitForExistence(timeout: 15))
+
+        let showsOfflineHistory = NSPredicate { _, _ in
+            let tree = self.app.debugDescription
+            return tree.contains("FixtureHost") && tree.contains("Offline") && tree.contains("Last Confirmed Online")
+        }
+        let offline = XCTNSPredicateExpectation(predicate: showsOfflineHistory, object: nil)
+        let result = XCTWaiter.wait(for: [offline], timeout: 15)
+        snap("ios-offline-host-confirmation")
+        XCTAssertEqual(result, .completed)
+    }
 }

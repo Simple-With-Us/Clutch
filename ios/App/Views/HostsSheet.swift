@@ -311,6 +311,12 @@ private struct HostRow: View {
     let host: ClutchHost
     let isActive: Bool
 
+    private static let lastOnlineFormat = Date.FormatStyle(
+        locale: Locale(identifier: "en_US"),
+        timeZone: TimeZone(identifier: "America/Chicago") ?? .current
+    )
+    .month(.abbreviated).day().year().hour(.defaultDigits(amPM: .abbreviated)).minute()
+
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: host.status.symbol)
@@ -334,6 +340,18 @@ private struct HostRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if host.status == .offline || host.status == .notClutch {
+                    Group {
+                        if let date = host.lastConfirmedOnlineAt {
+                            Text("Last Confirmed Online \(date, format: Self.lastOnlineFormat)")
+                        } else {
+                            Text("No Online Check Recorded")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer()
             Text(host.status.label)
