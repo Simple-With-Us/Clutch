@@ -102,11 +102,9 @@ final class ClutchChatTabUITests: XCTestCase {
         let settingsTitle = app.navigationBars["Hosts and Settings"]
         XCTAssertTrue(settingsTitle.waitForExistence(timeout: 15))
 
-        let showsOnlineHost = NSPredicate { _, _ in
-            let tree = self.app.debugDescription
-            return tree.contains("FixtureHost") && tree.contains("Online")
-        }
-        let online = XCTNSPredicateExpectation(predicate: showsOnlineHost, object: nil)
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "clutch-host-settings-")).firstMatch
+        let showsOnlineHost = NSPredicate(format: "exists == true AND value == %@", "Online")
+        let online = XCTNSPredicateExpectation(predicate: showsOnlineHost, object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [online], timeout: 15), .completed)
 
         stub.stop()
@@ -117,11 +115,11 @@ final class ClutchChatTabUITests: XCTestCase {
         switchHost.tap()
         XCTAssertTrue(settingsTitle.waitForExistence(timeout: 15))
 
-        let showsOfflineHistory = NSPredicate { _, _ in
-            let tree = self.app.debugDescription
-            return tree.contains("FixtureHost") && tree.contains("Offline") && tree.contains("Last Confirmed Online")
-        }
-        let offline = XCTNSPredicateExpectation(predicate: showsOfflineHistory, object: nil)
+        let showsOfflineHistory = NSPredicate(
+            format: "exists == true AND value == %@ AND label CONTAINS %@",
+            "Offline", "Last Confirmed Online"
+        )
+        let offline = XCTNSPredicateExpectation(predicate: showsOfflineHistory, object: row)
         let result = XCTWaiter.wait(for: [offline], timeout: 15)
         snap("ios-offline-host-confirmation")
         XCTAssertEqual(result, .completed)

@@ -24,12 +24,18 @@ struct HostsSheet: View {
             Form {
                 Section {
                     ForEach(store.hosts) { host in
+                        let isActive = host.id == store.activeHost?.id
+                        let row = HostRow(host: host, isActive: isActive)
                         Button {
                             store.activate(host)
                             dismiss()
                         } label: {
-                            HostRow(host: host, isActive: host.id == store.activeHost?.id)
+                            row
                         }
+                        .accessibilityIdentifier("clutch-host-settings-\(host.id.uuidString)")
+                        .accessibilityLabel(row.accessibilitySummary)
+                        .accessibilityValue(host.status.label)
+                        .accessibilityAddTraits(isActive ? .isSelected : [])
                         .buttonStyle(.plain)
                         #if os(macOS)
                         .contextMenu {
@@ -317,6 +323,22 @@ private struct HostRow: View {
     )
     .month(.abbreviated).day().year().hour(.defaultDigits(amPM: .abbreviated)).minute()
 
+    private var lastOnlineText: Text? {
+        guard host.status == .offline || host.status == .notClutch else { return nil }
+        if let date = host.lastConfirmedOnlineAt {
+            return Text("Last Confirmed Online \(date, format: Self.lastOnlineFormat)")
+        }
+        return Text("No Online Check Recorded")
+    }
+
+    var accessibilitySummary: Text {
+        let hostDescription = host.isMiniMaxCodeOnly
+            ? Text("\(host.name), \(host.kindLabel), \(host.address)")
+            : Text("\(host.name), \(host.address)")
+        if let lastOnlineText { return Text("\(hostDescription), \(lastOnlineText)") }
+        return hostDescription
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: host.status.symbol)
@@ -340,17 +362,11 @@ private struct HostRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                if host.status == .offline || host.status == .notClutch {
-                    Group {
-                        if let date = host.lastConfirmedOnlineAt {
-                            Text("Last Confirmed Online \(date, format: Self.lastOnlineFormat)")
-                        } else {
-                            Text("No Online Check Recorded")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let lastOnlineText {
+                    lastOnlineText
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer()
