@@ -47,8 +47,12 @@ public struct EngineDescriptor: Decodable, Equatable, Sendable, Identifiable {
     /// say is taken at its word, because every Clutch engine can do this.
     public var supportsThreads: Bool
     public var models: [EngineModel]
-    /// Reasoning-effort levels, ascending.
+    /// Model IDs in the host's original catalog order, before picker normalization.
+    public let advertisedModelIDs: [String]
+    /// Reasoning-effort levels offered by the manual picker, ascending.
     public var effortLevels: [String]
+    /// Exact reasoning-effort values the host published.
+    public let advertisedEffortLevels: [String]
     /// The ACP config id that carries the effort choice.
     public var effortConfigId: String
     /// The ACP config id that carries the model choice.
@@ -71,6 +75,8 @@ public struct EngineDescriptor: Decodable, Equatable, Sendable, Identifiable {
         self.label = label
         self.available = available
         self.supportsThreads = supportsThreads
+        advertisedModelIDs = models.map(\.id)
+        advertisedEffortLevels = effortLevels
         self.models = id == "muse" ? MuseModelCatalogPolicy.normalizedModels(models) : models
         self.effortLevels = EngineEffortCatalogPolicy.levels(engineID: id, advertised: effortLevels)
         self.effortConfigId = effortConfigId
@@ -99,8 +105,10 @@ public struct EngineDescriptor: Decodable, Equatable, Sendable, Identifiable {
         // Clutch can run lists its threads, so absent means yes.
         supportsThreads = try container.decodeIfPresent(Bool.self, forKey: .supportsThreads) ?? true
         let decodedModels = try container.decode([EngineModel].self, forKey: .models)
+        advertisedModelIDs = decodedModels.map(\.id)
         models = id == "muse" ? MuseModelCatalogPolicy.normalizedModels(decodedModels) : decodedModels
         let decodedEffortLevels = try container.decode([String].self, forKey: .effortLevels)
+        advertisedEffortLevels = decodedEffortLevels
         effortLevels = EngineEffortCatalogPolicy.levels(engineID: id, advertised: decodedEffortLevels)
         effortConfigId = try container.decode(String.self, forKey: .effortConfigId)
         modelConfigId = try container.decode(String.self, forKey: .modelConfigId)

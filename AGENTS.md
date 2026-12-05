@@ -99,6 +99,22 @@ Recipients stay inside the closing bracket and use the destination's real mentio
 
 Search the `fleet-agents` corpus before re-deriving a lesson (`recall "query"` on the Mac, or the `fleet-recall` MCP; cloud seats use `https://agents.simplewithus.com/mcp`), and contribute a one-paragraph lesson after you learn one.  A hit is a lead, not a verdict.  Canonical: `FLEET-PROTOCOL.md` § Fleet recall.
 
+### Hosted Recall From Codex
+
+In a verified ordinary Codex session with no different launcher-assigned seat, use the Mac CLI with the approved CODEX bearer.  The CLI selects the hosted route, loads its own credential, and scans the query before sending it.
+
+```bash
+AGENT_SEAT=CODEX /Users/jay/.local/bin/recall "specific question" --limit 5
+```
+
+Open a hit’s cited source before relying on it.  For an authorized, nonduplicate lesson, use the same seat with hosted writes enabled.
+
+```bash
+SIMPLE_RECALL_REMOTE=1 SIMPLE_RECALL_REMOTE_WRITES=1 AGENT_SEAT=CODEX /Users/jay/.local/bin/recall contribute "lesson" --category lesson --app botfleet
+```
+
+Keep any launcher-assigned seat and use that seat’s approved route.  Keep the bearer out of commands, output, and chat.
+
 ## Prior Messages Stay In Scope (owner preference — ALL agents, ALL platforms)
 
 **Never assume a new user message means prior questions or tasks are dropped.**  Treat the full conversation as still active unless the owner explicitly contradicts, cancels, or redirects.

@@ -239,6 +239,12 @@
 		FB7DDC0078149E1F28CCFF5C /* TurnNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = FED98C7FFAEA49E7BD86886F /* TurnNotifier.swift */; };
 		FCEA95FFDA024133BEB147D1 /* PairView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963E835EDD8B4295E51E3747 /* PairView.swift */; };
 		FEED9DBBA916D967D1257648 /* ThreadProjectsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE9E5AAB5D80AC4E50A4C922 /* ThreadProjectsView.swift */; };
+		69112E4F30C397E000E08271 /* RolePresetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 695DA50730C397DF00FA0462 /* RolePresetTests.swift */; };
+		695F389C30C397DB00B87478 /* ThreadRolePreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69191C1C30C397DA0081E071 /* ThreadRolePreset.swift */; };
+		6967834A30C397DD009315C0 /* TurnUsageLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 691301B230C397DC0064D02F /* TurnUsageLedger.swift */; };
+		69B54BB530C397DB002665D8 /* ThreadRolePreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69191C1C30C397DA0081E071 /* ThreadRolePreset.swift */; };
+		69C4237830C397E2009A4183 /* TurnUsageLedgerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6973C1D730C397E100B4E5ED /* TurnUsageLedgerTests.swift */; };
+		69C9C21630C397DE0094DCDF /* TurnUsageLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 691301B230C397DC0064D02F /* TurnUsageLedger.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -443,6 +449,10 @@
 		FCFC52CD4695F04BEDCB607E /* ChatViewMac.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViewMac.swift; sourceTree = "<group>"; };
 		FED98C7FFAEA49E7BD86886F /* TurnNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnNotifier.swift; sourceTree = "<group>"; };
 		FFD71A8EE9B150DC31436C55 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		691301B230C397DC0064D02F /* TurnUsageLedger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnUsageLedger.swift; sourceTree = "<group>"; };
+		69191C1C30C397DA0081E071 /* ThreadRolePreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadRolePreset.swift; sourceTree = "<group>"; };
+		695DA50730C397DF00FA0462 /* RolePresetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RolePresetTests.swift; sourceTree = "<group>"; };
+		6973C1D730C397E100B4E5ED /* TurnUsageLedgerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnUsageLedgerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -527,6 +537,8 @@
 				F5B2C76CDD0B285BB24CB178 /* ThreadSidebarMetricsTests.swift */,
 				CE0625DAE9B39504259351DA /* ToolCallTreeTests.swift */,
 				63838E237B5D01A504B73795 /* TypedToolCardTests.swift */,
+				695DA50730C397DF00FA0462 /* RolePresetTests.swift */,
+				6973C1D730C397E100B4E5ED /* TurnUsageLedgerTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -628,6 +640,8 @@
 				9A12B9A826FDC8B5B82481FD /* RecentFolders.swift */,
 				55259B1D396B0F39A856CD66 /* TurnActivity.swift */,
 				5B399B23E2BEB94F0BB11AA6 /* TypedToolCard.swift */,
+				69191C1C30C397DA0081E071 /* ThreadRolePreset.swift */,
+				691301B230C397DC0064D02F /* TurnUsageLedger.swift */,
 			);
 			path = Models;
 			sourceTree = "<group>";
@@ -1094,6 +1108,8 @@
 				E6D24BEF1554ABEC6FC4DD9C /* TurnActivity.swift in Sources */,
 				FB7DDC0078149E1F28CCFF5C /* TurnNotifier.swift in Sources */,
 				B490828F50441296B43DA23B /* TypedToolCard.swift in Sources */,
+				695F389C30C397DB00B87478 /* ThreadRolePreset.swift in Sources */,
+				6967834A30C397DD009315C0 /* TurnUsageLedger.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1200,6 +1216,8 @@
 				54237FB3CFAE3E3690EA2898 /* TurnActivity.swift in Sources */,
 				80629098833B04809812A184 /* TurnNotifier.swift in Sources */,
 				79E1C6C9CEDADB9634551779 /* TypedToolCard.swift in Sources */,
+				69C9C21630C397DE0094DCDF /* TurnUsageLedger.swift in Sources */,
+				69B54BB530C397DB002665D8 /* ThreadRolePreset.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1245,6 +1263,8 @@
 				E50F2AD2CE2332FBA683320A /* ThreadSidebarMetricsTests.swift in Sources */,
 				70719A791028BCE4F8C4E4E3 /* ToolCallTreeTests.swift in Sources */,
 				B5EABE21849DC591DDD7A324 /* TypedToolCardTests.swift in Sources */,
+				69C4237830C397E2009A4183 /* TurnUsageLedgerTests.swift in Sources */,
+				69112E4F30C397E000E08271 /* RolePresetTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
