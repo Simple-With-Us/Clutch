@@ -457,6 +457,7 @@ final class SessionThreadModel {
                     case .contextControls(let controls):
                         contextControls = controls
                     case .failed(let message):
+                        didFinish = false
                         sendError = message
                         ErrorReporting.turnFailed(engine: engine, message: message)
                         pendingPermissions.clearAll()
@@ -478,6 +479,7 @@ final class SessionThreadModel {
                 // A stopped turn is not a failure: the owner asked for it,
                 // so the surface says nothing about it.
                 guard !Task.isCancelled else { return }
+                didFinish = false
                 sendError = error.localizedDescription
                 ErrorReporting.turnTransportFailed(engine: engine, error: error)
                 TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
@@ -488,12 +490,16 @@ final class SessionThreadModel {
             thoughtLine = nil
             clearActiveRun()
             isSending = false
-            // A prompt held back while the turn ran goes out now: the turn
-            // has ended, so sending again is allowed and the queue cannot
-            // chain inside the stream loop.
-            if didFinish, let queued = queuedTurn, phase == .ready {
+            if let queued = queuedTurn {
                 queuedTurn = nil
-                send(queued: queued)
+                if didFinish, phase == .ready {
+                    send(queued: queued)
+                } else {
+                    restoreToComposer(queued.text)
+                    if sendError == nil {
+                        sendError = "The turn ended early.\u{00A0} The queued message is back in your draft."
+                    }
+                }
             }
         }
     }
