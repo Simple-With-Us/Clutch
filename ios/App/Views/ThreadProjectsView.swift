@@ -320,6 +320,7 @@ private struct ProjectUsageView: View {
         case measuredTurns
         case outputRate
         case firstText
+        case duration
 
         var id: Self { self }
 
@@ -328,6 +329,7 @@ private struct ProjectUsageView: View {
             case .measuredTurns: "Most Measured Turns"
             case .outputRate: "Highest Output Rate"
             case .firstText: "Shortest Time To First Text"
+            case .duration: "Shortest Average Turn"
             }
         }
 
@@ -341,6 +343,11 @@ private struct ProjectUsageView: View {
                 models.sorted {
                     ($0.metrics.meanFirstVisibleTextMs.map(Double.init) ?? .infinity) <
                         ($1.metrics.meanFirstVisibleTextMs.map(Double.init) ?? .infinity)
+                }
+            case .duration:
+                models.sorted {
+                    ($0.metrics.meanElapsedMs.map(Double.init) ?? .infinity) <
+                        ($1.metrics.meanElapsedMs.map(Double.init) ?? .infinity)
                 }
             }
         }
@@ -572,6 +579,15 @@ private struct ProjectUsageView: View {
             )
         } else if showUnavailable {
             LabeledContent("Time To First Text", value: "Unreported")
+        }
+        if let elapsed = metrics.meanElapsedMs {
+            historyMetric(
+                "Average Turn Duration",
+                value: "\((Double(elapsed) / 1000).formatted(.number.precision(.fractionLength(1)))) s",
+                measured: metrics.elapsedMeasuredTurns, turns: metrics.turns
+            )
+        } else if showUnavailable {
+            LabeledContent("Average Turn Duration", value: "Unreported")
         }
     }
 

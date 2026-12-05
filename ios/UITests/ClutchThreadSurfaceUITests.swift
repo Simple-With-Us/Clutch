@@ -240,6 +240,8 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
             let announced = row.label + " " + (row.value as? String ?? "")
             XCTAssertTrue(announced.contains("fixture-model"))
             XCTAssertTrue(announced.contains(rate), announced)
+            XCTAssertTrue(announced.contains("Average Turn Duration"), announced)
+            XCTAssertTrue(announced.contains("2.7 s"), announced)
         }
         expectModel(provider: "fixture-mcode", rate: "40 tok/s")
         expectModel(provider: "fixture-muse", rate: "25 tok/s")
