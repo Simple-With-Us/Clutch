@@ -53,7 +53,8 @@ final class ClutchMacFixtureUITests: XCTestCase {
         setup.bringToFront()
         setup.dismissSystemPanel()
 
-        let projects = app.buttons["clutch-projects"].firstMatch
+        let workspace = app.windows.firstMatch
+        let projects = workspace.buttons["clutch-projects"].firstMatch
         guard projects.waitForExistence(timeout: 30), setup.tap(projects) else {
             setup.snap("mac-projects-entry-unavailable")
             setup.dump("mac-projects-entry-tree")
@@ -61,24 +62,26 @@ final class ClutchMacFixtureUITests: XCTestCase {
             return
         }
 
-        let title = app.staticTexts["clutch-projects-title"].firstMatch
-        guard title.waitForExistence(timeout: 10) else {
+        // App-wide element queries can stop at a native macOS modal boundary.
+        let sheet = workspace.sheets.firstMatch
+        guard sheet.waitForExistence(timeout: 10) else {
             setup.snap("mac-projects-sheet-missing")
             setup.dump("mac-projects-sheet-tree")
             XCTFail("The Projects sheet did not open after clicking Projects.")
             return
         }
 
-        let create = app.buttons["clutch-projects-create"].firstMatch
-        let done = app.buttons["clutch-projects-done"].firstMatch
-        guard create.exists, done.exists else {
+        let title = sheet.staticTexts["clutch-projects-title"].firstMatch
+        let create = sheet.buttons["clutch-projects-create"].firstMatch
+        let done = sheet.buttons["clutch-projects-done"].firstMatch
+        guard title.waitForExistence(timeout: 10), create.exists, done.exists else {
             setup.snap("mac-projects-controls-missing")
             setup.dump("mac-projects-controls-tree")
             XCTFail("The Projects sheet did not show New Project and Done.")
             return
         }
         setup.snap("mac-projects-open")
-        guard setup.tap(done), setup.waitForGone(title, timeout: 10) else {
+        guard setup.tap(done), setup.waitForGone(sheet, timeout: 10) else {
             setup.snap("mac-projects-sheet-stuck")
             setup.dump("mac-projects-dismissal-tree")
             XCTFail("Done did not close the Projects sheet.")
