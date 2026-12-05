@@ -23,6 +23,10 @@ public enum ChatStreamEvent: Equatable {
 }
 
 public struct ChatSessionClient {
+    // The chat sidecar applies this limit to the full JSON request, after
+    // image bytes have been base64 encoded.
+    static let maxRequestBodyBytes = 1_000_000
+
     public var host: ClutchHost
     public var model: String
     public var sessionId: String?
@@ -92,7 +96,7 @@ public struct ChatSessionClient {
                     req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
                     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     req.timeoutInterval = 600
-                    req.httpBody = try JSONSerialization.data(withJSONObject: requestPayload(prompt: prompt))
+                    req.httpBody = try requestBody(prompt: prompt)
                     let (bytes, resp) = try await URLSession.shared.bytes(for: req)
                     guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
                         throw ChatClientError.http((resp as? HTTPURLResponse)?.statusCode ?? -1)
@@ -118,6 +122,10 @@ public struct ChatSessionClient {
                 producer.cancel()
             }
         }
+    }
+
+    func requestBody(prompt: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: requestPayload(prompt: prompt))
     }
 
     func requestPayload(prompt: String) -> [String: Any] {

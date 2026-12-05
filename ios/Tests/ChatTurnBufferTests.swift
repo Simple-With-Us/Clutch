@@ -87,4 +87,146 @@ final class ChatTurnBufferTests: XCTestCase {
         XCTAssertNil(ChatTurnBuffer.latestToolIndex(in: priorTurn, matching: "other", from: 1))
         XCTAssertNil(ChatTurnBuffer.latestToolIndex(in: priorTurn, matching: "reused", from: priorTurn.count + 1))
     }
+
+    @MainActor
+    func testQueuedTurnsKeepTheirOwnRoutingAndImagesInOrder() async throws {
+        let fixture = ThreadQueueFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Start the turn"
+        model.send()
+        try await fixture.waitForRequests(1)
+
+        let image = ChatAttachment(mimeType: "image/png", data: "aW1hZ2U=", name: "diagram.png")
+        model.draft = "First queued draft"
+        model.modelId = "model-a"
+        model.effort = "low"
+        model.attachments = [image]
+        model.queueDraft()
+        XCTAssertTrue(model.draft.isEmpty)
+        XCTAssertTrue(model.attachments.isEmpty)
+
+        model.draft = "Second queued draft"
+        model.modelId = "model-b"
+        model.effort = "high"
+        model.queueDraft()
+        model.draft = "Keep editing this draft"
+
+        fixture.requests[0].complete()
+        try await fixture.waitForRequests(2)
+        XCTAssertEqual(fixture.requests[1].prompt, "First queued draft")
+        XCTAssertEqual(fixture.requests[1].client.model, "model-a")
+        XCTAssertEqual(fixture.requests[1].client.effort, "low")
+        XCTAssertEqual(fixture.requests[1].client.images, [image])
+        XCTAssertEqual(model.queuedTurns.count, 2)
+
+        fixture.requests[1].complete()
+        try await fixture.waitForRequests(3)
+        XCTAssertEqual(fixture.requests[2].prompt, "Second queued draft")
+        XCTAssertEqual(fixture.requests[2].client.model, "model-b")
+        XCTAssertEqual(fixture.requests[2].client.effort, "high")
+        XCTAssertTrue(fixture.requests[2].client.images.isEmpty)
+        fixture.requests[2].complete()
+        try await fixture.waitUntil { !model.isSending }
+        XCTAssertTrue(model.queuedTurns.isEmpty)
+        XCTAssertEqual(model.draft, "Keep editing this draft")
+    }
+
+    @MainActor
+    func testStoppedQueueRequiresExplicitSendAndKeepsAPreflightRejection() async throws {
+        let fixture = ThreadQueueFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Start the turn"
+        model.send()
+        try await fixture.waitForRequests(1)
+        let image = ChatAttachment(mimeType: "image/png", data: "aW1hZ2U=", name: "diagram.png")
+        let oversized = ChatAttachment(mimeType: "image/png", data: String(repeating: "A", count: 1_000_000), name: "large.png")
+        model.draft = "Shrink this image"
+        model.attachments = [oversized]
+        model.queueDraft()
+        XCTAssertTrue(model.queuedTurns.isEmpty)
+        XCTAssertEqual(model.draft, "Shrink this image")
+        XCTAssertEqual(model.attachments, [oversized])
+
+        model.draft = "Queued with an image"
+        model.modelId = "model-a"
+        model.effort = "low"
+        model.attachments = [image]
+        model.queueDraft()
+        model.stop()
+        XCTAssertTrue(model.queuePaused)
+
+        model.draft = "Independent new turn"
+        model.send()
+        try await fixture.waitForRequests(2)
+        fixture.requests[1].complete()
+        try await fixture.waitUntil { !model.isSending }
+        XCTAssertEqual(fixture.requests.count, 2)
+        XCTAssertTrue(model.queuePaused)
+
+        model.sendNextQueuedTurn()
+        try await fixture.waitForRequests(3)
+        fixture.requests[2].events.finish(throwing: ChatClientError.http(409))
+        try await fixture.waitUntil { !model.isSending }
+        XCTAssertTrue(model.queuePaused)
+        let queued = try XCTUnwrap(model.queuedTurns.first)
+        XCTAssertTrue(model.editQueuedTurn(queued.id))
+        XCTAssertEqual(model.draft, "Queued with an image")
+        XCTAssertEqual(model.attachments, [image])
+        XCTAssertEqual(model.modelId, "model-a")
+        XCTAssertEqual(model.effort, "low")
+    }
+}
+
+@MainActor
+private final class ThreadQueueFixture {
+    struct Request {
+        let client: ChatSessionClient
+        let prompt: String
+        let events: AsyncThrowingStream<ChatStreamEvent, Error>.Continuation
+
+        func complete() {
+            events.yield(.started(sessionId: "fixture-chat", engine: "mcode"))
+            events.yield(.done(stopReason: "end_turn", sessionId: "fixture-chat", remoteSessionId: "fixture-thread"))
+            events.finish()
+        }
+    }
+
+    private let drafts = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private(set) var requests: [Request] = []
+    lazy var model: SessionThreadModel = {
+        let model = SessionThreadModel(
+            host: ClutchHost(name: "Fixture", origin: URL(string: "https://fixture.example")!),
+            session: AcpSessionInfo(sessionId: "fixture-thread"),
+            draftDirectory: drafts
+        ) { [weak self] client, prompt in
+            let (stream, events) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
+            self?.requests.append(Request(client: client, prompt: prompt, events: events))
+            return stream
+        }
+        model.phase = .ready
+        return model
+    }()
+
+    func waitForRequests(_ count: Int) async throws {
+        try await waitUntil { requests.count >= count }
+    }
+
+    func waitUntil(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        if !condition() { throw Timeout() }
+    }
+
+    func cleanUp() {
+        model.stop()
+        model.flushDraft()
+        for request in requests { request.events.finish() }
+        try? FileManager.default.removeItem(at: drafts)
+    }
+
+    private struct Timeout: Error {}
 }
