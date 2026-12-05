@@ -531,6 +531,7 @@ private struct ProjectUsageView: View {
                 .monospacedDigit()
                 .padding(.vertical, ClutchSpacing.tight)
                 .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("clutch-project-model-row")
             }
         } header: {
             Text("Model Comparison")

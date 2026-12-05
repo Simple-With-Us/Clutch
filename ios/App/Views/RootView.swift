@@ -117,7 +117,22 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $isShowingProjects) {
+            #if os(macOS)
+            ThreadProjectsView(hosts: store, initialProject: initialProject) { thread, previewCwd in
+                guard let host = thread.pairedHost(in: store.hosts) else { return }
+                let session = thread.session(usingPreviewCwd: previewCwd)
+                isShowingProjects = false
+                openWindow(value: MacThreadWindowRequest(
+                    hostID: host.id,
+                    engineID: thread.id.engineID,
+                    sessionID: session.sessionId,
+                    cwd: session.cwd,
+                    title: session.title
+                ))
+            }
+            #else
             ThreadProjectsView(hosts: store, initialProject: initialProject)
+            #endif
         }
         #if os(iOS)
         .sheet(item: permissionReview.binding(for: nil)) { target in
@@ -233,8 +248,12 @@ struct RootView: View {
         #if os(macOS)
         .frame(minWidth: 760, minHeight: 560)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                projectsButton
+            // The workspace supplies its own Projects button and uses its
+            // sheet to open threads in independent Mac windows.
+            if selectedTab != 0 {
+                ToolbarItem(placement: .primaryAction) {
+                    projectsButton
+                }
             }
         }
         #endif

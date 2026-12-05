@@ -218,7 +218,9 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
             XCTAssertTrue(response.waitForExistence(timeout: 20))
             XCTAssertTrue(send.waitForExistence(timeout: 20))
             back(from: "Thread \(engine)")
+            XCTAssertTrue(app.buttons["Resume This Thread"].firstMatch.waitForExistence(timeout: 20))
             back(from: "Thread \(engine)")
+            XCTAssertTrue(app.buttons["clutch-project-member-\(engine)-same"].firstMatch.waitForExistence(timeout: 20))
         }
         recordTurn(engine: "mcode")
         recordTurn(engine: "muse")
@@ -226,14 +228,18 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Project Usage"].waitForExistence(timeout: 20))
 
         func expectModel(provider: String, rate: String) {
-            let row = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
-                                      "fixture-model", provider, rate)).firstMatch
+            let row = app.descendants(matching: .any).matching(identifier: "clutch-project-model-row")
+                .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", provider, provider))
+                .firstMatch
             for _ in 0..<6 where !row.isHittable { app.swipeUp() }
-            if !row.exists {
+            guard row.exists else {
                 dump("ios-project-model-comparison-tree")
-                XCTFail("Expected throughput for \(provider)")
+                XCTFail("Expected a row for \(provider)")
+                return
             }
+            let announced = row.label + " " + (row.value as? String ?? "")
+            XCTAssertTrue(announced.contains("fixture-model"))
+            XCTAssertTrue(announced.contains(rate), announced)
         }
         expectModel(provider: "fixture-mcode", rate: "40 tok/s")
         expectModel(provider: "fixture-muse", rate: "25 tok/s")

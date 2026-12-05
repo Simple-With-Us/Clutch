@@ -288,8 +288,17 @@ final class StubSidecar {
         let method = parts.first.map(String.init) ?? "GET"
         let path = parts.count > 1 ? String(parts[1]) : "/"
 
-        if let projectEngine, method == "POST", path.hasPrefix("/clutch/v1/chat") {
-            return .projectTurn(engine: projectEngine)
+        if let projectEngine, method == "POST",
+           path == "/clutch/v1/chat" || path == "/clutch/v1/sessions/load" {
+            let expectedSession = path == "/clutch/v1/chat" ? "stub-chat" : "same"
+            guard let body = request.components(separatedBy: "\r\n\r\n").dropFirst().first,
+                  let payload = try? JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any],
+                  payload["sessionId"] as? String == expectedSession,
+                  payload["engine"] as? String == projectEngine,
+                  payload["cwd"] as? String == "/fixture/\(projectEngine)" else {
+                return .body(status: 400, json: #"{"error":"wrong fixture thread, engine or folder"}"#)
+            }
+            if path == "/clutch/v1/chat" { return .projectTurn(engine: projectEngine) }
         }
         if fixture && method == "POST" && path.hasPrefix("/clutch/v1/chat") {
             return .eventStream
