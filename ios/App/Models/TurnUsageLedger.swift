@@ -73,6 +73,26 @@ public struct TurnUsageDay: Equatable, Identifiable, Sendable {
     /// The start of the day in the calendar the summary was built with.
     public var day: Date
     public var id: Date { day }
+    public var metrics: TurnUsageMetrics
+}
+
+public struct TurnUsageModel: Equatable, Identifiable, Sendable {
+    public struct ID: Hashable, Sendable {
+        public let engine: String
+        public let provider: String?
+        public let model: String?
+    }
+
+    public var id: ID
+    public var metrics: TurnUsageMetrics
+}
+
+public struct TurnUsageReport: Equatable, Sendable {
+    public var days: [TurnUsageDay]
+    public var models: [TurnUsageModel]
+}
+
+public struct TurnUsageMetrics: Equatable, Sendable {
     /// Turns with at least one valid token, rate, or timing observation.
     public var turns: Int
     /// Token totals over the turns that reported each count.
@@ -141,31 +161,77 @@ public enum TurnUsageLedger {
         since: Date? = nil,
         calendar: Calendar = .current
     ) -> [TurnUsageDay] {
-        let matching = boundedRecords(records).filter { record in
+        let matching = matchingRecords(records, routes: routes, since: since, through: nil)
+        return summarizeDays(matching, calendar: calendar)
+    }
+
+    /// Daily history and model comparisons over the same selected, measured turns.
+    /// Both time bounds are inclusive when supplied.
+    public static func report(
+        records: [TurnUsageRecord],
+        routes: Set<TurnUsageRecord.Route>? = nil,
+        since: Date? = nil,
+        through: Date? = nil,
+        calendar: Calendar = .current
+    ) -> TurnUsageReport {
+        let matching = matchingRecords(records, routes: routes, since: since, through: through)
+        let byModel = Dictionary(grouping: matching) { row in
+            TurnUsageModel.ID(engine: row.engine, provider: reportedLabel(row.provider), model: reportedLabel(row.model))
+        }
+        let models = byModel.map { id, rows in
+            TurnUsageModel(id: id, metrics: summarize(rows))
+        }.sorted { first, second in
+            if first.metrics.turns != second.metrics.turns {
+                return first.metrics.turns > second.metrics.turns
+            }
+            return (first.id.model ?? "", first.id.provider ?? "", first.id.engine) <
+                   (second.id.model ?? "", second.id.provider ?? "", second.id.engine)
+        }
+        return TurnUsageReport(days: summarizeDays(matching, calendar: calendar), models: models)
+    }
+
+    private static func matchingRecords(
+        _ records: [TurnUsageRecord],
+        routes: Set<TurnUsageRecord.Route>?,
+        since: Date?,
+        through: Date?
+    ) -> [TurnUsageRecord] {
+        boundedRecords(records).filter { record in
             if let routes, !routes.contains(record.route) { return false }
             if let since, record.recordedAt < since { return false }
+            if let through, record.recordedAt > through { return false }
             return true
         }
-        let byDay = Dictionary(grouping: matching) { calendar.startOfDay(for: $0.recordedAt) }
-        return byDay.keys.sorted(by: >).map { day in
-            let rows = byDay[day] ?? []
-            let inputs = rows.compactMap(\.inputTokens)
-            let outputs = rows.compactMap(\.outputTokens)
-            let firstTexts = rows.compactMap(\.firstVisibleTextMs)
-            let generation = generationRate(rows)
-            return TurnUsageDay(
-                day: day,
-                turns: rows.count,
-                inputTokens: total(inputs),
-                outputTokens: total(outputs),
-                inputMeasuredTurns: inputs.count,
-                outputMeasuredTurns: outputs.count,
-                meanOutputTokensPerSecond: generation.rate,
-                generationRateMeasuredTurns: generation.measuredTurns,
-                meanFirstVisibleTextMs: roundedAverage(firstTexts),
-                firstVisibleTextMeasuredTurns: firstTexts.count
-            )
-        }
+    }
+
+    private static func reportedLabel(_ raw: String?) -> String? {
+        guard let label = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else { return nil }
+        return label
+    }
+
+    private static func summarizeDays(_ rows: [TurnUsageRecord], calendar: Calendar) -> [TurnUsageDay] {
+        let byDay = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.recordedAt) }
+        return byDay.map { day, rows in
+            TurnUsageDay(day: day, metrics: summarize(rows))
+        }.sorted { $0.day > $1.day }
+    }
+
+    private static func summarize(_ rows: [TurnUsageRecord]) -> TurnUsageMetrics {
+        let inputs = rows.compactMap(\.inputTokens)
+        let outputs = rows.compactMap(\.outputTokens)
+        let firstTexts = rows.compactMap(\.firstVisibleTextMs)
+        let generation = generationRate(rows)
+        return TurnUsageMetrics(
+            turns: rows.count,
+            inputTokens: total(inputs),
+            outputTokens: total(outputs),
+            inputMeasuredTurns: inputs.count,
+            outputMeasuredTurns: outputs.count,
+            meanOutputTokensPerSecond: generation.rate,
+            generationRateMeasuredTurns: generation.measuredTurns,
+            meanFirstVisibleTextMs: roundedAverage(firstTexts),
+            firstVisibleTextMeasuredTurns: firstTexts.count
+        )
     }
 
     private static func measured(_ row: TurnUsageRecord) -> TurnUsageRecord? {

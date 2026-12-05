@@ -190,12 +190,56 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
         snap("ios-project-turn-history")
         back(from: "Project Usage")
 
-        tap("clutch-project-member-mcode-same")
-        XCTAssertTrue(app.staticTexts["Preview from mcode"].waitForExistence(timeout: 20))
-        back(from: "Thread mcode")
-        tap("clutch-project-member-muse-same")
-        XCTAssertTrue(app.staticTexts["Preview from muse"].waitForExistence(timeout: 20))
-        back(from: "Thread muse")
+        let permissionMonitor = addUIInterruptionMonitor(withDescription: "Turn Notification Permission") { alert in
+            let title = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "send you notifications")).firstMatch
+            let deny = alert.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Don’t Allow", "Don't Allow")).firstMatch
+            guard title.exists, deny.exists else { return false }
+            deny.tap()
+            return true
+        }
+        defer { removeUIInterruptionMonitor(permissionMonitor) }
+
+        func recordTurn(engine: String) {
+            tap("clutch-project-member-\(engine)-same")
+            XCTAssertTrue(app.staticTexts["Preview from \(engine)"].waitForExistence(timeout: 20))
+            tap("Resume This Thread")
+            let composer = app.descendants(matching: .any)
+                .matching(identifier: "clutch-thread-draft").firstMatch
+            let send = app.buttons["Send Message"]
+            XCTAssertTrue(composer.waitForExistence(timeout: 20))
+            let composerReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: composer)
+            XCTAssertEqual(XCTWaiter.wait(for: [composerReady], timeout: 20), .completed)
+            composer.tap()
+            composer.typeText("Measure this fixture")
+            XCTAssertTrue(send.isEnabled)
+            send.tap()
+            let response = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", "Measured fixture \(engine).")).firstMatch
+            XCTAssertTrue(response.waitForExistence(timeout: 20))
+            XCTAssertTrue(send.waitForExistence(timeout: 20))
+            back(from: "Thread \(engine)")
+            back(from: "Thread \(engine)")
+        }
+        recordTurn(engine: "mcode")
+        recordTurn(engine: "muse")
+        tap("clutch-project-usage")
+        XCTAssertTrue(app.navigationBars["Project Usage"].waitForExistence(timeout: 20))
+
+        func expectModel(provider: String, rate: String) {
+            let row = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@ AND label CONTAINS %@",
+                                      "fixture-model", provider, rate)).firstMatch
+            for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+            if !row.exists {
+                dump("ios-project-model-comparison-tree")
+                XCTFail("Expected throughput for \(provider)")
+            }
+        }
+        expectModel(provider: "fixture-mcode", rate: "40 tok/s")
+        expectModel(provider: "fixture-muse", rate: "25 tok/s")
+        snap("ios-project-model-comparison")
+        back(from: "Project Usage")
+
         tap("clutch-project-member-muse-older")
         XCTAssertTrue(app.staticTexts["Older preview from muse"].waitForExistence(timeout: 20))
     }

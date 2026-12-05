@@ -1505,6 +1505,7 @@ public struct SessionThreadView: View {
             .accessibilityLabel("Attach Image Or File")
             TextField("Message", text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain)
+                .accessibilityIdentifier("clutch-thread-draft")
                 .focused($composerFocused)
                 .onChange(of: composerFocused) { _, focused in
                     if focused && model.isSending { followLatest = false }

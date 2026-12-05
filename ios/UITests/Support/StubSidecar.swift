@@ -248,6 +248,8 @@ final class StubSidecar {
             // The stream is the one connection that stays open for as long
             // as the test needs it, so it is served outside the pool.
             streamFixtureTurn(on: fd)
+        case .projectTurn(let engine):
+            streamProjectTurn(engine: engine, on: fd)
         }
     }
 
@@ -277,6 +279,7 @@ final class StubSidecar {
         case body(status: Int, json: String)
         /// The synthetic turn, written as a server-sent event stream.
         case eventStream
+        case projectTurn(engine: String)
     }
 
     private func reply(for request: String) -> StubReply {
@@ -285,6 +288,9 @@ final class StubSidecar {
         let method = parts.first.map(String.init) ?? "GET"
         let path = parts.count > 1 ? String(parts[1]) : "/"
 
+        if let projectEngine, method == "POST", path.hasPrefix("/clutch/v1/chat") {
+            return .projectTurn(engine: projectEngine)
+        }
         if fixture && method == "POST" && path.hasPrefix("/clutch/v1/chat") {
             return .eventStream
         }
@@ -303,6 +309,12 @@ final class StubSidecar {
             "models":[],"effortLevels":[],"effortConfigId":"thinkingEffort","modelConfigId":"model"}]}
             """
             return StubBody(status: 200, json: engines)
+        }
+        if let projectEngine, method == "POST", path == "/clutch/v1/sessions/load" {
+            let load = """
+            {"sessionId":"stub-chat","remoteSessionId":"same","cwd":"/fixture/\(projectEngine)","history":[]}
+            """
+            return StubBody(status: 200, json: load)
         }
         if let projectEngine, path.hasPrefix("/clutch/v1/sessions") {
             let query = URLComponents(string: path)?.queryItems ?? []
@@ -444,13 +456,26 @@ final class StubSidecar {
     /// closed at that point would take the card with it, and the fixture
     /// would have nothing to capture.  The test releases the turn when it
     /// has looked at the card.
+    private func startEventStream(on fd: Int32) {
+        write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n", to: fd)
+    }
+
+    private func streamProjectTurn(engine: String, on fd: Int32) {
+        startEventStream(on: fd)
+        let rate = engine == "mcode" ? 40 : 25
+        let firstText = engine == "mcode" ? 300 : 650
+        write(event: "start", data: #"{"sessionId":"stub-chat","engine":"\#(engine)"}"#, to: fd)
+        write(event: "message", data: #"{"text":"Measured fixture \#(engine)."}"#, to: fd)
+        write(
+            event: "turn_metrics",
+            data: #"{"elapsedMs":2700,"firstVisibleTextMs":\#(firstText),"toolCount":0,"approvalCount":0,"model":"fixture-model","provider":"fixture-\#(engine)","usageProvenance":"provider_reported_turn","inputTokens":120,"outputTokens":32,"outputTokensPerSecond":\#(rate)}"#,
+            to: fd
+        )
+        write(event: "done", data: #"{"stopReason":"endTurn","sessionId":"stub-chat","remoteSessionId":"same"}"#, to: fd)
+    }
+
     private func streamFixtureTurn(on fd: Int32) {
-        let header = "HTTP/1.1 200 OK\r\n"
-            + "Content-Type: text/event-stream\r\n"
-            + "Cache-Control: no-cache\r\n"
-            + "Connection: close\r\n"
-            + "\r\n"
-        write(header, to: fd)
+        startEventStream(on: fd)
 
         write(event: "start", data: #"{"sessionId":"stub-chat","engine":"mcode"}"#, to: fd)
         write(event: "message", data: #"{"text":"Fixture running. "}"#, to: fd)

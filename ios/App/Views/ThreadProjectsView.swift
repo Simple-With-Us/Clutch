@@ -314,8 +314,39 @@ private struct ProjectUsageView: View {
     @State private var range: ProjectUsageReport.ActivityRange = .all
     @State private var refreshID = UUID()
     @AppStorage(TurnUsageLedger.storageKey) private var ledgerJSON = ""
+    @AppStorage("projectUsageModelOrder") private var modelOrder: ModelOrder = .measuredTurns
 
-    private var historyDays: [TurnUsageDay] {
+    private enum ModelOrder: String, CaseIterable, Identifiable {
+        case measuredTurns
+        case outputRate
+        case firstText
+
+        var id: Self { self }
+
+        var label: String {
+            switch self {
+            case .measuredTurns: "Most Measured Turns"
+            case .outputRate: "Highest Output Rate"
+            case .firstText: "Shortest Time To First Text"
+            }
+        }
+
+        func ordered(_ models: [TurnUsageModel]) -> [TurnUsageModel] {
+            switch self {
+            case .measuredTurns:
+                models
+            case .outputRate:
+                models.sorted { ($0.metrics.meanOutputTokensPerSecond ?? -.infinity) > ($1.metrics.meanOutputTokensPerSecond ?? -.infinity) }
+            case .firstText:
+                models.sorted {
+                    ($0.metrics.meanFirstVisibleTextMs.map(Double.init) ?? .infinity) <
+                        ($1.metrics.meanFirstVisibleTextMs.map(Double.init) ?? .infinity)
+                }
+            }
+        }
+    }
+
+    private var turnHistory: TurnUsageReport {
         let routes = Set(threads.compactMap { thread -> TurnUsageRecord.Route? in
             let id = thread.id
             guard selectedHost == nil || selectedHost == id.hostID,
@@ -323,8 +354,10 @@ private struct ProjectUsageView: View {
             return .init(hostKey: id.hostID.uuidString, engine: id.engineID, sessionId: id.sessionID)
         })
         let now = Date.now
-        let records = TurnUsageLedger.records(preferencesJSON: ledgerJSON).filter { $0.recordedAt <= now }
-        return TurnUsageLedger.dailySummaries(records: records, routes: routes, since: range.cutoff(relativeTo: now))
+        return TurnUsageLedger.report(
+            records: TurnUsageLedger.records(preferencesJSON: ledgerJSON),
+            routes: routes, since: range.cutoff(relativeTo: now), through: now
+        )
     }
 
     private var engines: [String] {
@@ -348,6 +381,7 @@ private struct ProjectUsageView: View {
     }
 
     var body: some View {
+        let history = turnHistory
         List {
             filters
             if let snapshots {
@@ -368,38 +402,20 @@ private struct ProjectUsageView: View {
             } else {
                 ProgressView("Reading Host Usage…")
             }
+            if !history.models.isEmpty {
+                modelComparison(history.models)
+            }
             Section {
-                let days = historyDays
-                if days.isEmpty {
+                if history.days.isEmpty {
                     Text("No Recorded Turns In This Selection")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(days) { day in
+                    ForEach(history.days) { day in
                         VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
                             Text(day.day, format: .dateTime.weekday(.abbreviated).month().day().year())
                                 .font(ClutchFont.captionStrong)
-                            LabeledContent("Measured Turns", value: day.turns.formatted())
-                            if let input = day.inputTokens {
-                                historyMetric("Input Tokens", value: input.formatted(),
-                                              measured: day.inputMeasuredTurns, turns: day.turns)
-                            }
-                            if let output = day.outputTokens {
-                                historyMetric("Output Tokens", value: output.formatted(),
-                                              measured: day.outputMeasuredTurns, turns: day.turns)
-                            }
-                            if let rate = day.meanOutputTokensPerSecond {
-                                historyMetric(
-                                    "Output Rate", value: "\(rate.formatted(.number.precision(.fractionLength(0...1)))) tok/s",
-                                    measured: day.generationRateMeasuredTurns, turns: day.turns
-                                )
-                            }
-                            if let firstText = day.meanFirstVisibleTextMs {
-                                historyMetric(
-                                    "Time To First Text",
-                                    value: "\((Double(firstText) / 1000).formatted(.number.precision(.fractionLength(1)))) s",
-                                    measured: day.firstVisibleTextMeasuredTurns, turns: day.turns
-                                )
-                            }
+                            recordedTotals(day.metrics)
+                            timingMetrics(day.metrics, showUnavailable: false)
                         }
                         .font(ClutchFont.caption)
                         .monospacedDigit()
@@ -479,6 +495,82 @@ private struct ProjectUsageView: View {
                 Text("No Threads Match These Filters")
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func modelComparison(_ models: [TurnUsageModel]) -> some View {
+        let rates = models.compactMap(\.metrics.meanOutputTokensPerSecond)
+        let maxRate = rates.count > 1 ? rates.max() : nil
+        return Section {
+            if models.count > 1 {
+                Picker("Sort Models", selection: $modelOrder) {
+                    ForEach(ModelOrder.allCases) { order in
+                        Text(order.label).tag(order)
+                    }
+                }
+                .pickerStyle(.menu)
+            }
+            ForEach(modelOrder.ordered(models)) { model in
+                VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
+                    Text(model.id.model ?? "Model Unreported").font(ClutchFont.captionStrong)
+                    Text("\(EngineLabels.label(for: model.id.engine)) · \(model.id.provider ?? "Provider Unreported")")
+                        .foregroundStyle(.secondary)
+                    recordedTotals(model.metrics)
+                    timingMetrics(model.metrics, showUnavailable: true)
+                    if let rate = model.metrics.meanOutputTokensPerSecond, let maxRate, maxRate > 0 {
+                        GeometryReader { proxy in
+                            Capsule()
+                                .fill(.tint)
+                                .frame(width: proxy.size.width * CGFloat(rate / maxRate))
+                        }
+                        .frame(height: ClutchSpacing.tight)
+                        .accessibilityHidden(true)
+                    }
+                }
+                .font(ClutchFont.caption)
+                .monospacedDigit()
+                .padding(.vertical, ClutchSpacing.tight)
+                .accessibilityElement(children: .combine)
+            }
+        } header: {
+            Text("Model Comparison")
+                .accessibilityIdentifier("clutch-project-model-comparison")
+        } footer: {
+            Text("Uses the model and provider reported on each measured turn.\u{00A0} Rate uses turns with both an output count and generation timing.")
+        }
+    }
+
+    @ViewBuilder
+    private func recordedTotals(_ metrics: TurnUsageMetrics) -> some View {
+        LabeledContent("Measured Turns", value: metrics.turns.formatted())
+        if let input = metrics.inputTokens {
+            historyMetric("Input Tokens", value: input.formatted(),
+                          measured: metrics.inputMeasuredTurns, turns: metrics.turns)
+        }
+        if let output = metrics.outputTokens {
+            historyMetric("Output Tokens", value: output.formatted(),
+                          measured: metrics.outputMeasuredTurns, turns: metrics.turns)
+        }
+    }
+
+    @ViewBuilder
+    private func timingMetrics(_ metrics: TurnUsageMetrics, showUnavailable: Bool) -> some View {
+        if let rate = metrics.meanOutputTokensPerSecond {
+            historyMetric(
+                "Output Rate", value: "\(rate.formatted(.number.precision(.fractionLength(0...1)))) tok/s",
+                measured: metrics.generationRateMeasuredTurns, turns: metrics.turns
+            )
+        } else if showUnavailable {
+            LabeledContent("Output Rate", value: "Unreported")
+        }
+        if let firstText = metrics.meanFirstVisibleTextMs {
+            historyMetric(
+                "Time To First Text",
+                value: "\((Double(firstText) / 1000).formatted(.number.precision(.fractionLength(1)))) s",
+                measured: metrics.firstVisibleTextMeasuredTurns, turns: metrics.turns
+            )
+        } else if showUnavailable {
+            LabeledContent("Time To First Text", value: "Unreported")
         }
     }
 
