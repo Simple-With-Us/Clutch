@@ -358,6 +358,7 @@ final class SessionThreadModel {
         var didFinish = false
         sendTask = Task {
             var pendingTurnMetrics: AcpTurnMetrics?
+            var definitelyRejected = false
             do {
                 for try await event in streamTurn(client, prompt) {
                     guard !Task.isCancelled else { return }
@@ -366,7 +367,6 @@ final class SessionThreadModel {
                         supportsSteering = steering
                     case .started(let id, _):
                         chatId = id
-                        acceptQueuedTurn(userBubble)
                     case .message(let text):
                         acceptQueuedTurn(userBubble)
                         thoughtLine = nil
@@ -375,6 +375,7 @@ final class SessionThreadModel {
                     case .thought(let text):
                         thoughtLine = text
                     case .tool(let call):
+                        acceptQueuedTurn(userBubble)
                         upsertTool(
                             id: call.id,
                             name: call.name,
@@ -384,6 +385,7 @@ final class SessionThreadModel {
                             output: call.output
                         )
                     case .permission(let request):
+                        acceptQueuedTurn(userBubble)
                         // The engine is blocked on this request until the
                         // answer goes back, so it is held on screen, put in
                         // the home list's "Needs You" section, and the owner
@@ -416,8 +418,8 @@ final class SessionThreadModel {
                     case .plan(let entries):
                         plan = entries
                     case .done(let stopReason, _, let remote):
-                        acceptQueuedTurn(userBubble)
                         if stopReason != "cancelled" {
+                            acceptQueuedTurn(userBubble)
                             committedMessageIDs.insert(promptId)
                             if !reply.isEmpty { committedMessageIDs.insert(replyId) }
                         }
@@ -487,6 +489,10 @@ final class SessionThreadModel {
                 // so the surface says nothing about it.
                 guard !Task.isCancelled else { return }
                 didFinish = false
+                switch error as? ChatClientError {
+                case .badHost, .missingToken, .http(409): definitelyRejected = true
+                default: break
+                }
                 sendError = error.localizedDescription
                 ErrorReporting.turnTransportFailed(engine: engine, error: error)
                 TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
@@ -497,6 +503,9 @@ final class SessionThreadModel {
             thoughtLine = nil
             clearActiveRun()
             isSending = false
+            if submittingQueuedTurn != nil && !definitelyRejected {
+                warnAboutUnconfirmedSubmission()
+            }
             submittingQueuedTurn = nil
             if didFinish {
                 if !queuePaused { sendNextQueuedTurn() }
@@ -595,11 +604,16 @@ final class SessionThreadModel {
 
     private func acceptQueuedTurn(_ prompt: ThreadBubbleItem) {
         guard let id = submittingQueuedTurn else { return }
-        // Keep the snapshot until the bridge accepts it. A rejected request
-        // or a stream that never acknowledges it stays available for review.
+        // The bridge announces its chat ID before applying the model and
+        // effort. Keep the draft until it reports execution or completion.
         submittingQueuedTurn = nil
         removeQueuedTurn(id)
         bubbles.append(prompt)
+    }
+
+    private func warnAboutUnconfirmedSubmission() {
+        let warning = "Check the thread before sending this queued message again."
+        sendError = sendError.map { $0 + "\n" + warning } ?? warning
     }
 
     /// Injects the draft into the running turn when the sidecar allows it.
@@ -709,6 +723,7 @@ final class SessionThreadModel {
         // with it rather than sitting there inviting an answer that lands
         // nowhere.
         pendingPermissions.clearAll()
+        if submittingQueuedTurn != nil { warnAboutUnconfirmedSubmission() }
         submittingQueuedTurn = nil
         queuePaused = !queuedTurns.isEmpty
         supportsSteering = false

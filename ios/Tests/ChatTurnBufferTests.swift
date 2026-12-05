@@ -170,7 +170,27 @@ final class ChatTurnBufferTests: XCTestCase {
         fixture.requests[2].events.finish(throwing: ChatClientError.http(409))
         try await fixture.waitUntil { !model.isSending }
         XCTAssertTrue(model.queuePaused)
+
+        model.sendNextQueuedTurn()
+        try await fixture.waitForRequests(4)
+        model.draft = "Keep this newer draft"
+        let newerImage = ChatAttachment(mimeType: "image/png", data: "bmV3ZXI=", name: "newer.png")
+        model.attachments = [newerImage]
+        fixture.requests[3].events.yield(.started(sessionId: "fixture-chat", engine: "mcode"))
+        fixture.requests[3].events.yield(.failed("The requested model is unavailable."))
+        fixture.requests[3].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+        XCTAssertTrue(model.queuePaused)
+        XCTAssertEqual(fixture.requests.count, 4)
+        XCTAssertEqual(model.draft, "Keep this newer draft")
+        XCTAssertEqual(model.attachments, [newerImage])
+        XCTAssertFalse(model.bubbles.contains { $0.text == "Queued with an image" })
+        XCTAssertTrue(model.sendError?.contains("Check the thread") == true)
+
         let queued = try XCTUnwrap(model.queuedTurns.first)
+        XCTAssertFalse(model.editQueuedTurn(queued.id))
+        model.draft = ""
+        model.attachments = []
         XCTAssertTrue(model.editQueuedTurn(queued.id))
         XCTAssertEqual(model.draft, "Queued with an image")
         XCTAssertEqual(model.attachments, [image])
