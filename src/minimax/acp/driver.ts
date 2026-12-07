@@ -75,6 +75,7 @@ export function minimaxEffortLevelsForModel(modelId: string): readonly EffortLev
  *  M3 selection rewrites onto M3.1-Flash, whose row above answers for it. */
 export const MINIMAX_PER_MODEL_IMAGES: Readonly<Record<string, boolean>> = {
   "MiniMax-M3.1-Flash": true,
+  "MiniMax-M4": false,
   "MiniMax-M2.7-highspeed": false,
   "MiniMax-M2.7": false,
 };
@@ -92,6 +93,7 @@ export const STATIC_MINIMAX_MODELS: ModelCatalog = {
       id: "MiniMax-M4",
       label: "MiniMax-M4",
       contextWindow: 1_000_000,
+      images: false,
     },
     {
       id: "MiniMax-M2.7-highspeed",
