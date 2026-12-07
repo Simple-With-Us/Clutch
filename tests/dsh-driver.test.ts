@@ -86,6 +86,7 @@ describe("dshSupport", () => {
       "DeepSeek-V4.1-Flash",
       "DeepSeek-V4.1-Pro",
       "MiniMax-M3.1-Flash",
+      "MiniMax-M4",
       "MiniMax-M2.7-highspeed",
     ]);
     expect(DSH_MINIMUM_ACP_VERSION).toBe("0.1.5-rc.1");
@@ -138,6 +139,7 @@ describe("per-model effort levels", () => {
     // on both routes and is the one row that ships per-model effort.
     expect(DSH_PER_MODEL_EFFORT_LEVELS).toEqual({
       "MiniMax-M3.1-Flash": ["low", "medium", "high", "xhigh", "max"],
+      "MiniMax-M4": ["low", "medium", "high", "xhigh", "max"],
     });
     expect(dshSupport.perModelEffortLevels).toBe(DSH_PER_MODEL_EFFORT_LEVELS);
   });
