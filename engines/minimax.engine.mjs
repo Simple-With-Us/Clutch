@@ -49,6 +49,7 @@ const EFFORT_LEVELS = ["none"];
  *  reaches this lookup (src/shared/retired-model-ids.ts). */
 const PER_MODEL_EFFORT_LEVELS = {
   "MiniMax-M3.1-Flash": ["low", "medium", "high", "xhigh", "max"],
+  "MiniMax-M4": ["low", "medium", "high", "xhigh", "max"],
 };
 
 /** Per-model image support.  These are provider facts, not preferences: the
@@ -65,6 +66,7 @@ const PER_MODEL_EFFORT_LEVELS = {
  *  M3 selection rewrites onto M3.1-Flash, whose row above answers for it. */
 const PER_MODEL_IMAGES = {
   "MiniMax-M3.1-Flash": true,
+  "MiniMax-M4": false,
   "MiniMax-M2.7-highspeed": false,
   "MiniMax-M2.7": false,
 };
@@ -77,6 +79,12 @@ const MODELS = {
       label: "MiniMax M3.1 Flash",
       contextWindow: 1_000_000,
       images: true,
+    },
+    {
+      id: "MiniMax-M4",
+      label: "MiniMax-M4",
+      contextWindow: 1_000_000,
+      images: false,
     },
     {
       id: "MiniMax-M2.7-highspeed",

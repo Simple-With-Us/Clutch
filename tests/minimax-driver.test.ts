@@ -46,6 +46,7 @@ describe("minimaxSupport", () => {
     expect(STATIC_MINIMAX_MODELS.default).toBe("MiniMax-M3.1-Flash");
     expect(STATIC_MINIMAX_MODELS.options.map((option) => option.id)).toEqual([
       "MiniMax-M3.1-Flash",
+      "MiniMax-M4",
       "MiniMax-M2.7-highspeed",
       "MiniMax-M2.7",
     ]);
@@ -134,6 +135,7 @@ describe("minimaxEffortLevelsForModel", () => {
   it("declares the per-model map on minimaxSupport", () => {
     expect(minimaxSupport.perModelEffortLevels).toEqual({
       "MiniMax-M3.1-Flash": ["low", "medium", "high", "xhigh", "max"],
+      "MiniMax-M4": ["low", "medium", "high", "xhigh", "max"],
     });
   });
 });
