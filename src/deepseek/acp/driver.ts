@@ -321,7 +321,7 @@ export const STATIC_DSH_MODELS: ModelCatalog = {
     { id: "DeepSeek-V4.1-Flash", label: "DeepSeek-V4.1-Flash", images: true },
     { id: "DeepSeek-V4.1-Pro", label: "DeepSeek-V4.1-Pro", images: false },
     { id: "MiniMax-M3.1-Flash", label: "MiniMax-M3.1-Flash", contextWindow: 1_000_000, images: true },
-    { id: "MiniMax-M4", label: "MiniMax-M4", contextWindow: 1_000_000 },
+    { id: "MiniMax-M4", label: "MiniMax-M4", contextWindow: 1_000_000, images: false },
     { id: "MiniMax-M2.7-highspeed", label: "MiniMax-M2.7-highspeed", contextWindow: 204_800, images: false },
   ],
 };
@@ -349,6 +349,7 @@ export const DSH_PER_MODEL_IMAGES: Readonly<Record<string, boolean>> = {
   "DeepSeek-V4.1-Flash": true,
   "DeepSeek-V4.1-Pro": false,
   "MiniMax-M3.1-Flash": true,
+  "MiniMax-M4": false,
   "MiniMax-M2.7-highspeed": false,
 };
 
