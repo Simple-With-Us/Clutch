@@ -68,6 +68,7 @@ describe("the shipped MiniMax plugin", () => {
     expect(support.effortLevels).toEqual(["none"]);
     expect(support.perModelEffortLevels).toEqual({
       "MiniMax-M3.1-Flash": ["low", "medium", "high", "xhigh", "max"],
+      "MiniMax-M4": ["low", "medium", "high", "xhigh", "max"],
     });
   });
 
