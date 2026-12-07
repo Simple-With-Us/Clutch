@@ -66,6 +66,7 @@ const PER_MODEL_EFFORT_LEVELS = {
  *  M3 selection rewrites onto M3.1-Flash, whose row above answers for it. */
 const PER_MODEL_IMAGES = {
   "MiniMax-M3.1-Flash": true,
+  "MiniMax-M4": false,
   "MiniMax-M2.7-highspeed": false,
   "MiniMax-M2.7": false,
 };
@@ -83,6 +84,7 @@ const MODELS = {
       id: "MiniMax-M4",
       label: "MiniMax-M4",
       contextWindow: 1_000_000,
+      images: false,
     },
     {
       id: "MiniMax-M2.7-highspeed",
