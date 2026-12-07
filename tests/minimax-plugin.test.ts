@@ -58,6 +58,7 @@ describe("the shipped MiniMax plugin", () => {
     expect(support.images).toBe(true);
     expect(support.perModelImages).toEqual({
       "MiniMax-M3.1-Flash": true,
+      "MiniMax-M4": false,
       "MiniMax-M2.7-highspeed": false,
       "MiniMax-M2.7": false,
     });
