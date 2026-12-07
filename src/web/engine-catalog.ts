@@ -246,6 +246,7 @@ const DSH_MODELS: Record<string, EngineModel[]> = {
   ],
   minimax: [
     { id: "MiniMax-M3.1-Flash", label: "MiniMax-M3.1-Flash", value: "MiniMax-M3.1-Flash" },
+    { id: "MiniMax-M4", label: "MiniMax-M4", value: "MiniMax-M4" },
   ],
 };
 
