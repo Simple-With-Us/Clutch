@@ -529,6 +529,7 @@ public struct ChatView: View {
         ],
         "minimax": [
             EngineModel(id: "MiniMax-M3.1-Flash", label: "MiniMax-M3.1-Flash", value: "MiniMax-M3.1-Flash"),
+            EngineModel(id: "MiniMax-M4", label: "MiniMax-M4", value: "MiniMax-M4"),
         ],
     ]
 
