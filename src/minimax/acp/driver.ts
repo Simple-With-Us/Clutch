@@ -43,6 +43,7 @@ const MINIMAX_EFFORT_LEVELS = ["none"] as const satisfies readonly EffortLevel[]
  */
 const MINIMAX_PER_MODEL_EFFORT_LEVELS = {
   "MiniMax-M3.1-Flash": ["low", "medium", "high", "xhigh", "max"],
+  "MiniMax-M4": ["low", "medium", "high", "xhigh", "max"],
 } as const satisfies Readonly<Record<string, readonly EffortLevel[]>>;
 
 export function minimaxSpawnArgs(): string[] {
@@ -86,6 +87,11 @@ export const STATIC_MINIMAX_MODELS: ModelCatalog = {
       label: "MiniMax M3.1 Flash",
       contextWindow: 1_000_000,
       images: true,
+    },
+    {
+      id: "MiniMax-M4",
+      label: "MiniMax-M4",
+      contextWindow: 1_000_000,
     },
     {
       id: "MiniMax-M2.7-highspeed",
