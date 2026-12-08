@@ -11,6 +11,8 @@
  *        permission request the engine is waiting on
  *   GET  /clutch/v1/thread?uid=<deviceUid>&limit=<n> → agent thread bubbles
  *   GET  /clutch/v1/health  liveness, engines, and MiniMax Code availability
+ *   GET  /clutch/v1/activity → the host's activity state:  the waiting
+ *        and running counts, up to three threads, and when it was written
  *   GET  /clutch/v1/sessions?engine=<engine> → that engine's threads
  *   POST /clutch/v1/sessions/load          → replay one thread of any engine
  *
@@ -59,6 +61,7 @@ import { isTrustedHostHeader, tailnetDnsName, trustedAuthoritySet } from "./pair
 import { readTailnetStatus } from "./tailnet-status.ts";
 import { handleQuotasRequest } from "./quotas-route.ts";
 import { handleInfisicalSettingsRequest } from "./infisical-route.ts";
+import { handleActivityStateRequest } from "./activity-state-route.ts";
 import {
   ActivityPushRelay,
   ActivityTokenStore,
@@ -3651,6 +3654,10 @@ async function main(): Promise<void> {
     if (await handleQuotasRequest(req, res, url.pathname, token)) return;
     if (await handleInfisicalSettingsRequest(req, res, url.pathname, { settings })) return;
     if (await handleActivityTokensRequest(req, res, url.pathname, token, activityPush)) return;
+    // The host's own activity state, for a phone that is running:  the
+    // same shape the Live Activity's pushed content-state carries, read
+    // from the host's own knowledge and not from the push relay.
+    if (await handleActivityStateRequest(req, res, url.pathname, token, () => activitySnapshot())) return;
 
     if (req.method === "GET" && url.pathname === "/clutch/v1/sessions") {
       const requestedEngine = url.searchParams.get("engine");

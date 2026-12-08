@@ -20,6 +20,62 @@ import WidgetKit
 /// A phone that has put the app in the background stops updating it, and
 /// that is what the host push relay is for:  it is the last piece of the
 /// programme, not the first, and the activity is worth having without it.
+/// Whether the host's answer may still be shown.
+///
+/// A failed request leaves the answer as it was, so the answer has to age
+/// out on its own:  an answer that is older than it may be no longer says
+/// what the host is doing, and the phone's own view is shown instead.
+enum ClutchActivityHostAnswer {
+    /// How long an answer stays usable.
+    static let maxAge: TimeInterval = 30
+
+    /// Whether the answer received at that moment may be shown now.
+    ///
+    /// The age of the answer is what decides:  an answer from before a
+    /// failed request is the one that has to go.
+    static func isUsable(receivedAt: Date?, now: Date) -> Bool {
+        guard let receivedAt else { return false }
+        let age = now.timeIntervalSince(receivedAt)
+        return age >= 0 && age < maxAge
+    }
+
+    /// Whether an answer for one host may be shown while another is picked.
+    ///
+    /// The answer belongs to the host it came from, so an answer for a
+    /// host the owner has left is dropped rather than published for the
+    /// host that is picked now.
+    static func matches(activeHostID: UUID?, answeredHostID: UUID) -> Bool {
+        guard let activeHostID else { return false }
+        return activeHostID == answeredHostID
+    }
+}
+
+/// When the phone asks the host.
+///
+/// The poll carries the host's truth to a running app:  a turn that starts
+/// on the Mac changes nothing on this phone, so the phone has to ask.  A
+/// phone that is not in the foreground does not poll:  the relay is the
+/// path that reaches a phone that is not running.
+enum ClutchActivityPoll {
+    /// The interval between two polls while the app is in the foreground.
+    ///
+    /// A foreground poll is a courtesy to the host, not a live feed:  the
+    /// island is refreshed a few times a minute, the request guard holds
+    /// the requests apart whatever else moved, and the answer ages out on
+    /// its own.
+    static let interval: TimeInterval = 15
+
+    /// Whether a poll is due.
+    ///
+    /// A phone in the background never polls, and a poll that is not due
+    /// yet is not one.
+    static func isDue(isForeground: Bool, lastPollAt: Date?, now: Date, interval: TimeInterval) -> Bool {
+        guard isForeground else { return false }
+        guard let lastPollAt else { return true }
+        return now.timeIntervalSince(lastPollAt) >= interval
+    }
+}
+
 @MainActor
 public final class ClutchActivityController {
     public static let shared = ClutchActivityController()
@@ -36,6 +92,38 @@ public final class ClutchActivityController {
     private var isRequesting = false
     /// Whether the watch is already running.
     private var isWatching = false
+    /// The host's own answer about the work, when it has answered.
+    ///
+    /// The phone's local store knows only about the turns this device
+    /// observed, so a turn that started on the Mac — or in another app —
+    /// was invisible to the island.  The host knows, and its answer is
+    /// what the island shows while the app runs.
+    private var hostState: ClutchActivityAttributes.ContentState?
+    /// The host the answer came from.
+    ///
+    /// The store holds every host this device talks to, and another
+    /// host's work is not this host's business, so an answer from one host
+    /// is not shown while another one is picked.
+    private var hostStateHostID: UUID?
+    /// Whether a request for the host's answer is in flight.
+    private var isFetchingHostState = false
+    /// When the last request for the host's answer went out.
+    private var lastHostFetchAt: Date?
+    /// When the host's answer arrived.
+    ///
+    /// The answer ages:  a request that fails leaves it as it was, and an
+    /// answer that is older than it may be no longer says what the host is
+    /// doing.
+    private var hostStateReceivedAt: Date?
+    /// Whether the app is in the foreground.
+    ///
+    /// A phone that is not running is the relay's job, so the poll stops
+    /// when the app goes to the background.
+    private var isForeground = false
+    /// When the last poll ran.
+    private var lastPollAt: Date?
+    /// The task that polls the host while the app is in the foreground.
+    private var pollTask: Task<Void, Never>?
     /// The task that watches the activity's push tokens.
     private var pushTokenTask: Task<Void, Never>?
     /// The session this app run calls itself.
@@ -43,6 +131,15 @@ public final class ClutchActivityController {
     /// The host keeps the registration under it, so a later launch can tell
     /// its own registration from one an earlier launch left behind.
     private let sessionId = UUID().uuidString
+
+    /// The shortest interval between two requests for the host's answer.
+    ///
+    /// A turn reports itself many times a second, and every report would
+    /// otherwise be a request:  the island does not need a fresh answer
+    /// that often, and the host should not be asked at the rate a turn
+    /// talks.
+    private static let hostFetchInterval: TimeInterval = 2
+
 
     /// The keychain account one activity's push token sits under.
     ///
@@ -99,25 +196,140 @@ public final class ClutchActivityController {
     /// the activity is updated with the state it already carries, and the
     /// widget is only asked to reload when the counts moved.
     public func refresh() {
-        let snapshot = currentSnapshot()
-        let state = currentState()
-        write(snapshot)
+        // An answer from another host is not this host's business.
+        if hostStateHostID != HostStore.shared.activeHost?.id { hostState = nil }
+        let state = shownState()
+        write(ClutchApprovalSnapshot(waitingCount: state.waitingCount, runningCount: state.runningCount))
         publish(state)
+        fetchHostState()
     }
 
-    /// The counts the Lock Screen accessory shows.
+    /// The state the island shows, and the counts the Lock Screen
+    /// accessory shows with it.
+    ///
+    /// The host's answer wins when there is a usable one:  the phone's own
+    /// store knows only about the turns this device observed, so a turn
+    /// that started on the Mac is in the host's answer and not in the
+    /// store.  Without a usable answer the store's own view is shown, so a
+    /// host that cannot be reached never takes the island down with it.
+    ///
+    /// An answer ages out:  a request that failed leaves the answer as it
+    /// was, and an answer that is too old no longer says what the host is
+    /// doing.
     ///
     /// The count belongs to the host the app is looking at:  the activity
     /// store holds every host this device talks to, and another host's
-    /// approval is not this host's business.  With no host picked there is
-    /// nothing to scope to, so every host's work is counted.
+    /// approval is not this host's business.  A thread that is waiting on
+    /// the owner is not also running:  the engine is blocked, and counting
+    /// it twice would say there is more work than there is.
+    private func shownState() -> ClutchActivityAttributes.ContentState {
+        if let hostState,
+           hostStateHostID == HostStore.shared.activeHost?.id,
+           ClutchActivityHostAnswer.isUsable(receivedAt: hostStateReceivedAt, now: Date()) {
+            return hostState
+        }
+        return currentState()
+    }
+
+    /// Asks the host what the engines are doing.
     ///
-    /// A thread that is waiting on the owner is not also running:  the
-    /// engine is blocked, and counting it twice would say there is more
-    /// work than there is.
-    private func currentSnapshot() -> ClutchApprovalSnapshot {
-        let (waiting, running) = currentWork()
-        return ClutchApprovalSnapshot(waitingCount: waiting.count, runningCount: running.count)
+    /// The answer is the host's own truth, so a turn that started on the
+    /// Mac shows on the island while the app runs.  A host that cannot be
+    /// reached leaves the state the phone already has alone:  one failed
+    /// request is not a statement that nothing is running.
+    ///
+    /// The request rides the controller's own refresh cadence — the app
+    /// starting, the app coming forward, and the local store moving — and
+    /// the interval keeps a turn that reports itself many times a second
+    /// from becoming a request per report.
+    private func fetchHostState() {
+        guard !isFetchingHostState else { return }
+        guard let host = HostStore.shared.activeHost, host.chatToken?.isEmpty == false else { return }
+        let now = Date()
+        if let last = lastHostFetchAt, now.timeIntervalSince(last) < Self.hostFetchInterval { return }
+        isFetchingHostState = true
+        lastHostFetchAt = now
+        Task { @MainActor in
+            defer { self.isFetchingHostState = false }
+            let state: ClutchActivityAttributes.ContentState
+            do {
+                state = try await ActivityStateClient.state(host: host)
+            } catch {
+                // The failure is named, not hidden:  a body the host
+                // changed and a credential the host refused are different
+                // problems, and neither of them shows in the island.
+                ClutchLog.host.error("activity state fetch failed: \(ActivityStateClient.failureReason(error))")
+                return
+            }
+            // Another host may have been picked while the request was
+            // in flight, and another host's approval is not this host's
+            // business:  the answer is dropped rather than published
+            // for a host the owner has left.
+            guard ClutchActivityHostAnswer.matches(
+                activeHostID: HostStore.shared.activeHost?.id,
+                answeredHostID: host.id
+            ) else { return }
+            self.hostState = state
+            self.hostStateReceivedAt = Date()
+            self.hostStateHostID = host.id
+            self.write(ClutchApprovalSnapshot(waitingCount: state.waitingCount, runningCount: state.runningCount))
+            self.publish(state)
+        }
+    }
+
+    /// Tells the controller whether the app is in the foreground.
+    ///
+    /// The poll follows the app's own foreground:  a phone that is not
+    /// running does not poll, because the relay is the path that reaches a
+    /// phone that is not running.
+    public func setForeground(_ foreground: Bool) {
+        guard foreground != isForeground else { return }
+        isForeground = foreground
+        if foreground {
+            startPolling()
+            refresh()
+        } else {
+            stopPolling()
+        }
+    }
+
+    /// Starts the foreground poll.
+    ///
+    /// The poll is what carries the host's truth to a running app:  a turn
+    /// that starts on the Mac changes nothing on this phone, so the phone
+    /// has to ask the host what the host knows.
+    private func startPolling() {
+        guard pollTask == nil else { return }
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(ClutchActivityPoll.interval))
+                guard !Task.isCancelled, let self else { return }
+                self.poll()
+            }
+        }
+    }
+
+    /// Stops the foreground poll.
+    private func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+    }
+
+    /// One poll of the host.
+    ///
+    /// The cadence is the foreground's own:  a phone that is not in the
+    /// foreground does not ask at all, and the request guard holds the
+    /// requests apart whatever else moved.
+    private func poll() {
+        let now = Date()
+        guard ClutchActivityPoll.isDue(
+            isForeground: isForeground,
+            lastPollAt: lastPollAt,
+            now: now,
+            interval: ClutchActivityPoll.interval
+        ) else { return }
+        lastPollAt = now
+        refresh()
     }
 
     /// The state the Live Activity shows.

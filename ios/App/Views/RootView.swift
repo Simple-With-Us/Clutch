@@ -90,6 +90,9 @@ struct RootView: View {
                         // Keep the shared selection state valid even though
                         // nothing reads it on this platform.
                         selectedTab = HostTabs.clamp(selectedTab, for: host)
+                        // The island follows the app's own foreground:  a
+                        // phone that is not running is the relay's job.
+                        ClutchActivityController.shared.setForeground(scenePhase == .active)
                     }
                     .task(id: WorkspaceHostIdentity(host)) {
                         await store.refreshStatuses()
@@ -98,6 +101,10 @@ struct RootView: View {
                         await checkGate(host)
                     }
                     .onChange(of: scenePhase) { _, phase in
+                        // The poll follows the app's foreground, so the
+                        // phone asks the host while it is running and
+                        // leaves the suspended phone to the relay.
+                        ClutchActivityController.shared.setForeground(phase == .active)
                         guard phase == .active else { return }
                         Task {
                             async let statuses: Void = store.refreshStatuses()
