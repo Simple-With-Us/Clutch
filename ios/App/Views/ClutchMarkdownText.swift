@@ -151,6 +151,7 @@ public struct ClutchCodeBlock: View {
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .accessibilityLabel(copied ? "Copied" : "Copy Code")
                 .help(copied ? "Copied" : "Copy Code")
             }
@@ -169,6 +170,7 @@ public struct ClutchCodeBlock: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .accessibilityLabel(showsAll ? "Show Less" : "Show All")
             }
         }

@@ -1564,6 +1564,7 @@ public struct SessionThreadView: View {
                     .foregroundStyle(dictation.isRecording ? ClutchColor.danger : Color.secondary)
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .disabled(!composerEnabled)
             .clutchTapTarget()
             .accessibilityLabel(dictation.isRecording ? "Stop Dictation" : "Dictate")
@@ -1886,6 +1887,7 @@ public struct SessionThreadView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .clutchFocusRing()
                         .accessibilityLabel("Remove \(attachment.displayName)")
                     }
                     .padding(.horizontal, 8)

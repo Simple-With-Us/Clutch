@@ -58,6 +58,7 @@ struct ApprovalsView: View {
                                 .frame(minHeight: 44)
                             }
                             .buttonStyle(.plain)
+                            .clutchFocusRing()
                             .accessibilityLabel("Approval wanted by \(approval.title)")
                         }
                     }
@@ -80,6 +81,7 @@ struct ApprovalsView: View {
                                 .frame(minHeight: 44)
                             }
                             .buttonStyle(.plain)
+                            .clutchFocusRing()
                             .accessibilityLabel("Running: \(run.title)")
                         }
                     }

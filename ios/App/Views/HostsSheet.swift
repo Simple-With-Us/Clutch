@@ -37,6 +37,7 @@ struct HostsSheet: View {
                         .accessibilityValue(host.status.label)
                         .accessibilityAddTraits(isActive ? .isSelected : [])
                         .buttonStyle(.plain)
+                        .clutchFocusRing()
                         #if os(macOS)
                         .contextMenu {
                             Button(role: .destructive) {

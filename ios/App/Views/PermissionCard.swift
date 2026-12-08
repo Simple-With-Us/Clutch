@@ -119,6 +119,7 @@ struct PermissionCard: View {
                         Button("Show All Evidence") { showsAllEvidence = true }
                             .font(ClutchFont.microStrong)
                             .buttonStyle(.plain)
+                            .clutchFocusRing()
                             .foregroundStyle(ClutchColor.accent)
                             .accessibilityIdentifier("permission-evidence-show-all")
                     } else {
@@ -127,6 +128,7 @@ struct PermissionCard: View {
                             Button("Show Less Evidence") { showsAllEvidence = false }
                                 .font(ClutchFont.microStrong)
                                 .buttonStyle(.plain)
+                                .clutchFocusRing()
                                 .foregroundStyle(ClutchColor.accent)
                         }
                     }
