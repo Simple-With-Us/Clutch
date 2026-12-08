@@ -19,7 +19,7 @@ To eliminate these issues, all Mac apps in our fleet follow three dedicated trac
 | App Category | Primary Update Channel | Mechanism | Benefits |
 |---|---|---|---|
 | **App Store / TestFlight Apps** (the Clutch iOS app, bundle `codes.clutch.ios`) | macOS TestFlight | Apple App Store Connect & TestFlight macOS | Zero updater framework, automatic silent background downloads, zero signature errors, preserves all TCC permissions. |
-| **Standalone macOS Apps** (`Clutch.app`, bundle `codes.clutch.macos`) | In-App Seamless Updater | `ClutchAppUpdater` + `update-mac-app.sh` | Non-intrusive background check, `Check for Updates...` menu item, semantic version comparison against GitHub API, atomic re-signing. |
+| **Standalone macOS Apps** (`Clutch.app`, bundle `codes.clutch.macos`) | Unattended release fetch | `fetch-ci-mac-app.sh` + `update-mac-app.sh` | The CI-built app is installed from the matching GitHub release, with a local rebuild as the fallback; the native app carries no in-app updater. |
 | **Mac always-on engine** (`~/apps/clutch-runtime`, pm2 `clutch-web`) | Unattended LaunchAgent | `com.jay.clutch-auto-update` + `auto-update-mac.sh` | Fast-forwards `origin/main` every 5 minutes, syncs profiles and presets, smoke-tests the engine, restarts the web, and rolls a broken commit back.  See § 4. |
 
 ---
@@ -35,27 +35,33 @@ For SwiftUI apps such as the Clutch iOS app:
 
 ---
 
-## 3. Track B: Seamless In-App Updater for Standalone Mac Apps
+## 3. Track B: Updating the Standalone Mac App
 
-For standalone AppKit dock apps (`Clutch.app` compiled from `ClutchWindow.swift`):
+The standalone `Clutch.app` is the native `Clutch macOS` Xcode target, built by
+`scripts/build-mac-app.sh` and installed by `scripts/install-dock-app.sh`.  It
+carries no in-app updater: there is no `Check for Updates...` menu item and no
+background check against the GitHub Releases API.  Two scripts do the work.
 
-1. **Application Menu Integration:**
-   - Adds standard macOS menu item `Check for Updates...` (`Cmd+U`) in the main application menu under `About Clutch`.
-2. **Unobtrusive Background Checking:**
-   - 3 seconds after launch, an asynchronous background request queries GitHub Releases (`https://api.github.com/repos/Simple-With-Us/Clutch/releases/latest`).
-   - If an update is detected, the menu item silently updates to `Check for Updates... (vX.Y Available)`.  It does not throw modal popups mid-work.
-3. **Interactive Update Check:**
-   - When clicked:
-     - If up to date: Displays standard native sheet confirming the current version and build.
-     - If an update is available: Displays release notes and offers `Update & Relaunch`, `View Release Notes`, or `Later`.
-4. **Atomic Re-Signing & TCC Preservation:**
-   - Triggers `scripts/update-mac-app.sh`, which fast-forwards the standalone runtime clone (`git pull --ff-only` in `~/apps/clutch-runtime`), runs `npm ci`, rebuilds the bundle, re-signs with `Developer ID Application: Jay Wedgeworth, LLC (CC8UTF7ATG)` (or ad-hoc `codesign -s -`), and relaunches the app cleanly.
+1. **Release fetch (preferred):**
+   - `scripts/fetch-ci-mac-app.sh <commit>` downloads the CI-built `Clutch.app`
+     from the matching GitHub release, verifies the sha256 in
+     `clutch-mac-build.json`, and installs it over the existing bundle.
+2. **Local rebuild (fallback):**
+   - `scripts/update-mac-app.sh` fast-forwards the standalone runtime clone
+     (`git pull --ff-only` in `~/apps/clutch-runtime`), reinstalls its
+     dependencies, rebuilds the bundle through `install-dock-app.sh`, and
+     re-signs it with the identity in `CLUTCH_MAC_CODESIGN_IDENTITY` (or
+     ad-hoc `codesign -s -`).
+3. **Unattended driver:**
+   - The `com.jay.clutch-auto-update` LaunchAgent runs the release fetch, and
+     the local rebuild when no CI build matches; see section 4.
+
 
 ---
 
 ## 4. Unattended Auto-Update (the macOS always-on deployment)
 
-Track B asks the owner to click.  The Mac deployment also updates itself with no prompt:
+Track B is a pair of scripts, not a menu click.  The Mac deployment also updates itself with no prompt:
 LaunchAgent `com.jay.clutch-auto-update` runs `~/apps/clutch-auto-update.sh` every 300 seconds
 and at load, and that script keeps `~/apps/clutch-runtime` on `origin/main`.
 
@@ -75,8 +81,10 @@ Each run, in order:
    advance skips the restart and logs `NO-RESTART`.
 8. Install `~/Applications/Clutch.app` from the CI GitHub release `mac-<commit>` when
    `scripts/fetch-ci-mac-app.sh` finds a matching zip and sha256 manifest; otherwise
-   rebuild locally with `scripts/install-dock-app.sh` when `src/web/dock-app/`,
-   `assets/clutch-icon-1024.png`, or `install-dock-app.sh` moved.
+   rebuild locally with `scripts/install-dock-app.sh` when a path in the
+   `DOCK_RE` filter of `scripts/auto-update-mac.sh` moved: the `ios/` sources
+   and assets the `Clutch macOS` target is built from, or one of the build
+   scripts.
 
 A failure after the fast-forward rolls the checkout back to the previous commit, re-syncs,
 restarts the web if it had already been restarted, and remembers the bad sha.  A broken `main`

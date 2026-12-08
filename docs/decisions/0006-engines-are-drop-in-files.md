@@ -4,6 +4,8 @@
 **Status:** Accepted
 **Author:** [CLUTCH]
 
+> **Later note (2026-12-08):** The dock-app shell this decision described (`src/web/dock-app/ClutchWindow.swift`) was dead code and has been deleted.  The shell that injected JavaScript into the upstream page is gone, so the web picker is upstream's alone, and Clutch's own pickers are native Swift reading the host's engine catalog over `GET /clutch/v1/engines`.  The rest of the decision stands.
+
 ## Context
 
 Adding an engine to Clutch was a code change in five loosely-coupled places,
@@ -73,9 +75,10 @@ interchangeable at the consumer.
 
 Recorded so the next reader does not expect it:
 
-- The web model picker is upstream dsh's bundle inside a `WKWebView`, decorated
-  by injected JavaScript in `ClutchWindow.swift`.  A plugin does not appear
-  there.
+- The web model picker was upstream dsh's bundle inside a `WKWebView`,
+  decorated by injected JavaScript in the retired dock-app shell.  A plugin did
+  not appear there.  See the later note above:  that shell is gone, and the
+  picker is native Swift now.
 - The iOS app's model buttons and its UI test are hardcoded.
 - A dsh-hosted engine still needs a `src/profiles/<name>/` directory, and
   `tests/profiles.test.ts` asserts the exact list of profile names.

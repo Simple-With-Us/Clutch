@@ -67,7 +67,7 @@ Per-use-case feature depth is the open-ended part: any profile may independently
 
 ## Consumers
 
-This repo is **canonical for the DSH ACP driver**, the **MiniMax ACP bridge**, and the **engine plugin set**.  BotFleet imports from `Simple-With-Us/Clutch` via an npm git dependency (`"clutch": "github:Simple-With-Us/Clutch"`).  ai-fleet-coordinator tracks the live-install scripts (`start-web.sh`, `ensure-web.sh`, `serve-tailscale.sh`, the profile sync, `ClutchWindow.swift`, `install-dock-app.sh`).
+This repo is **canonical for the DSH ACP driver**, the **MiniMax ACP bridge**, and the **engine plugin set**.  BotFleet imports from `Simple-With-Us/Clutch` via an npm git dependency (`"clutch": "github:Simple-With-Us/Clutch"`).  ai-fleet-coordinator tracks the live-install scripts (`start-web.sh`, `ensure-web.sh`, `serve-tailscale.sh`, the profile sync, `install-dock-app.sh`).
 
 **Never edit driver or bridge code in BotFleet.**  Edit it here, in `src/dsh/acp/` or `src/minimax/acp/`, or as a drop-in plugin under `engines/` loaded by `src/shared/engines/`.  BotFleet and AFC consume via PR.
 

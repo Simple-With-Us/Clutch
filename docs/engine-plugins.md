@@ -153,10 +153,14 @@ consumer at all.
 Being honest about the edges keeps a plugin from being blamed for something it
 was never going to do:
 
-- **The web UI model picker.**  The web surface is upstream dsh's own bundle
-  inside a `WKWebView`; Clutch decorates it through injected JavaScript in
-  `src/web/dock-app/ClutchWindow.swift`.  A new engine appears there only if a
-  brand mark and picker branch are added by hand.
+- **The web UI's model picker.**  The web surface is upstream dsh's own bundle,
+  served unmodified by `scripts/start-web.sh`.  Clutch used to decorate it with
+  injected JavaScript, a brand mark and a picker branch, but that injection
+  lived only in the retired dock-app shell, so today the web picker is
+  upstream's alone:  a new engine appears there only if upstream ships it.
+  Clutch's own pickers, on the phone and on the Mac, are native Swift and read
+  the host's engine catalog over `GET /clutch/v1/engines`
+  (`src/web/engine-catalog.ts`, `ios/App/Services/EngineCatalogClient.swift`).
 - **The iOS app.**  `ios/App/Views/ChatView.swift` holds a hardcoded model
   button list, and `ios/UITests/ClutchLiveUITests.swift` asserts on it.
 - **Managed settings.**  If your engine needs a key in the Infisical schema, it
