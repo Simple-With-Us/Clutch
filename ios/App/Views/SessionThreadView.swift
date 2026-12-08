@@ -1,5 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 #if canImport(PhotosUI)
 import PhotosUI
 #endif
@@ -122,6 +127,21 @@ final class SessionThreadModel {
         let images: [ChatAttachment]
         let remoteSessionId: String
     }
+
+    /// The turn that failed last, so the transcript can offer a retry on
+    /// the message that failed and on no other.
+    struct FailedTurn: Equatable {
+        /// The user bubble the failed turn belongs to.
+        let bubbleId: String
+        let text: String
+        let images: [ChatAttachment]
+        let modelId: String?
+        let effort: String?
+    }
+    private(set) var failedTurn: FailedTurn?
+    /// The words a retry is carrying, so a retry that certainly never
+    /// reached the sidecar can hand them back the way a failed steer does.
+    private var retryingTurnText: String?
 
     private(set) var queuedTurns: [QueuedTurn] = []
     private(set) var queuePaused = false
@@ -329,16 +349,24 @@ final class SessionThreadModel {
     }
 
     private func send(queued: QueuedTurn?, preset: RolePresetResolution? = nil) {
+        // A retry is the one send that can hand its words back to the
+        // composer, and it says so here, before a guard can drop the turn.
+        let retryText = retryingTurnText
+        retryingTurnText = nil
         let prompt = queued?.text ?? draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, !isSending, phase == .ready, preset?.canSend != false else { return }
         let requested = queued?.choice ?? turnChoice(preset)
-        let client = turnClient(choice: requested, images: queued?.images ?? attachments)
+        let sentImages = queued?.images ?? attachments
+        let client = turnClient(choice: requested, images: sentImages)
         guard fitsRequest(prompt, client: client) else {
             if queued != nil { queuePaused = true }
             return
         }
         if queued == nil { draft = "" }
         sendError = nil
+        // The last failure is over: the transcript offers its retry on the
+        // turn that fails next, not on an old one.
+        failedTurn = nil
         isSending = true
         runStartedAt = .now
         thoughtLine = nil
@@ -468,6 +496,13 @@ final class SessionThreadModel {
                     case .failed(let message):
                         didFinish = false
                         sendError = message
+                        failedTurn = FailedTurn(
+                            bubbleId: promptId,
+                            text: prompt,
+                            images: sentImages,
+                            modelId: requested.modelId,
+                            effort: requested.effort
+                        )
                         ErrorReporting.turnFailed(engine: engine, message: message)
                         pendingPermissions.clearAll()
                         TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
@@ -494,7 +529,19 @@ final class SessionThreadModel {
                 default: break
                 }
                 sendError = error.localizedDescription
+                failedTurn = FailedTurn(
+                    bubbleId: promptId,
+                    text: prompt,
+                    images: sentImages,
+                    modelId: requested.modelId,
+                    effort: requested.effort
+                )
                 ErrorReporting.turnTransportFailed(engine: engine, error: error)
+                // A retry that certainly never reached the sidecar gives
+                // the words back, the way a failed steer does.
+                if let retryText, SteerFailure.failedBeforeSend(error) {
+                    restoreToComposer(retryText)
+                }
                 TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
                 TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
             }
@@ -600,6 +647,30 @@ final class SessionThreadModel {
         guard id != submittingQueuedTurn else { return }
         queuedTurns.removeAll { $0.id == id }
         if queuedTurns.isEmpty { queuePaused = false }
+    }
+
+    /// Puts the turn that failed back out, through the same path as any
+    /// other turn, so a retry is reported and can fail exactly like the
+    /// first attempt.
+    func retryFailedTurn() {
+        guard let failed = failedTurn, !isSending, phase == .ready else { return }
+        // The retry goes out as the failed turn went out - the same words,
+        // the same images, the same model and effort - and the thread's own
+        // draft and picker are left where the owner put them.
+        let savedDraft = draft
+        let savedAttachments = attachments
+        let savedModelId = modelId
+        let savedEffort = effort
+        draft = failed.text
+        attachments = failed.images
+        modelId = failed.modelId
+        effort = failed.effort
+        retryingTurnText = failed.text
+        send()
+        draft = savedDraft
+        attachments = savedAttachments
+        modelId = savedModelId
+        effort = savedEffort
     }
 
     private func acceptQueuedTurn(_ prompt: ThreadBubbleItem) {
@@ -1445,7 +1516,9 @@ public struct SessionThreadView: View {
                                     isMatch: matched.contains(bubble.id),
                                     isSelectedMatch: selectedMatch == bubble.id,
                                     depth: model.toolDepth(of: bubble, parents: parents),
-                                    isStreamingTail: model.isSending && bubble.id == model.activeReplyId
+                                    isStreamingTail: model.isSending && bubble.id == model.activeReplyId,
+                                    isFailedTurn: model.failedTurn?.bubbleId == bubble.id,
+                                    onRetry: { model.retryFailedTurn() }
                                 )
                                     .id(bubble.id)
                                 if let metrics = model.turnMetrics[bubble.id] {
@@ -1948,6 +2021,18 @@ struct TranscriptBottomVisibility: PreferenceKey {
     }
 }
 
+/// Copies a message to the pasteboard, on whichever platform the app runs.
+enum MessageClipboard {
+    static func copy(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #else
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #endif
+    }
+}
+
 struct ThreadBubbleRow: View {
     let bubble: ThreadBubbleItem
     var isMatch: Bool = false
@@ -1958,9 +2043,16 @@ struct ThreadBubbleRow: View {
     /// re-parses at most four times a second instead of per chunk, which
     /// would make a long reply quadratic; the settled text parses fully.
     var isStreamingTail: Bool = false
+    /// Whether this bubble is the turn that failed, so the row offers a
+    /// retry on the message that failed and on no other.
+    var isFailedTurn: Bool = false
+    /// Puts the failed turn back out, through the model's own send path.
+    var onRetry: () -> Void = {}
     @State private var renderedText: String?
     @State private var pendingText: String?
     @State private var renderTask: Task<Void, Never>?
+    /// Whether the last copy landed, so the button says so for a moment.
+    @State private var copied = false
 
     private var shownText: String {
         isStreamingTail ? (renderedText ?? bubble.text) : bubble.text
@@ -2004,11 +2096,12 @@ struct ThreadBubbleRow: View {
                         RoundedRectangle(cornerRadius: ClutchRadius.bubble)
                             .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: isSelectedMatch ? 2 : 1)
                     )
+                    // VoiceOver reads the message as one piece.  The row
+                    // header stays outside of it, so the role is still
+                    // spoken and the actions stay pressable.
+                    .accessibilityElement(children: .combine)
             }
             .frame(maxWidth: .infinity, alignment: bubble.role == .user ? .trailing : .leading)
-            // VoiceOver needs to know who is speaking: the role was only
-            // ever a background colour, which reads as nothing.
-            .accessibilityElement(children: .combine)
             .onAppear {
                 if isStreamingTail, renderedText == nil { renderedText = bubble.text }
             }
@@ -2029,7 +2122,7 @@ struct ThreadBubbleRow: View {
         }
     }
     private var rowHeader: some View {
-        HStack {
+        HStack(spacing: ClutchSpacing.tight) {
             Text(bubble.role == .user ? "You" : "Agent")
                 .font(.caption.weight(.semibold))
             if let time = bubble.recordedAt {
@@ -2037,8 +2130,47 @@ struct ThreadBubbleRow: View {
                     .font(.caption)
                     .environment(\.timeZone, TimeZone(identifier: "America/Chicago") ?? .current)
             }
+            copyButton
+            if isFailedTurn { retryButton }
         }
         .foregroundStyle(.secondary)
+    }
+
+    /// The copy action every message carries.
+    private var copyButton: some View {
+        Button {
+            copyMessage()
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.caption)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(copied ? "Copied" : "Copy Message")
+        .help(copied ? "Copied" : "Copy Message")
+    }
+
+    /// The retry action the turn that failed carries.
+    private var retryButton: some View {
+        Button {
+            onRetry()
+        } label: {
+            Image(systemName: "arrow.clockwise")
+                .font(.caption)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(ClutchColor.danger)
+        .accessibilityLabel("Retry Message")
+        .help("Retry This Message")
+    }
+
+    /// Puts the message on the pasteboard and says so for a moment.
+    private func copyMessage() {
+        MessageClipboard.copy(bubble.text)
+        copied = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(1_200))
+            copied = false
+        }
     }
 
     private func scheduleRender() {
