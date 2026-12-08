@@ -46,6 +46,7 @@ struct MacChatInputBar: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+                            .clutchFocusRing()
                             .accessibilityLabel("Remove \(attachment.displayName)")
                         }
                         .padding(.horizontal, 8)
@@ -64,6 +65,7 @@ struct MacChatInputBar: View {
                         .foregroundStyle(isDictating ? Color.red : Color.secondary)
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .accessibilityLabel(isDictating ? "Stop Dictation" : "Dictate")
                 .help(isDictating ? "Stop Dictation" : "Dictate A Message")
 
@@ -73,6 +75,7 @@ struct MacChatInputBar: View {
                         .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .accessibilityLabel("Attach File")
                 .help("Attach A File")
 
@@ -82,6 +85,7 @@ struct MacChatInputBar: View {
                         .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .accessibilityLabel("Paste Image Or File")
                 .help("Paste An Image Or A File")
 
@@ -131,6 +135,7 @@ struct MacChatInputBar: View {
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.plain)
+                    .clutchFocusRing()
                     .accessibilityLabel("Stop")
                     .help("Stop This Turn")
                 } else {
@@ -139,6 +144,7 @@ struct MacChatInputBar: View {
                             .font(.system(size: 24))
                     }
                     .buttonStyle(.plain)
+                    .clutchFocusRing()
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("Send Message")
                     .help("Send (Return)")

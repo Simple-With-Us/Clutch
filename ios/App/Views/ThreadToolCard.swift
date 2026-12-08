@@ -54,6 +54,7 @@ public struct ThreadToolCard: View {
                 header(typed)
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .clutchTapTarget()
             .accessibilityLabel(accessibilitySummary(typed))
             // The tool's own name is the call's name, so a surface test can
@@ -156,6 +157,7 @@ public struct ThreadToolCard: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .accessibilityLabel(showsRaw ? "Hide Raw" : "Show Raw")
                 .help(showsRaw ? "Hide Raw" : "Show Raw")
             }

@@ -72,6 +72,7 @@ struct MacInspector: View {
                                     .truncationMode(.middle)
                             }
                             .buttonStyle(.plain)
+                            .clutchFocusRing()
                             .font(ClutchFont.caption)
                             .help(change.path)
                         }

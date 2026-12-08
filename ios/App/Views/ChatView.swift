@@ -1105,6 +1105,7 @@ public struct ChatView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .accessibilityLabel("Discard Queued Message")
         }
         .padding(.horizontal, 12)
@@ -1270,6 +1271,7 @@ struct ChatInputBar: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .clutchFocusRing()
                         .accessibilityLabel("Remove \(attachment.displayName)")
                     }
                     .padding(.horizontal, 8)

@@ -1152,6 +1152,7 @@ public struct ChatView: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .clutchFocusRing()
                 }
                 .listStyle(.plain)
             }
@@ -1328,6 +1329,7 @@ public struct ChatView: View {
                                 Image(systemName: "xmark.circle")
                             }
                             .buttonStyle(.plain)
+                            .clutchFocusRing()
                             .accessibilityLabel("Remove Queued Message")
                         }
                     }
@@ -1368,6 +1370,7 @@ public struct ChatView: View {
                 Image(systemName: "chevron.up")
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .disabled(findMatches.isEmpty)
             .accessibilityLabel("Previous Match")
             Button {
@@ -1376,6 +1379,7 @@ public struct ChatView: View {
                 Image(systemName: "chevron.down")
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .disabled(findMatches.isEmpty)
             .accessibilityLabel("Next Match")
             Button {
@@ -1387,6 +1391,7 @@ public struct ChatView: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .accessibilityLabel("Close Find")
         }
         .padding(.horizontal, 12)
@@ -1440,6 +1445,7 @@ public struct ChatView: View {
                     .font(ClutchFont.micro)
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .foregroundStyle(.tint)
             .help("Browse the files in the working folder")
             Menu {
@@ -1666,6 +1672,7 @@ public struct ChatView: View {
                             .font(ClutchFont.microStrong)
                     }
                     .buttonStyle(.plain)
+                    .clutchFocusRing()
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("Refresh Threads")
                     .help("Refresh Threads")
@@ -3706,6 +3713,7 @@ struct MacSessionsSheet: View {
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .clutchFocusRing()
                                     .disabled(loadingId != nil)
                                 }
                                 if hasMore {
@@ -3860,6 +3868,7 @@ struct MacTurnHeader: View {
                     .frame(width: 12, height: 16)
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .accessibilityLabel(isCollapsed ? "Expand Turn \(turn.number)" : "Collapse Turn \(turn.number)")
             Text(turn.summary)
                 .font(ClutchFont.microStrong)
@@ -3998,6 +4007,7 @@ struct MacChatRow: View {
                     .font(ClutchFont.caption)
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .accessibilityLabel(
                     expanded
                         ? "Hide The \(row.members.count) Calls"
@@ -4030,6 +4040,7 @@ struct MacChatRow: View {
                     .frame(width: 12, height: 16)
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .accessibilityLabel(expanded ? "Collapse Thinking" : "Expand Thinking")
             Text(row.text)
                 .font(ClutchFont.caption)
@@ -4129,6 +4140,7 @@ struct MacChatRow: View {
                 .frame(width: 20, height: 20)
         }
         .buttonStyle(.plain)
+        .clutchFocusRing()
         .accessibilityLabel(copied ? "Copied" : "Copy Message")
         .help(copied ? "Copied" : "Copy Message")
     }

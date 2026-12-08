@@ -38,6 +38,7 @@ struct PlanPanel: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .accessibilityLabel(expanded ? "Collapse Plan" : "Expand Plan")
             .accessibilityValue("\(done) of \(entries.count) steps complete")
 

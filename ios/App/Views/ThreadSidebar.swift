@@ -284,6 +284,7 @@ struct ThreadSidebar: View {
                     .font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
             .clutchTapTarget()
             .accessibilityLabel("New Thread")
             #if os(macOS)
@@ -298,6 +299,7 @@ struct ThreadSidebar: View {
                         .font(.system(size: 11, weight: .semibold))
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .clutchTapTarget()
                 .accessibilityLabel("New Thread In New Window")
                 .help("New Thread In New Window")
@@ -325,6 +327,7 @@ struct ThreadSidebar: View {
                         .font(.system(size: 10, weight: .semibold))
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .clutchTapTarget()
                 .foregroundStyle(showArchived ? Color.accentColor : .secondary)
                 .accessibilityLabel(showArchived ? "Hide Archived Threads" : "Show Archived Threads")
@@ -344,6 +347,7 @@ struct ThreadSidebar: View {
                         .font(.system(size: 10, weight: .semibold))
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .clutchTapTarget()
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Refresh Threads")
@@ -416,6 +420,7 @@ struct ThreadSidebar: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .accessibilityLabel("Clear Filter")
             }
         }
@@ -485,6 +490,7 @@ struct ThreadSidebar: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .clutchFocusRing()
                     .disabled(isLoadingMore)
                 }
                 if loadMoreCapReached {
@@ -589,6 +595,7 @@ struct ThreadSidebarRow: View {
                     rowLabel
                 }
                 .buttonStyle(.plain)
+                .clutchFocusRing()
                 .disabled(isDisabled)
             }
         }

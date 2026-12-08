@@ -39,6 +39,7 @@ public struct ReasoningBlockView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
+            .clutchFocusRing()
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 4) {

@@ -104,3 +104,102 @@ final class HostStatusVocabularyTests: XCTestCase {
         }
     }
 }
+
+/// The focus ring on plain-styled controls.
+///
+/// I7: a plain-styled button draws no bezel of its own, so a keyboard user
+/// had nothing on screen to tell them where the focus was.  The ring is the
+/// only thing that says it, so the ring has to show up whenever the control
+/// holds focus, and it has to stay out of the way when it does not.
+final class FocusRingTests: XCTestCase {
+    func testTheRingOnlyShowsWhileTheControlHoldsFocus() {
+        // A ring that never went away would be decoration, not focus.
+        XCTAssertEqual(ClutchFocusRing.opacity(isFocused: false), 0)
+        XCTAssertGreaterThan(ClutchFocusRing.opacity(isFocused: true), 0)
+    }
+
+    func testTheRingIsAVisibleStrokeAtTheControlRadius() {
+        XCTAssertGreaterThan(ClutchFocusRing.width, 0)
+        XCTAssertEqual(ClutchFocusRing.radius, ClutchRadius.control)
+    }
+
+    func testReducedMotionTakesTheAnimationAway() {
+        // The fade is a courtesy, so the setting takes it away rather than
+        // shortening it.
+        XCTAssertNil(ClutchFocusRing.animation(reduceMotion: true))
+        XCTAssertNotNil(ClutchFocusRing.animation(reduceMotion: false))
+    }
+
+    func testEveryPlainButtonCarriesTheRing() throws {
+        // The ring only helps if the control that needs it has one, so the
+        // plain buttons are counted against the source tree itself.
+        let root = try XCTUnwrap(Self.iosSourceRoot(), "the ios source tree is not reachable from the test bundle")
+        let files = try Self.swiftSources(under: root)
+        XCTAssertFalse(files.isEmpty, "no Swift sources were found under \(root.path)")
+
+        var plainButtons = 0
+        var withoutRing: [String] = []
+        for file in files {
+            let contents = try String(contentsOf: file, encoding: .utf8)
+            let lines = contents.components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() where line.contains(".buttonStyle(.plain)") {
+                plainButtons += 1
+                let upper = min(index + 3, lines.count - 1)
+                let window = index + 1 <= upper ? Array(lines[(index + 1)...upper]) : []
+                if !window.contains(where: { $0.contains(".clutchFocusRing()") }) {
+                    withoutRing.append("\(file.lastPathComponent):\(index + 1)")
+                }
+            }
+        }
+
+        XCTAssertGreaterThan(plainButtons, 0, "the scan found no plain buttons at all")
+        XCTAssertEqual(
+            withoutRing,
+            [],
+            "these plain buttons carry no focus ring: \(withoutRing.joined(separator: ", "))"
+        )
+    }
+
+    /// The ios source tree, found from the path this file was compiled
+    /// from.  Returns nil when the tree is not reachable, which is the case
+    /// when the tests run somewhere other than the checkout.
+    private static func iosSourceRoot() -> URL? {
+        let testsFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let iosFolder = testsFolder.deletingLastPathComponent()
+        let appFolder = iosFolder.appendingPathComponent("App")
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: appFolder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return nil
+        }
+        return iosFolder
+    }
+
+    /// Every Swift source that can hold a button, so the test folders and
+    /// the test code itself never count as plain buttons.
+    private static func swiftSources(under root: URL) throws -> [URL] {
+        let manager = FileManager.default
+        let skip = ["Tests", "UITests", "MacUITests"]
+        guard let walker = manager.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        var files: [URL] = []
+        for case let url as URL in walker {
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
+            if isDirectory.boolValue {
+                if skip.contains(url.lastPathComponent) {
+                    walker.skipDescendants()
+                }
+                continue
+            }
+            if url.pathExtension == "swift" {
+                files.append(url)
+            }
+        }
+        return files
+    }
+}

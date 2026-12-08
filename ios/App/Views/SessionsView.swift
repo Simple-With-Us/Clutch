@@ -634,6 +634,7 @@ public struct SessionsView: View {
                         .frame(minHeight: 36)
                     }
                     .buttonStyle(.plain)
+                    .clutchFocusRing()
                 }
             }
             // Quick Chat sits last, below every project and folder: it is the
@@ -1774,6 +1775,7 @@ struct NewThreadSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .clutchFocusRing()
                         .accessibilityLabel("Remove \(attachment.displayName)")
                     }
                     .padding(.horizontal, 8)

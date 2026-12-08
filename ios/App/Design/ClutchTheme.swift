@@ -316,3 +316,69 @@ public enum ClutchStatus {
         }
     }
 }
+
+// MARK: - Focus ring
+
+/// The ring a keyboard user sees on a control that draws no ring of its own.
+///
+/// A plain-styled button draws no bezel, so nothing on the screen says
+/// where the keyboard focus is.  The ring is the accent colour at the
+/// control's own radius, so it reads as focus rather than as decoration,
+/// and it is invisible until the control actually holds focus.
+public enum ClutchFocusRing {
+    /// The stroke width of the ring.
+    public static let width: CGFloat = 2
+    /// The ring's corner radius, matching the control it wraps.
+    public static let radius: CGFloat = ClutchRadius.control
+    /// The ring's colour: the accent, so it reads as focus.
+    public static var color: Color { ClutchColor.accent }
+
+    /// How visible the ring is for a control in a given state.
+    ///
+    /// The ring belongs to focus and nothing else, so a control that does
+    /// not hold focus draws none of it.
+    public static func opacity(isFocused: Bool) -> Double {
+        isFocused ? 1 : 0
+    }
+
+    /// The ring's animation, or none at all when the user asked for less
+    /// motion.
+    ///
+    /// A focus ring that fades in is a courtesy, not information, so the
+    /// reduced-motion setting takes it away rather than shortening it.
+    public static func animation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : ClutchMotion.quick
+    }
+}
+
+/// Draws the focus ring on a control that draws no ring of its own.
+///
+/// The ring follows the control's keyboard focus, so a keyboard user can
+/// see where the focus is, and it follows Reduce Motion, so a user who
+/// asked for less motion gets the ring without the fade.
+public struct ClutchFocusRingModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isFocused: Bool
+
+    public func body(content: Content) -> some View {
+        content
+            .focused($isFocused)
+            .overlay {
+                RoundedRectangle(cornerRadius: ClutchFocusRing.radius, style: .continuous)
+                    .stroke(ClutchFocusRing.color, lineWidth: ClutchFocusRing.width)
+                    .opacity(ClutchFocusRing.opacity(isFocused: isFocused))
+                    .allowsHitTesting(false)
+            }
+            .animation(ClutchFocusRing.animation(reduceMotion: reduceMotion), value: isFocused)
+    }
+}
+
+extension View {
+    /// Shows the focus ring while the control holds keyboard focus.
+    ///
+    /// Every plain-styled control in the apps carries this, so the ring is
+    /// the same everywhere a keyboard user meets one.
+    public func clutchFocusRing() -> some View {
+        modifier(ClutchFocusRingModifier())
+    }
+}
