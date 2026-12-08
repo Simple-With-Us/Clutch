@@ -400,6 +400,11 @@ final class SessionThreadModel {
         sendTask = Task {
             var pendingTurnMetrics: AcpTurnMetrics?
             var definitelyRejected = false
+            // Set when a failure path below clears the submitting
+            // queued turn itself: the post-loop unconfirmed-submission
+            // warning keys off the submitting id, so it reads this
+            // capture instead or it would never fire for those turns.
+            var queuedSubmissionWasInFlight = false
             do {
                 for try await event in streamTurn(client, prompt) {
                     guard !Task.isCancelled else { return }
@@ -535,6 +540,7 @@ final class SessionThreadModel {
                             bubbles.append(userBubble)
                         }
                         if let queuedId = submittingQueuedTurn {
+                            queuedSubmissionWasInFlight = true
                             submittingQueuedTurn = nil
                             removeQueuedTurn(queuedId)
                         }
@@ -582,6 +588,7 @@ final class SessionThreadModel {
                     bubbles.append(userBubble)
                 }
                 if let queuedId = submittingQueuedTurn {
+                    queuedSubmissionWasInFlight = true
                     submittingQueuedTurn = nil
                     removeQueuedTurn(queuedId)
                 }
@@ -606,7 +613,7 @@ final class SessionThreadModel {
             thoughtLine = nil
             clearActiveRun()
             isSending = false
-            if submittingQueuedTurn != nil && !definitelyRejected {
+            if (submittingQueuedTurn != nil || queuedSubmissionWasInFlight) && !definitelyRejected {
                 warnAboutUnconfirmedSubmission()
             }
             submittingQueuedTurn = nil

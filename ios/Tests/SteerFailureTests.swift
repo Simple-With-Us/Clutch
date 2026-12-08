@@ -215,6 +215,37 @@ final class MessageActionTests: XCTestCase {
         XCTAssertNil(model.failedTurn)
     }
 
+    func testAQueuedTransportFailureStillWarnsAboutTheUnconfirmedSubmission() async throws {
+        let fixture = MessageActionFixture()
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+
+        model.draft = "First turn"
+        model.send()
+        try await fixture.waitUntil { fixture.requests.count == 1 }
+        model.draft = "Queued follow-up"
+        model.queueDraft()
+        fixture.requests[0].events.yield(.done(
+            stopReason: "end_turn",
+            sessionId: "fixture-chat",
+            remoteSessionId: "fixture-thread"
+        ))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { fixture.requests.count == 2 }
+
+        // A timeout leaves the outcome unknown: the queued message may
+        // have been applied remotely, so the warning that guards against
+        // sending it twice must survive the queue item dropping out.
+        fixture.requests[1].events.finish(throwing: URLError(.timedOut))
+        try await fixture.waitUntil { !model.isSending }
+
+        XCTAssertEqual(model.failedTurn?.text, "Queued follow-up")
+        XCTAssertTrue(model.queuedTurns.isEmpty)
+        XCTAssertTrue(
+            model.sendError?.contains("Check the thread before sending this queued message again.") ?? false
+        )
+    }
+
     func testCopyPutsTheMessageOnThePasteboard() {
         MessageClipboard.copy("Copied message")
         #if os(iOS)
