@@ -338,6 +338,9 @@ final class SessionThreadModel {
             if let carried = loaded.history.last(where: { $0.isPlan })?.plan {
                 plan = carried
             }
+            // A thread that opens again has nothing left to refuse: the
+            // last refusal was about a thread that would not open.
+            sendError = nil
             phase = .ready
         } catch {
             phase = .failed(error.localizedDescription)
@@ -354,7 +357,17 @@ final class SessionThreadModel {
         let retryText = retryingTurnText
         retryingTurnText = nil
         let prompt = queued?.text ?? draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty, !isSending, phase == .ready, preset?.canSend != false else { return }
+        guard !prompt.isEmpty, !isSending, preset?.canSend != false else { return }
+        // A thread that is not open has nowhere to send to.  The tap used
+        // to vanish here, so the refusal says what happened instead.
+        guard phase == .ready else {
+            if case .failed = phase {
+                sendError = "This thread did not open, so the message was not sent.\u{00A0} Reopen the thread and try again."
+            } else {
+                sendError = "This thread is still opening, so the message was not sent.\u{00A0} Try again in a moment."
+            }
+            return
+        }
         let requested = queued?.choice ?? turnChoice(preset)
         let sentImages = queued?.images ?? attachments
         let client = turnClient(choice: requested, images: sentImages)
@@ -733,7 +746,17 @@ final class SessionThreadModel {
     /// card is cleared either way: a request the sidecar could not answer
     /// is not one the engine will take an answer for later.
     func answerPermission(_ answer: AcpPermissionAnswer) {
-        guard let request = pendingPermissions.first, let chatId else { return }
+        // An answer for a request that is gone, or for a turn that has not
+        // started, has nowhere to go.  The tap used to vanish; each refusal
+        // says what happened instead.
+        guard let request = pendingPermissions.first else {
+            sendError = "This permission request is no longer waiting for an answer, so the answer was not sent."
+            return
+        }
+        guard let chatId else {
+            sendError = "This turn has not started yet, so the answer was not sent.\u{00A0} Try again once the turn is running."
+            return
+        }
         // The request the owner was answering can turn over while they
         // confirm it.  An answer for a request that is no longer the one on
         // screen is dropped, so it cannot approve whatever replaced it.
@@ -1691,7 +1714,14 @@ public struct SessionThreadView: View {
                 .accessibilityLabel("Send Message")
             }
             }
-            if !composerEnabled, !composerEnabledMessage.isEmpty {
+            // A thread that is not open has no transcript to carry the
+            // refusal, so the dock says what the refused tap did.
+            if !composerEnabled, let refusal = model.sendError {
+                Text(refusal)
+                    .font(.caption)
+                    .foregroundStyle(ClutchColor.danger)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if !composerEnabled, !composerEnabledMessage.isEmpty {
                 Text(composerEnabledMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
