@@ -80,7 +80,7 @@ Each item carries an ID, the improvement, why it matters, the evidence, and a st
 - **G4 — Unify the six error surfaces** (Open).
 - **G5 — Quick Look, drag-out, Services** (Open).
 - **G6 — Window defaults and restoration** (Open).  No default size; rail visibility and tab selection unpersisted.
-- **G7 — Delete the dead dock-app AppKit** (Landed).  The 1,252-line shell is gone, and the citations in `AGENTS.md`, `docs/engine-plugins.md` and the Mac updater doc name the native target instead.
+- **G7 — Delete the dead dock-app AppKit** (Landed, #379).  The 1,252-line shell is gone, and the citations in `AGENTS.md`, `docs/engine-plugins.md` and the Mac updater doc name the native target instead.
 - **G8 — Liquid Glass pass, mostly deletion** (Open).  Custom backgrounds off the bars; glass only where it earns its place; current SDK mandatory for App Store by April 2027.
 
 ## H.  Ambient surfaces
