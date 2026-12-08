@@ -22,8 +22,8 @@ struct HostGateView: View {
             VStack(spacing: 0) {
                 // The picker stays on the card, the way the canvas kept it in
                 // its toolbar: the owner must be able to pick another server
-                // from here, and the dot must say what the gate knows rather
-                // than what the probe thinks.
+                // from here, and the symbol and the word beside it must say
+                // what the gate knows rather than what the probe thinks.
                 HStack {
                     HostSwitcher(host: host, store: store, compact: true, status: state.pickerStatus)
                     Spacer(minLength: 0)

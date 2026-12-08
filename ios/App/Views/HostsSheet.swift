@@ -342,7 +342,7 @@ private struct HostRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: host.status.symbol)
-                .foregroundStyle(color)
+                .foregroundStyle(host.status.statusColor)
                 .font(.title3)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -380,15 +380,6 @@ private struct HostRow: View {
             }
         }
         .contentShape(Rectangle())
-    }
-
-    private var color: Color {
-        switch host.status {
-        case .online: return .green
-        case .notClutch: return .orange
-        case .offline: return .red
-        case .unknown: return .secondary
-        }
     }
 }
 

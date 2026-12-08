@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Clutch
 
@@ -46,5 +47,40 @@ final class HostTabsTests: XCTestCase {
     func testAWebHostKeepsTheSelectionWhereItIs() {
         XCTAssertEqual(HostTabs.clamp(1, for: webHost(), platform: .phone), 1)
         XCTAssertEqual(HostTabs.clamp(2, for: webHost(), platform: .mac), 2)
+    }
+}
+
+/// The colour a host status draws in.
+///
+/// I2: the picker and the hosts sheet show the same four states, so they
+/// have to draw them in the same colours, and those colours have to be the
+/// tuned status tokens rather than the bare system colours the sheet used
+/// before.
+final class HostStatusColourTests: XCTestCase {
+    func testEveryHostStatusDrawsItsTunedToken() {
+        XCTAssertEqual(HostStatus.online.statusColor, ClutchColor.success)
+        XCTAssertEqual(HostStatus.notClutch.statusColor, ClutchColor.warning)
+        XCTAssertEqual(HostStatus.offline.statusColor, ClutchColor.danger)
+        XCTAssertEqual(HostStatus.unknown.statusColor, ClutchColor.textSecondary)
+    }
+
+    func testTheFourHostStatusesDrawFourDifferentColours() {
+        // Two states sharing a colour would read as one in a glance.
+        let colours: Set<Color> = [
+            HostStatus.online.statusColor,
+            HostStatus.notClutch.statusColor,
+            HostStatus.offline.statusColor,
+            HostStatus.unknown.statusColor,
+        ]
+        XCTAssertEqual(colours.count, 4)
+    }
+
+    func testAHostStatusIsNotTheBareSystemColour() {
+        // The bare system greens, oranges and reds do not clear contrast on
+        // the card in both appearances, which is why the states read through
+        // the token layer now.
+        XCTAssertNotEqual(HostStatus.online.statusColor, Color.green)
+        XCTAssertNotEqual(HostStatus.notClutch.statusColor, Color.orange)
+        XCTAssertNotEqual(HostStatus.offline.statusColor, Color.red)
     }
 }
