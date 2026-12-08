@@ -89,10 +89,10 @@ DOCK_RE='^(ios/(Mac|App|Resources|Assets\.xcassets)/|ios/(project\.yml|Clutch\.x
 # C-78: the deprecated WKWebView shell and the native app install to the same
 # path.  The native app keeps codes.clutch.macos; the shell is
 # codes.clutch.macos.dock (see build-mac-app.sh).  A pre-fix shell still
-# reports the native id, and both binaries link WebKit (the native target
-# compiles its own Mac/WebViewMac.swift), so neither tells them apart.  What
-# does: Xcode injects DT* build keys into the native Info.plist at build time,
-# and the hand-rolled shell plist never has them.
+# reports the native id, and both binaries link WebKit (the native app links
+# it for the website-data store, not for a web view), so neither tells them
+# apart.  What does: Xcode injects DT* build keys into the native Info.plist
+# at build time, and the hand-rolled shell plist never has them.
 NATIVE_APP_ID="codes.clutch.macos"
 MAC_APP="${CLUTCH_MAC_APP:-$HOME/Applications/Clutch.app}"
 
