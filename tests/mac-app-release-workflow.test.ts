@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const WORKFLOW = join(ROOT, ".github/workflows/mac-app-build.yml");
-const RELEASE_ACTION = "softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4";
+const RELEASE_ACTION = "softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5";
 
 function workflowText(): string {
   return readFileSync(WORKFLOW, "utf8");
