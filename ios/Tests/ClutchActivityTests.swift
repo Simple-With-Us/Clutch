@@ -317,6 +317,20 @@ final class ClutchActivityTests: XCTestCase {
         XCTAssertFalse(ClutchActivityHostAnswer.isUsable(receivedAt: received, now: received.addingTimeInterval(40)))
     }
 
+    func testAnAnswerForAHostThatIsNoLongerPickedIsDropped() {
+        // Another host may be picked while the request is in flight, and
+        // another host's approval is not this host's business:  the
+        // answer is dropped rather than published for a host the owner
+        // has left.
+        let host = UUID()
+        let other = UUID()
+
+        XCTAssertTrue(ClutchActivityHostAnswer.matches(activeHostID: host, answeredHostID: host))
+        XCTAssertFalse(ClutchActivityHostAnswer.matches(activeHostID: host, answeredHostID: other))
+        XCTAssertFalse(ClutchActivityHostAnswer.matches(activeHostID: other, answeredHostID: host))
+        XCTAssertFalse(ClutchActivityHostAnswer.matches(activeHostID: nil, answeredHostID: host))
+    }
+
     func testThePollWaitsForItsInterval() {
         // A poll that is not due yet is not one, and the first poll of a
         // foreground app is always due.  The cadence is the policy's own,

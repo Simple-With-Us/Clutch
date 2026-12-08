@@ -38,6 +38,16 @@ enum ClutchActivityHostAnswer {
         let age = now.timeIntervalSince(receivedAt)
         return age >= 0 && age < maxAge
     }
+
+    /// Whether an answer for one host may be shown while another is picked.
+    ///
+    /// The answer belongs to the host it came from, so an answer for a
+    /// host the owner has left is dropped rather than published for the
+    /// host that is picked now.
+    static func matches(activeHostID: UUID?, answeredHostID: UUID) -> Bool {
+        guard let activeHostID else { return false }
+        return activeHostID == answeredHostID
+    }
 }
 
 /// When the phone asks the host.
@@ -251,6 +261,14 @@ public final class ClutchActivityController {
                 ClutchLog.host.error("activity state fetch failed: \(ActivityStateClient.failureReason(error))")
                 return
             }
+            // Another host may have been picked while the request was
+            // in flight, and another host's approval is not this host's
+            // business:  the answer is dropped rather than published
+            // for a host the owner has left.
+            guard ClutchActivityHostAnswer.matches(
+                activeHostID: HostStore.shared.activeHost?.id,
+                answeredHostID: host.id
+            ) else { return }
             self.hostState = state
             self.hostStateReceivedAt = Date()
             self.hostStateHostID = host.id
