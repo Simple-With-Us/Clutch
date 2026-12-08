@@ -114,9 +114,9 @@ jobs:
     # The native Mac app is its own Xcode target and its own scheme
     # ("Clutch macOS"), and no workflow built it.  The ios-ship TestFlight
     # workflow runs scripts/build-ios.sh, which is hardcoded to -scheme Clutch,
-    # and mac-app-build.yml ships the separate dock shell built from
-    # src/web/dock-app/ClutchWindow.swift.  So every swift change under
-    # ios/Mac/ merged without ever being compiled.  This job closes that gap.
+    # and mac-app-build.yml shipped a separate dock shell instead of this
+    # target.  So every swift change under ios/Mac/ merged without ever being
+    # compiled.  This job closes that gap.
     runs-on: macos-26
     timeout-minutes: 45
     steps:

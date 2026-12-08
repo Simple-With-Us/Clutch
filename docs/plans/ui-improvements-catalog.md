@@ -65,11 +65,11 @@ Each item carries an ID, the improvement, why it matters, the evidence, and a st
 
 - **F1 — Thread management on the phone** (Partial, #296 rebuilt the list surface).  Open: swipe Pin/Rename/Archive and the long-press menu mirroring the Mac (`SessionsView.swift:354-364` vs `ThreadSidebar.swift:624-691`).
 - **F2 — Persisted engine choice** (Partial, #304 made the picker readable — primary styling so the picked engine reads as the subject).  Open: remembering the choice per host; three hardcoded defaults remain (`SessionsView.swift:88`, `ChatView.swift:37`, `ChatViewMac.swift:164`).
-- **F3 — List pagination** (Open).  Silent 100 cap (`SessionsClient.swift:77`).
+- **F3 — List pagination** (Landed, #329).  The silent cap is now a stepped limit of 100, 300 and 1000 (`SessionListLimit` in `SessionsClient.swift:192`).
 - **F4 — Recency and running indicators** (Partial, #296 — Needs You and Running sections).  Open: unread dots on completed rows.
 - **F5 — Rail refresh on activation** (Open).  The Mac rail never updates itself (`ChatViewMac.swift:606`, `:2062`).
 - **F6 — One host store** (Open).  Two stores over one defaults key desync windows (`RootView.swift:5`, `MacThreadWindow.swift:7`).
-- **F7 — Forget Host confirmation** (Open).  Destructive swipe with no confirm (`HostsSheet.swift:39-46`).
+- **F7 — Forget Host confirmation** (Landed, #296).  The destructive action asks first: a confirmation dialog names the host and offers Forget or Cancel (`HostsSheet.swift:73-91`).
 - **F8 — Live host health** (Open).  Re-probe on failure, activation, timer; grey when unknown (`ChatViewMac.swift:1408-1419`).
 
 ## G.  Mac platform-native
@@ -80,7 +80,7 @@ Each item carries an ID, the improvement, why it matters, the evidence, and a st
 - **G4 — Unify the six error surfaces** (Open).
 - **G5 — Quick Look, drag-out, Services** (Open).
 - **G6 — Window defaults and restoration** (Open).  No default size; rail visibility and tab selection unpersisted.
-- **G7 — Delete the dead dock-app AppKit** (Open).  1,252 lines of `ClutchWindow.swift` still cited as live in `AGENTS.md` and `docs/engine-plugins.md`.
+- **G7 — Delete the dead dock-app AppKit** (Landed, #379).  The 1,252-line shell is gone, and the citations in `AGENTS.md`, `docs/engine-plugins.md` and the Mac updater doc name the native target instead.
 - **G8 — Liquid Glass pass, mostly deletion** (Open).  Custom backgrounds off the bars; glass only where it earns its place; current SDK mandatory for App Store by April 2027.
 
 ## H.  Ambient surfaces

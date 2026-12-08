@@ -44,7 +44,7 @@ describe("build-mac-app.sh builds the native target", () => {
     expect(BUILD).toContain("xcodebuild");
   });
 
-  it("never compiles src/web/dock-app/ClutchWindow.swift", () => {
+  it("never compiles a hand-rolled dock shell", () => {
     expect(code(BUILD)).not.toContain("ClutchWindow.swift");
     expect(code(BUILD)).not.toMatch(/swiftc/);
     expect(code(BUILD)).not.toContain("src/web/dock-app");
@@ -272,7 +272,7 @@ describe("the auto-updater can see the native Mac sources", () => {
     // native build and app swap for a file that is in no bundle.
     const re = dockRe();
     for (const p of [
-      "src/web/dock-app/ClutchWindow.swift",
+      "src/web/chat-bridge.ts",
       "assets/clutch-icon-1024.png",
       "scripts/update-mac-app.sh",
     ]) {

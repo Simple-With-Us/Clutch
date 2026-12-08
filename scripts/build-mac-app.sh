@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Build Clutch.app from the native `Clutch macOS` Xcode target.
 #
-# This used to compile a single hand-rolled WKWebView shell (src/web/dock-app/
-# ClutchWindow.swift) with swiftc and write an Info.plist by hand.  That shell
-# was replaced by the real native target in #123, but this script kept building
-# it, so every "Mac release" shipped the deprecated app under the native app's
-# own bundle identifier.  C-86 repoints the release path at the target that
-# actually contains the product.
+# This used to compile a single hand-rolled WKWebView shell with swiftc and
+# write an Info.plist by hand.  That shell was replaced by the real native
+# target in #123, but this script kept building it, so every "Mac release"
+# shipped the deprecated app under the native app's own bundle identifier.
+# C-86 repoints the release path at the target that actually contains the
+# product.
 #
 # Contract with the rest of the fleet (scripts/fetch-ci-mac-app.sh, the publish
 # job, scripts/install-dock-app.sh, scripts/auto-update-mac.sh) is unchanged:

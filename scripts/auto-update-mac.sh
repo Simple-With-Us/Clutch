@@ -80,9 +80,9 @@ CMD_RESTART="${CLUTCH_AUTO_UPDATE_RESTART_CMD:-}"
 # which could not see the native target at all and so never shipped one.
 # Every path here is also in mac-app-build.yml's filter, so a change that
 # triggers a refresh has a CI-built app to fetch;  the retired shell's inputs
-# (src/web/dock-app/, the icon PNG) and update-mac-app.sh are in no bundle and
-# publish nothing, so matching them would force a local native build for
-# nothing.  tests/mac-release-pipeline.test.ts pins this.
+# (its deleted source directory, the icon PNG) and update-mac-app.sh are in
+# no bundle and publish nothing, so matching them would force a local native
+# build for nothing.  tests/mac-release-pipeline.test.ts pins this.
 CODE_EXCLUDE_RE='^(docs/|tests/|e2e/|ios/|assets/|\.github/|[^/]+\.md$)'
 DOCK_RE='^(ios/(Mac|App|Resources|Assets\.xcassets)/|ios/(project\.yml|Clutch\.xcodeproj/)|native/muse-gui-helper/|scripts/(install-dock-app|build-mac-app|build-muse-gui-helper)\.sh$|scripts/lib/clutch-build-lock\.sh$)'
 

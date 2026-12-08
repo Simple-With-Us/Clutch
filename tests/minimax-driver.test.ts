@@ -93,8 +93,8 @@ describe("minimaxSupport", () => {
   });
   it("does not offer the retired MiniMax-M3 from the native model pickers", () => {
     // MiniMax-M3 was retired fleet-wide (owner ruling 2026-11-21/22:
-    // MiniMax is M3.1 only, M3 must not be used).  The native pickers and
-    // the dock app name their rows as literals, so the catalog guard above
+    // MiniMax is M3.1 only, M3 must not be used).  The native pickers
+    // name their rows as literals, so the catalog guard above
     // does not reach them.  The check uses the quoted id: the live
     // "MiniMax-M3.1-Flash" contains the retired stem as a substring and
     // must keep passing.
@@ -102,8 +102,6 @@ describe("minimaxSupport", () => {
       expect(readFileSync(join(ROOT, picker), "utf8"), picker)
         .not.toContain('"MiniMax-M3"');
     }
-    expect(readFileSync(join(ROOT, "src/web/dock-app/ClutchWindow.swift"), "utf8"), "ClutchWindow.swift")
-      .not.toContain("'MiniMax-M3'");
   });
 });
 
