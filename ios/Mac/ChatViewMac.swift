@@ -286,8 +286,13 @@ public struct ChatView: View {
 
     /// The request on screen.
     private var pendingPermission: AcpPermissionRequest? { pendingPermissions.first }
-    /// nil until the first health check lands; drives the header status dot.
-    @State private var sidecarReachable: Bool?
+    /// What the surface knows about the host, and when it looks again.
+    ///
+    /// The rail and the host's health used to be a snapshot taken when the
+    /// window opened, so a thread that started or finished elsewhere never
+    /// appeared in the rail, and a host that had gone away still looked
+    /// reachable.  The surface asks the host again, and holds the answer.
+    @State private var hostWatch = MacHostWatch()
     @State private var mcodeAvailable: Bool = true
     @State private var sendTask: Task<Void, Never>?
     @State private var showingCwdEditor = false
@@ -994,6 +999,24 @@ public struct ChatView: View {
         .task(id: "\(activeHost?.pairingKey ?? "unpaired")|\(engine.sidecarId)") {
             if isWorkspace { await loadSidebarSessions() }
         }
+        // The rail and the host's health are the host's truth, not this
+        // window's memory of it:  a thread that started or finished
+        // elsewhere, and a host that went away, are both noticed when the
+        // app comes forward.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await refreshFromHost() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            guard let window = note.object as? NSWindow, window === commandWindow else { return }
+            Task { await refreshFromHost() }
+        }
+        // The host is asked about its health on a timer, so a sidecar that
+        // came back or went away is noticed without the owner doing
+        // anything.
+        .task(id: "host-health|\(activeHost?.pairingKey ?? "unpaired")") {
+            guard activeHost != nil else { return }
+            await watchHostHealth()
+        }
         .sheet(isPresented: $showingQuickOpen) {
             quickOpenSheet
         }
@@ -1694,7 +1717,7 @@ public struct ChatView: View {
                 .help(verbosity.detail)
 
                 if let host = activeHost, let store {
-                    HostSwitcher(host: host, store: store, compact: true, onSelect: { picked in
+                    HostSwitcher(host: host, store: store, compact: true, status: hostWatch.health(of: host.id).pickerStatus, onSelect: { picked in
                         // Switching host in place drops the open thread and its
                         // turn.  While a turn runs or messages are queued the
                         // other host opens in a new window, and this one keeps
@@ -2040,23 +2063,74 @@ public struct ChatView: View {
     }
 
     private func statusHelp(for host: ClutchHost) -> String {
-        switch sidecarReachable {
-        case true: return "\(host.name): sidecar reachable"
-        case false: return "\(host.name): sidecar unreachable — check Tailscale and that the chat bridge is running there"
-        case nil: return host.name
+        switch hostWatch.health(of: host.id) {
+        case .reachable: return "\(host.name): sidecar reachable"
+        case .notServing: return "\(host.name): sidecar answered but is not serving this device — check that the chat bridge is running there"
+        case .unreachable: return "\(host.name): sidecar unreachable — check Tailscale and that the chat bridge is running there"
+        case .unknown: return host.name
         }
     }
 
-    private func checkSidecar() async {
-        guard let host = activeHost else { return }
+    /// Asks the host whether its chat bridge is still there.
+    ///
+    /// The answer is the surface's own, not the store's:  the store probes
+    /// the web origin, and the Mac talks to the sidecar, so the sidecar is
+    /// what the surface asks.  The answer is held rather than assumed, so
+    /// the header says what the surface knows and not what it hoped.
+    private func checkSidecar() async -> MacHostWatch? {
+        guard let host = activeHost else { return nil }
+        var probe = MacHostProbe.silent
+        var available = mcodeAvailable
         do {
             let health = try await SessionsClient(host: host).health()
-            guard activeHost?.id == host.id else { return }
-            sidecarReachable = health.ok
-            mcodeAvailable = health.mcodeAvailable
+            guard activeHost?.id == host.id else { return nil }
+            probe = health.ok ? .serving : .notServing
+            available = health.mcodeAvailable
+        } catch ChatClientError.http(let code) where code == 401 || code == 403 {
+            guard activeHost?.id == host.id else { return nil }
+            probe = .notServing
+        } catch ChatClientError.missingToken {
+            // The surface never asked, so it knows nothing:  the host reads
+            // as grey rather than red, because nothing answered.
+            guard activeHost?.id == host.id else { return nil }
+            probe = .notAsked
         } catch {
-            guard activeHost?.id == host.id else { return }
-            sidecarReachable = false
+            guard activeHost?.id == host.id else { return nil }
+            probe = .silent
+        }
+        let watch = hostWatch.recording(MacHostHealth(probe: probe), for: host.id, at: Date())
+        hostWatch = watch
+        mcodeAvailable = available
+        return watch
+    }
+
+    /// Reads the host again, because the window's copy of it goes stale.
+    ///
+    /// The app comes forward often enough that the reads are gated:  two
+    /// reads inside the gate's window are one read, because the host has
+    /// not had time to change in between.
+    private func refreshFromHost() async {
+        let now = Date()
+        guard hostWatch.mayRefresh(at: now) else { return }
+        hostWatch = hostWatch.recordingRefresh(at: now)
+        _ = await checkSidecar()
+        await loadSidebarSessions()
+    }
+
+    /// Asks the host about its health until the window closes.
+    ///
+    /// A host that answered is asked every half minute;  one that did not is
+    /// asked again in five seconds, because a sidecar that is restarting
+    /// answers in seconds rather than minutes.
+    private func watchHostHealth() async {
+        while !Task.isCancelled {
+            guard let watch = await checkSidecar() else { return }
+            let delay = watch.nextProbeDelay(from: Date())
+            do {
+                try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            } catch {
+                return
+            }
         }
     }
 
@@ -2912,7 +2986,7 @@ public struct ChatView: View {
         pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
         // The catalog can take a while on a cold server, so the thread list
         // and the health check do not wait for it.
-        await checkSidecar()
+        _ = await checkSidecar()
         guard turnGeneration == generation, activeHost?.id == host.id else { return }
         // Select a known window or restored-thread engine before requesting
         // its catalog, so an unrelated cold engine probe cannot delay it.

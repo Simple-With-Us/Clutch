@@ -93,3 +93,80 @@ final class MacRunningSessionRegistryTests: XCTestCase {
         XCTAssertTrue(registry.isRunning(hostID: host, engineID: "muse", sessionID: "thread-2"))
     }
 }
+
+final class MacHostWatchTests: XCTestCase {
+    func testProbeAnswersBecomeHealth() {
+        XCTAssertEqual(MacHostHealth(probe: .serving), .reachable)
+        XCTAssertEqual(MacHostHealth(probe: .notServing), .notServing)
+        XCTAssertEqual(MacHostHealth(probe: .silent), .unreachable)
+        XCTAssertEqual(MacHostHealth(probe: .notAsked), .unknown)
+    }
+
+    func testHealthDrawsOnlyTheStatusItHasEarned() {
+        XCTAssertEqual(MacHostHealth.unknown.pickerStatus, .unknown)
+        XCTAssertEqual(MacHostHealth.reachable.pickerStatus, .online)
+        XCTAssertEqual(MacHostHealth.notServing.pickerStatus, .notClutch)
+        XCTAssertEqual(MacHostHealth.unreachable.pickerStatus, .offline)
+    }
+
+    func testAHostThatAnsweredIsProbedSlowlyAndOneThatDidNotIsProbedSoon() {
+        XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .reachable).probeInterval, 30)
+        XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .unknown).probeInterval, 5)
+        XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .notServing).probeInterval, 5)
+        XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .unreachable).probeInterval, 5)
+    }
+
+    func testTheNextProbeCountsFromTheLastAnswer() {
+        let host = UUID()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        let neverAsked = MacHostWatch(hostID: host)
+        XCTAssertEqual(neverAsked.nextProbeDelay(from: start), MacHostWatch.failingInterval)
+
+        let answered = neverAsked.recording(.reachable, for: host, at: start)
+        XCTAssertEqual(answered.nextProbeDelay(from: start), 30)
+        XCTAssertEqual(answered.nextProbeDelay(from: start.addingTimeInterval(28)), 2, accuracy: 0.001)
+        XCTAssertEqual(answered.nextProbeDelay(from: start.addingTimeInterval(45)), 0, accuracy: 0.001)
+    }
+
+    func testActivationBurstsAreOneRead() {
+        let start = Date(timeIntervalSince1970: 2_000_000)
+        let fresh = MacHostWatch(hostID: UUID())
+        XCTAssertTrue(fresh.mayRefresh(at: start))
+        let read = fresh.recordingRefresh(at: start)
+        XCTAssertFalse(read.mayRefresh(at: start.addingTimeInterval(1)))
+        XCTAssertFalse(read.mayRefresh(at: start.addingTimeInterval(1.9)))
+        XCTAssertTrue(read.mayRefresh(at: start.addingTimeInterval(2)))
+    }
+
+    func testTheHealthOfAnotherHostIsUnknown() {
+        let host = UUID()
+        let other = UUID()
+        let watch = MacHostWatch().recording(.reachable, for: host, at: Date())
+        XCTAssertTrue(watch.describes(host))
+        XCTAssertFalse(watch.describes(other))
+        XCTAssertEqual(watch.health(of: host), .reachable)
+        XCTAssertEqual(watch.health(of: other), .unknown)
+    }
+
+    func testRecordingKeepsTheHostAndTheAnswer() {
+        let host = UUID()
+        let when = Date(timeIntervalSince1970: 3_000_000)
+        let watch = MacHostWatch(hostID: host, health: .unknown, lastRefresh: when)
+            .recording(.unreachable, for: host, at: when.addingTimeInterval(1))
+        XCTAssertEqual(watch.hostID, host)
+        XCTAssertEqual(watch.health, .unreachable)
+        XCTAssertEqual(watch.lastProbe, when.addingTimeInterval(1))
+        XCTAssertEqual(watch.lastRefresh, when)
+    }
+
+    func testAReadOfTheHostKeepsTheHealthItAlreadyHas() {
+        let host = UUID()
+        let when = Date(timeIntervalSince1970: 4_000_000)
+        let watch = MacHostWatch()
+            .recording(.reachable, for: host, at: when)
+            .recordingRefresh(at: when.addingTimeInterval(10))
+        XCTAssertEqual(watch.health, .reachable)
+        XCTAssertEqual(watch.lastProbe, when)
+        XCTAssertEqual(watch.lastRefresh, when.addingTimeInterval(10))
+    }
+}
