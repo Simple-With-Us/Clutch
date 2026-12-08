@@ -14,6 +14,10 @@ enum Copy {
         sentences.joined(separator: sentenceGap)
     }
 
+    /// The Mac composer's key hints.  SwiftUI sends on Return and starts a
+    /// new line on Option+Return, so the footer says that and nothing else.
+    static let macComposerKeys = "Return sends \u{00B7} Option+Return adds a line \u{00B7} \u{2318}Return also sends"
+
     static let pairCommand = "clutch-pair-ios"
 }
 

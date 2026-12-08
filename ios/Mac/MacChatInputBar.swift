@@ -193,7 +193,7 @@ struct MacChatInputBar: View {
                 "Queue sends after this turn; Steer gives the active turn a new instruction."
             )
         }
-        return "Return sends · Shift+Return adds a line · ⌘Return also sends"
+        return Copy.macComposerKeys
     }
 
     private func sendUsingDefaultAction() {
