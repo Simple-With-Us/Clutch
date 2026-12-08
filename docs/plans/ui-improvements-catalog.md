@@ -98,7 +98,7 @@ Each item carries an ID, the improvement, why it matters, the evidence, and a st
 - **I2 — Status contrast** (Partial).  Tuned tokens landed on tool card, plan panel, permission card (#294); host picker and hosts sheet remain.
 - **I3 — Reduce Motion everywhere** (Partial).  Gated on migrated surfaces (#294); remaining sites Open.
 - **I4 — VoiceOver fixes** (Partial).  Tool-card labels name tool and status (#298); #303 made accessibility honest per its title.  Open: bubble role labels, host-picker status speech.
-- **I5 — Colour-only status removed** (Open).  `HostSwitcher.swift:64-70`, `ChatViewMac.swift:1166-1168`.
+- **I5 — Colour-only status removed** (Landed, #346).  The host picker draws a status symbol in a status colour and says the word through its accessibility value, and the Mac app draws the same component, so the cited `ChatViewMac.swift` lines hold no colour-only status.  A sweep of the live app found no other status, state or outcome carried by colour alone, and #380 holds every host and tool status to its own mark and its own word.
 - **I6 — Haptics** (Open).  Send, stop, permission arrival, turn complete, thread select.
 - **I7 — Focus rings for plain buttons** (Open).  34 `.buttonStyle(.plain)` sites.
 
