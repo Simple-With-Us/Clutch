@@ -234,4 +234,118 @@ final class ClutchActivityTests: XCTestCase {
         XCTAssertEqual(split.waiting.count, 1)
         XCTAssertEqual(split.running.count, 1)
     }
+
+    // MARK: - The state the host answers with
+
+    func testTheHostStateReadsTheTimestampOnApplesScale() {
+        // The route is read by the app's own decoder, not by the system, so
+        // the scale is named:  the host writes seconds since 2001-01-01, the
+        // same scale the pushed content-state carries, and 721692800 is
+        // 1_700_000_000 on that scale.
+        let json = """
+        {"waitingCount":1,"runningCount":2,"sessions":[{"id":"s1","title":"Needs Me","status":"waiting"}],"updatedAt":721692800}
+        """
+
+        let decoded = try? ActivityStateClient.decode(Data(json.utf8))
+
+        XCTAssertEqual(decoded?.waitingCount, 1)
+        XCTAssertEqual(decoded?.runningCount, 2)
+        XCTAssertEqual(decoded?.sessions.count, 1)
+        XCTAssertEqual(decoded?.sessions.first?.id, "s1")
+        XCTAssertEqual(decoded?.sessions.first?.title, "Needs Me")
+        XCTAssertEqual(decoded?.sessions.first?.status, .waiting)
+        XCTAssertEqual(decoded?.updatedAt.timeIntervalSince1970, 1_700_000_000)
+    }
+
+    func testTheHostStateReadsARunningThread() {
+        let json = """
+        {"waitingCount":0,"runningCount":1,"sessions":[{"id":"s2","title":"Working","status":"running"}],"updatedAt":721692800}
+        """
+
+        let decoded = try? ActivityStateClient.decode(Data(json.utf8))
+
+        XCTAssertEqual(decoded?.waitingCount, 0)
+        XCTAssertEqual(decoded?.runningCount, 1)
+        XCTAssertEqual(decoded?.sessions.first?.status, .running)
+        XCTAssertEqual(decoded?.updatedAt.timeIntervalSince1970, 1_700_000_000)
+    }
+
+    func testTheHostStateCarriesNoRequestDetail() {
+        // The answer is what the lock screen renders, so the fields it has
+        // are the fields the lock screen may show:  a tool name, a command
+        // or a path has no field in it.
+        let json = """
+        {"waitingCount":1,"runningCount":0,"sessions":[{"id":"s1","title":"Refactor The Parser","status":"waiting"}],"updatedAt":721692800}
+        """
+
+        guard let decoded = try? ActivityStateClient.decode(Data(json.utf8)) else {
+            return XCTFail("the host state did not decode")
+        }
+        let text = String(data: (try? JSONEncoder().encode(decoded)) ?? Data(), encoding: .utf8) ?? ""
+
+        XCTAssertEqual(decoded.sessions.first?.title, "Refactor The Parser")
+        XCTAssertFalse(text.contains("tool"))
+        XCTAssertFalse(text.contains("path"))
+    }
+
+    func testTheHostStateRouteIsTheOneTheHostServes() {
+        // The route is named on both sides, and a phone that asked for
+        // another one would get nothing.
+        XCTAssertEqual(ActivityStateClient.path, "/clutch/v1/activity")
+    }
+
+    // MARK: - The host's answer and the poll that fetches it
+
+    func testAnAnswerThatIsTooOldIsNotShown() {
+        // A failed request leaves the answer as it was, so the answer has
+        // to age out on its own:  once it is older than it may be, the
+        // phone's own view is shown again.
+        let received = Date(timeIntervalSince1970: 1_700_000_000)
+
+        XCTAssertTrue(ClutchActivityHostAnswer.isUsable(receivedAt: received, now: received.addingTimeInterval(5)))
+        XCTAssertFalse(ClutchActivityHostAnswer.isUsable(receivedAt: received, now: received.addingTimeInterval(600)))
+        XCTAssertFalse(ClutchActivityHostAnswer.isUsable(receivedAt: nil, now: received))
+    }
+
+    func testAFailureAfterASuccessLetsThePhoneOwnViewBack() {
+        // The sequence the island actually sees:  the host answers, the
+        // answer is shown, the next request fails and leaves the answer
+        // where it was, and the answer then goes stale on its own.
+        let received = Date(timeIntervalSince1970: 1_700_000_000)
+
+        XCTAssertTrue(ClutchActivityHostAnswer.isUsable(receivedAt: received, now: received.addingTimeInterval(5)))
+        XCTAssertFalse(ClutchActivityHostAnswer.isUsable(receivedAt: received, now: received.addingTimeInterval(40)))
+    }
+
+    func testThePollWaitsForItsInterval() {
+        // A poll that is not due yet is not one, and the first poll of a
+        // foreground app is always due.  The cadence is the policy's own,
+        // so a change to it cannot drift away from the test.
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let interval = ClutchActivityPoll.interval
+
+        XCTAssertTrue(ClutchActivityPoll.isDue(isForeground: true, lastPollAt: nil, now: now, interval: interval))
+        XCTAssertFalse(ClutchActivityPoll.isDue(isForeground: true, lastPollAt: now, now: now.addingTimeInterval(1), interval: interval))
+        XCTAssertTrue(ClutchActivityPoll.isDue(isForeground: true, lastPollAt: now, now: now.addingTimeInterval(interval), interval: interval))
+    }
+
+    func testThePhoneDoesNotPollInTheBackground() {
+        // A phone that is not running is the relay's job:  the poll runs in
+        // the foreground only.
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let interval = ClutchActivityPoll.interval
+
+        XCTAssertFalse(ClutchActivityPoll.isDue(isForeground: false, lastPollAt: nil, now: now, interval: interval))
+        XCTAssertFalse(ClutchActivityPoll.isDue(isForeground: false, lastPollAt: now, now: now.addingTimeInterval(600), interval: interval))
+    }
+
+    func testAFailedRequestNamesItsFailureAndNotItsAddress() {
+        // A transport error carries the address it tried, so only the kind
+        // of failure is named.
+        XCTAssertEqual(ActivityStateClient.failureReason(ChatClientError.http(401)), "status=401")
+        XCTAssertEqual(ActivityStateClient.failureReason(ChatClientError.missingToken), "no credential")
+        XCTAssertEqual(ActivityStateClient.failureReason(URLError(.timedOut)), "transport")
+    }
 }
+
