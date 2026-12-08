@@ -319,6 +319,9 @@ public struct SessionsView: View {
     @AppStorage("codes.clutch.workspace.saved-filters", store: HostStore.resolveDefaults())
     private var savedFiltersData = Data()
     @State private var pinnedIds: Set<String> = []
+    /// When the owner last had each thread open, so a thread the engine
+    /// wrote to since carries an unread mark.
+    @State private var seenDates: [String: Date] = [:]
     @State private var projects = ThreadProjectStore.shared
     /// The row prompt on screen (rename or new Project), if any.
     @State private var rowPrompt: RowPrompt?
@@ -350,6 +353,12 @@ public struct SessionsView: View {
         self.hostStatus = hostStatus
         self.onCheckHost = onCheckHost
         _model = State(initialValue: SessionsModel(host: host))
+        // The engine the owner last picked on this host is remembered, so
+        // the list opens on the engine they were working in.
+        _engine = State(initialValue: EngineChoicePreferences.engine(
+            for: host,
+            scope: EngineChoicePreferences.threadsScope
+        ) ?? "mcode")
     }
 
     public var body: some View {
@@ -359,8 +368,13 @@ public struct SessionsView: View {
         } detail: {
             detail
         }
-        .onChange(of: selection) { _, value in
+        .onChange(of: selection) { old, value in
             preferredColumn = value == .none ? .sidebar : .detail
+            // The thread the owner just opened is seen, and so is the one
+            // they just left:  the mark on a row means the engine wrote to
+            // that thread while it was not on screen.
+            markSeen(old)
+            markSeen(value)
         }
         .onChange(of: threadLinkRouter.pending) { _, _ in
             openPendingThread()
@@ -384,6 +398,7 @@ public struct SessionsView: View {
             // threads.
             model = SessionsModel(host: host)
             pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
+            seenDates = UnreadThreadStore.seenDates(forHost: host.id)
             // The list and the catalog are read together: the list must not
             // wait on a host that serves no catalog, and the catalog must not
             // wait on the list.
@@ -764,6 +779,22 @@ public struct SessionsView: View {
         .padding(.vertical, ClutchSpacing.tight)
     }
 
+    /// Record that the owner has looked at a thread, so its row stops
+    /// carrying the unread mark.
+    ///
+    /// A thread is seen when it is opened and when it is left:  the mark
+    /// answers "what changed while you were not in it", and a turn that
+    /// finishes after the owner walks away is exactly that.
+    private func markSeen(_ selection: HomeSelection) {
+        guard case .thread(let id, let selectionEngine) = selection else { return }
+        UnreadThreadStore.markSeen(
+            hostId: host.id,
+            engine: selectionEngine ?? engine,
+            sessionId: id
+        )
+        seenDates = UnreadThreadStore.seenDates(forHost: host.id)
+    }
+
     /// One thread row with its context menu, shared by the pinned and folder
     /// sections.  The row renders without its own button: the List's
     /// selection binding is what opens the thread on a phone.
@@ -783,9 +814,34 @@ public struct SessionsView: View {
             isLoading: false,
             isDisabled: false,
             onSelect: { _ in },
+            isUnread: UnreadThreadStore.isUnread(
+                threadID: UnreadThreadStore.threadID(engine: engine, sessionId: session.sessionId),
+                updatedAt: session.updated,
+                seenDates: seenDates
+            ),
             isListSelectable: true
         )
         .tag(HomeSelection.thread(session.sessionId, engine: engine))
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            Button {
+                ThreadPinStore.toggle(session.sessionId, forHost: host.id)
+                pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
+            } label: {
+                Label(
+                    pinnedIds.contains(session.sessionId) ? "Unpin" : "Pin",
+                    systemImage: pinnedIds.contains(session.sessionId) ? "pin.slash" : "pin"
+                )
+            }
+            .tint(ClutchColor.accent)
+            Button {
+                promptText = session.title ?? ""
+                rowPrompt = .rename(session)
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
+            .tint(ClutchColor.accent)
+            .disabled(failureText != nil)
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
                 Task { await model.setArchived(session, archived: session.archived != true) }
@@ -800,6 +856,11 @@ public struct SessionsView: View {
         }
         .contextMenu {
             Button {
+                selection = .thread(session.sessionId, engine: engine)
+            } label: {
+                Label("Preview Thread", systemImage: "eye")
+            }
+            Button {
                 ThreadPinStore.toggle(session.sessionId, forHost: host.id)
                 pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
             } label: {
@@ -808,6 +869,21 @@ public struct SessionsView: View {
                     systemImage: pinnedIds.contains(session.sessionId) ? "pin.slash" : "pin"
                 )
             }
+            #if os(iOS)
+            Divider()
+            Button {
+                UIPasteboard.general.string = session.sessionId
+            } label: {
+                Label("Copy Session ID", systemImage: "doc.on.doc")
+            }
+            if let cwd = session.cwd, !cwd.isEmpty {
+                Button {
+                    UIPasteboard.general.string = cwd
+                } label: {
+                    Label("Copy Working Directory", systemImage: "folder")
+                }
+            }
+            #endif
             Button {
                 promptText = session.title ?? ""
                 rowPrompt = .rename(session)
@@ -816,6 +892,12 @@ public struct SessionsView: View {
             }
             .disabled(failureText != nil)
             Menu {
+                Button {
+                    Task { await model.assign(session, projectId: nil) }
+                } label: {
+                    Label("None", systemImage: "folder.badge.minus")
+                }
+                Divider()
                 ForEach(model.projects) { project in
                     Button {
                         Task { await model.assign(session, projectId: project.id) }
@@ -827,13 +909,6 @@ public struct SessionsView: View {
                         }
                     }
                 }
-                if session.projectId != nil {
-                    Button {
-                        Task { await model.assign(session, projectId: nil) }
-                    } label: {
-                        Label("No Project", systemImage: "folder.badge.minus")
-                    }
-                }
                 Divider()
                 Button {
                     promptText = ""
@@ -842,26 +917,18 @@ public struct SessionsView: View {
                     Label("New Project…", systemImage: "folder.badge.plus")
                 }
             } label: {
-                Label("Move To Project", systemImage: "folder")
+                Label("Assign To Project", systemImage: "folder")
             }
             .disabled(failureText != nil)
             Button {
                 Task { await model.setArchived(session, archived: session.archived != true) }
             } label: {
                 Label(
-                    session.archived == true ? "Restore Thread" : "Archive Thread",
+                    session.archived == true ? "Restore From Archive" : "Archive",
                     systemImage: session.archived == true ? "tray.and.arrow.up" : "archivebox"
                 )
             }
             .disabled(failureText != nil)
-            Divider()
-            #if os(iOS)
-            Button {
-                UIPasteboard.general.string = session.sessionId
-            } label: {
-                Label("Copy Session ID", systemImage: "doc.on.doc")
-            }
-            #endif
         }
     }
 
@@ -1055,6 +1122,9 @@ public struct SessionsView: View {
         guard id != engine else { return }
         engine = id
         model.engine = id
+        // The engine the owner picked is remembered for this host, so the
+        // list opens on it next time.
+        EngineChoicePreferences.remember(id, for: host, scope: EngineChoicePreferences.threadsScope)
         searchText = ""
         rowPrompt = nil
         // The open thread is dropped, because a thread belongs to the engine

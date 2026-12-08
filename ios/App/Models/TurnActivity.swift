@@ -219,3 +219,86 @@ public final class TurnActivity {
         }
     }
 }
+
+/// When the owner last looked at each thread, per host.
+///
+/// The sidecar publishes no unread flag of its own, so the phone works it
+/// out:  a thread the engine wrote to after the owner last had it open
+/// carries something they have not seen.  The engine stamps that write
+/// time on the thread, so a turn that ran on the Mac marks the thread
+/// here as well.
+///
+/// The marks are per host and per engine:  two engines number their own
+/// sessions, so a MiniMax Code thread and a Muse Code thread can carry
+/// the same raw id and are not the same thread.
+public enum UnreadThreadStore {
+    /// The key one host's seen threads live under.
+    public static func storageKey(hostId: UUID) -> String {
+        "codes.clutch.seen-threads.\(hostId.uuidString)"
+    }
+
+    /// One thread's identity in the store:  the engine that owns it and
+    /// the id it has there.
+    public static func threadID(engine: String, sessionId: String) -> String {
+        "\(engine)|\(sessionId)"
+    }
+
+    /// When each thread was last looked at, from a stored JSON table.
+    public static func seenDates(preferencesJSON: String?) -> [String: Date] {
+        seenIntervals(preferencesJSON: preferencesJSON).compactMapValues {
+            Date(timeIntervalSince1970: $0)
+        }
+    }
+
+    /// The stored JSON table with one thread marked as looked at.
+    public static func setting(threadID: String, seenAt: Date, preferencesJSON: String?) -> String {
+        var table = seenIntervals(preferencesJSON: preferencesJSON)
+        table[threadID] = seenAt.timeIntervalSince1970
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(table), let json = String(data: data, encoding: .utf8) else {
+            return preferencesJSON ?? "{}"
+        }
+        return json
+    }
+
+    /// When each of one host's threads was last looked at.
+    public static func seenDates(forHost hostId: UUID, defaults: UserDefaults = .standard) -> [String: Date] {
+        seenDates(preferencesJSON: defaults.string(forKey: storageKey(hostId: hostId)))
+    }
+
+    /// Mark one thread as looked at.
+    public static func markSeen(
+        hostId: UUID,
+        engine: String,
+        sessionId: String,
+        at date: Date = .now,
+        defaults: UserDefaults = .standard
+    ) {
+        let key = storageKey(hostId: hostId)
+        let json = setting(
+            threadID: threadID(engine: engine, sessionId: sessionId),
+            seenAt: date,
+            preferencesJSON: defaults.string(forKey: key)
+        )
+        defaults.set(json, forKey: key)
+    }
+
+    /// True when the engine wrote to the thread after the owner last had
+    /// it open.
+    ///
+    /// A thread that was never opened carries no mark:  the mark answers
+    /// "what changed while you were not in it", and a thread nobody looked
+    /// at has no such moment.
+    public static func isUnread(threadID: String, updatedAt: Date?, seenDates: [String: Date]) -> Bool {
+        guard let updatedAt, let seen = seenDates[threadID] else { return false }
+        return updatedAt > seen
+    }
+
+    private static func seenIntervals(preferencesJSON: String?) -> [String: Double] {
+        guard let preferencesJSON,
+              let data = preferencesJSON.data(using: .utf8),
+              let table = try? JSONDecoder().decode([String: Double].self, from: data) else { return [:] }
+        return table
+    }
+}

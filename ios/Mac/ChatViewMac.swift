@@ -2008,6 +2008,15 @@ public struct ChatView: View {
         } else {
             MacAgentEngineStore.save(next)
         }
+        // The choice is kept per host as well, so the next server does not
+        // inherit this one's engine.
+        if let host = activeHost {
+            EngineChoicePreferences.remember(
+                next.sidecarId,
+                for: host,
+                scope: isWorkspace ? EngineChoicePreferences.threadsScope : EngineChoicePreferences.agentScope
+            )
+        }
         resetTurnState()
         sessionId = nil
         if isWorkspace {
@@ -2924,7 +2933,13 @@ public struct ChatView: View {
             ? MacMcodeStore.load(for: host).flatMap { ChatEngine(rawValue: $0.engine ?? "mcode") }
             : nil
         let storedEngine = isWorkspace ? MacEngineStore.load() : MacAgentEngineStore.load()
-        if let target = preferredEngine ?? requestEngine ?? restoredEngine ?? storedEngine {
+        // The engine the owner picked is remembered per host, so a second
+        // server does not inherit the first one's engine.
+        let rememberedEngine = EngineChoicePreferences.engine(
+            for: host,
+            scope: isWorkspace ? EngineChoicePreferences.threadsScope : EngineChoicePreferences.agentScope
+        ).flatMap { ChatEngine(rawValue: $0) }
+        if let target = preferredEngine ?? requestEngine ?? restoredEngine ?? rememberedEngine ?? storedEngine {
             engine = target
         }
         async let catalogTask = loadCatalog(expectedGeneration: generation, for: engine)
