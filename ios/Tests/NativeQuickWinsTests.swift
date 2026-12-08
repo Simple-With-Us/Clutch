@@ -66,6 +66,63 @@ final class NativeQuickWinsTests: XCTestCase {
     }
     #endif
 
+    /// C3: a refused tap says so.  A send on a thread that is not open and
+    /// an answer for a permission that is gone used to vanish without a
+    /// word, so the owner could not tell whether the tap had landed.
+    @MainActor
+    func testARefusedSendSaysSoInsteadOfVanishing() throws {
+        let drafts = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = SessionThreadModel(
+            host: ClutchHost(name: "Fixture", origin: URL(string: "https://fixture.example")!),
+            session: AcpSessionInfo(sessionId: "fixture-thread"),
+            draftDirectory: drafts
+        )
+        defer {
+            model.flushDraft()
+            try? FileManager.default.removeItem(at: drafts)
+        }
+        // The thread did not open, so the send has nowhere to go.
+        model.phase = .failed("The host did not answer.")
+        model.draft = "A message with nowhere to go"
+        model.send()
+        let error = try XCTUnwrap(model.sendError)
+        XCTAssertTrue(error.contains("not sent"), error)
+        // The words stay in the composer: a refused send loses nothing.
+        XCTAssertEqual(model.draft, "A message with nowhere to go")
+    }
+
+    @MainActor
+    func testARefusedPermissionAnswerSaysSoInsteadOfVanishing() throws {
+        let drafts = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let model = SessionThreadModel(
+            host: ClutchHost(name: "Fixture", origin: URL(string: "https://fixture.example")!),
+            session: AcpSessionInfo(sessionId: "fixture-thread"),
+            draftDirectory: drafts
+        )
+        defer {
+            model.flushDraft()
+            try? FileManager.default.removeItem(at: drafts)
+        }
+        model.phase = .ready
+        // Nothing is waiting any more, so the answer has nowhere to go.
+        model.answerPermission(AcpPermissionAnswer(requestId: "perm-1", optionId: "allow-once"))
+        var error = try XCTUnwrap(model.sendError)
+        XCTAssertTrue(error.contains("no longer waiting"), error)
+
+        // A request on screen with no live turn yet is refused the same way:
+        // the answer rides on the turn, and there is no turn to ride on.
+        model.sendError = nil
+        model.pendingPermissions.arrive(AcpPermissionRequest(
+            requestId: "perm-1",
+            title: "Run a command",
+            toolName: "bash",
+            options: [AcpPermissionOption(optionId: "allow-once", kind: "allow_once", name: "Allow once")]
+        ))
+        model.answerPermission(AcpPermissionAnswer(requestId: "perm-1", optionId: "allow-once"))
+        error = try XCTUnwrap(model.sendError)
+        XCTAssertTrue(error.contains("has not started"), error)
+    }
+
     func testSentryEnvironmentSplitsBuildStreams() {
         XCTAssertEqual(
             SentryTelemetry.environmentName(isDebug: true, receiptLastPathComponent: "receipt"),

@@ -685,7 +685,21 @@ public struct ChatView: View {
     ///
     /// The answer goes to the sidecar, which hands it to the engine.
     private func answerPermission(_ answer: AcpPermissionAnswer) {
-        guard let request = pendingPermissions.first, let host = activeHost, let sessionId else { return }
+        // An answer for a request that is gone, or for a turn that has not
+        // started, has nowhere to go.  The tap used to vanish; each refusal
+        // says what happened instead.
+        guard let request = pendingPermissions.first else {
+            sendError = "This permission request is no longer waiting for an answer, so the answer was not sent."
+            return
+        }
+        guard let host = activeHost else {
+            sendError = "No host is paired, so the answer was not sent.\u{00A0} Pair your Mac and try again."
+            return
+        }
+        guard let sessionId else {
+            sendError = "This turn has not started yet, so the answer was not sent.\u{00A0} Try again once the turn is running."
+            return
+        }
         // The request the owner was answering can turn over while they
         // confirm it.  An answer for a request that is no longer the one on
         // screen is dropped, so it cannot approve whatever replaced it.
@@ -731,7 +745,10 @@ public struct ChatView: View {
             queueDraft()
             return false
         }
-        guard let host = activeHost else { return false }
+        guard let host = activeHost else {
+            sendError = "No host is paired, so the message was not sent.\u{00A0} Pair your Mac and try again."
+            return false
+        }
         guard let myUid = manager.myUid else {
             sendError = "Chat is still connecting — try again in a moment."
             return false
