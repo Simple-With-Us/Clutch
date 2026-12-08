@@ -85,7 +85,7 @@ public struct HostSwitcher: View {
                 // accessibility value below says the word out loud.
                 Image(systemName: shownStatus.symbol)
                     .font(compact ? ClutchFont.microStrong : ClutchFont.captionStrong)
-                    .foregroundStyle(statusColor)
+                    .foregroundStyle(shownStatus.statusColor)
                     .accessibilityHidden(true)
                 Text(host.name)
                     .font(compact ? ClutchFont.captionStrong : .subheadline.weight(.semibold))
@@ -129,14 +129,22 @@ public struct HostSwitcher: View {
 
     /// The state on show: the surface's word when it has one, else the probe's.
     private var shownStatus: HostStatus { status ?? host.status }
+}
 
-    /// The host's probe result, in the contrast-tuned status colours.
-    private var statusColor: Color {
-        switch shownStatus {
+/// The colour a host status draws in, from the token layer.
+///
+/// The picker and the hosts sheet both show where a host stands, so the four
+/// states map to one set of colours here rather than two: a host that reads
+/// as a success in the picker reads as a success in the sheet, in both
+/// appearances.  The colours are the tuned status tokens, so they carry the
+/// contrast the token layer already encodes.
+extension HostStatus {
+    public var statusColor: Color {
+        switch self {
         case .online: return ClutchColor.success
         case .notClutch: return ClutchColor.warning
         case .offline: return ClutchColor.danger
-        case .unknown: return ClutchColor.textTertiary
+        case .unknown: return ClutchColor.textSecondary
         }
     }
 }
