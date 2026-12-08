@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import Clutch
 
 /// The gate that decides whether the native app can talk to the active host.
@@ -68,6 +69,38 @@ final class HostGateTests: XCTestCase {
         let state = await HostGate.check(host: host, timeout: 2)
         guard case .unreachable = state else {
             return XCTFail("expected an unreachable host, got \(state)")
+        }
+    }
+}
+
+/// The host status vocabulary.
+///
+/// I5: a status is never colour alone.  Every host status carries its own
+/// mark and its own word as well as its colour, so the picker still reads
+/// on a grayscale screen and VoiceOver still says the word out loud.  A
+/// status that arrived without a mark would put the bare swatch back, and
+/// the swatch is what this item removed.
+final class HostStatusVocabularyTests: XCTestCase {
+    private let statuses: [HostStatus] = [.online, .notClutch, .offline, .unknown]
+
+    func testEveryHostStatusHasItsOwnMarkAndWord() {
+        for status in statuses {
+            XCTAssertFalse(status.symbol.isEmpty, "\(status) carries no symbol")
+            XCTAssertFalse(status.label.isEmpty, "\(status) carries no label")
+        }
+        // Two statuses that shared a mark would read as one in grayscale.
+        XCTAssertEqual(Set(statuses.map(\.symbol)).count, statuses.count)
+        XCTAssertEqual(Set(statuses.map(\.label)).count, statuses.count)
+    }
+
+    func testEveryHostStatusMarkIsASymbolTheSystemHas() {
+        // A mark the system does not have draws nothing, which would leave
+        // the colour as the only thing left to read.
+        for status in statuses {
+            XCTAssertNotNil(
+                UIImage(systemName: status.symbol),
+                "\(status) asks for \(status.symbol), which is not a system symbol"
+            )
         }
     }
 }

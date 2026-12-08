@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import Clutch
 
 /// The tool call tree.
@@ -168,6 +169,28 @@ final class ToolStatusMappingTests: XCTestCase {
 
     func testAnUnknownStatusWordStaysRunning() {
         XCTAssertEqual(ClutchStatus(toolStatus: "something-new"), .running)
+    }
+
+    func testEveryStatusCarriesItsOwnMarkAndWord() {
+        // I5: a status is never colour alone.  Every entry in the vocabulary
+        // carries its own mark and its own word as well as its colour, so
+        // the card still reads on a grayscale screen and VoiceOver still
+        // says the word out loud.
+        let statuses: [ClutchStatus] = [.success, .warning, .danger, .running, .idle]
+        for status in statuses {
+            XCTAssertFalse(status.symbol.isEmpty, "\(status) carries no symbol")
+            XCTAssertFalse(status.label.isEmpty, "\(status) carries no label")
+            XCTAssertFalse(status.toolStatusLabel.isEmpty, "\(status) carries no tool label")
+            // A mark the system does not have draws nothing, which would
+            // leave the colour as the only thing left to read.
+            XCTAssertNotNil(
+                UIImage(systemName: status.symbol),
+                "\(status) asks for \(status.symbol), which is not a system symbol"
+            )
+        }
+        // Two statuses that shared a mark would read as one in grayscale.
+        XCTAssertEqual(Set(statuses.map(\.symbol)).count, statuses.count)
+        XCTAssertEqual(Set(statuses.map(\.label)).count, statuses.count)
     }
 }
 
