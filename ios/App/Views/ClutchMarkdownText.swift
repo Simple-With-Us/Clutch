@@ -82,6 +82,22 @@ public struct ClutchMarkdownText: View {
         self.expandsHorizontally = expandsHorizontally
     }
 
+    /// The words a screen reader reads for this markdown.
+    ///
+    /// The prose is drawn with its inline markdown interpreted, so the
+    /// words on the screen are the words a reader hears, and not the
+    /// markup around them.  Fenced code is read as it was written.
+    public static func spokenText(for source: String) -> String {
+        ClutchMarkdownCache.blocks(for: source).blocks.map { block in
+            switch block {
+            case .prose(let prose):
+                return String(ClutchMarkdownCache.prose(for: prose).characters)
+            case .code(_, let code):
+                return code
+            }
+        }.joined(separator: "\n")
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: ClutchSpacing.snug) {
             ForEach(Array(blocks.blocks.enumerated()), id: \.offset) { _, block in

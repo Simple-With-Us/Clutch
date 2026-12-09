@@ -234,3 +234,18 @@ public struct ClutchHost: Identifiable, Codable, Equatable, Hashable {
         }
     }
 }
+
+extension ClutchHost {
+    /// What VoiceOver reads for this host in the picker:  the name, then
+    /// the status in words.
+    ///
+    /// The picker draws a status mark beside every host it lists, and the
+    /// mark is a picture:  its colour never reaches the ear.  So the
+    /// spoken half of the picker names the status in words, the way the
+    /// owner reads the word beside the mark.  The status is a parameter
+    /// because a surface can know better than the probe does:  the host
+    /// the owner is on speaks the state that surface shows.
+    public func spokenSummary(status: HostStatus? = nil) -> String {
+        "\(name), \((status ?? self.status).label)"
+    }
+}
