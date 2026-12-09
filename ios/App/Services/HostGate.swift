@@ -13,8 +13,45 @@ public enum HostGateState: Equatable, Sendable {
     case needsPairing
     /// The sidecar could not be reached at all.
     case unreachable(String)
+    /// The sidecar did not answer in time.
+    ///
+    /// This is not the same as a host that is gone.  A sleeping or busy Mac
+    /// looks exactly like this: the health check asked and nothing came back
+    /// inside the timeout.  The thread the owner is in the middle of, and
+    /// the draft in it, are worth more than a card that says the host is
+    /// gone, so a timeout degrades in place instead of replacing the
+    /// surface.
+    case timedOut(String)
 
     public var isReady: Bool { self == .ready }
+
+    /// Whether the host only failed to answer in time.
+    public var isDegraded: Bool {
+        if case .timedOut = self { return true }
+        return false
+    }
+
+    /// The card that replaces the surface, when there is one.
+    ///
+    /// A degraded state carries no card.  The card is for the states that
+    /// really stop the surface from working, and a host that merely did not
+    /// answer in time is not one of them.
+    public var card: HostGateCardState? {
+        switch self {
+        case .ready, .timedOut: return nil
+        case .needsPairing: return .needsPairing
+        case .unreachable(let reason): return .unreachable(reason)
+        }
+    }
+
+    /// Whether the gate state stops the surface from being used.
+    public var blocksSurface: Bool { card != nil }
+
+    /// What the degraded state says, when it has something to say.
+    public var degradedReason: String? {
+        if case .timedOut(let reason) = self { return reason }
+        return nil
+    }
 
     /// The host state the picker shows, when the gate knows better than the
     /// probe does.
@@ -27,6 +64,25 @@ public enum HostGateState: Equatable, Sendable {
     public var pickerStatus: HostStatus? {
         switch self {
         case .ready: return nil
+        case .timedOut: return .unknown
+        case .needsPairing, .unreachable: return card?.pickerStatus
+        }
+    }
+}
+
+/// The gate states that replace the surface with the card.
+///
+/// The card is its own type so a degraded state cannot be drawn as one: the
+/// surface of a host that merely failed to answer in time stays on screen.
+public enum HostGateCardState: Equatable, Sendable {
+    /// The sidecar is there, but it does not accept this device's token.
+    case needsPairing
+    /// The sidecar could not be reached at all.
+    case unreachable(String)
+
+    /// The host state the picker shows beside the card.
+    public var pickerStatus: HostStatus? {
+        switch self {
         case .needsPairing: return .notClutch
         case .unreachable: return .offline
         }
@@ -52,11 +108,55 @@ public enum HostGate {
         }
     }
 
+    /// Classifies a transport failure.
+    ///
+    /// A timeout is its own state rather than a failure like any other: the
+    /// health check asked and nothing came back inside the timeout, which is
+    /// what a sleeping or busy Mac looks like.  Every other transport
+    /// failure is left alone here, so the caller keeps treating it as a
+    /// host that cannot be reached.
+    public static func classify(error: Error, timeout: TimeInterval) -> HostGateState? {
+        guard isTimeout(error) else { return nil }
+        return .timedOut(timeoutReason(seconds: timeout))
+    }
+
+    /// Whether the failure is the request running out of time.
+    public static func isTimeout(_ error: Error) -> Bool {
+        let failure = error as NSError
+        if failure.domain == NSURLErrorDomain, failure.code == NSURLErrorTimedOut {
+            return true
+        }
+        if let urlError = error as? URLError, urlError.code == .timedOut {
+            return true
+        }
+        return false
+    }
+
+    /// What a timeout says, in the words the owner reads.
+    private static func timeoutReason(seconds: TimeInterval) -> String {
+        let rounded = seconds.rounded()
+        let count = rounded == seconds ? "\(Int(rounded))" : "\(seconds)"
+        return "The host did not answer within \(count) \(rounded == 1 ? "second" : "seconds")."
+    }
+
     /// Asks the sidecar's health route how it stands with this device.
     ///
     /// A device with no token cannot ask, and it cannot be answered either,
     /// so it needs pairing.
     public static func check(host: ClutchHost, timeout: TimeInterval = 10) async -> HostGateState {
+        await check(host: host, timeout: timeout, session: .shared)
+    }
+
+    /// The same check, over a session the caller hands over.
+    ///
+    /// The session is a parameter so a test can give the gate a transport
+    /// that fails the way a slow host fails, instead of needing a host
+    /// that is really not there.
+    static func check(
+        host: ClutchHost,
+        timeout: TimeInterval,
+        session: URLSession
+    ) async -> HostGateState {
         guard let token = host.chatToken, !token.isEmpty else { return .needsPairing }
         var comps = URLComponents()
         comps.scheme = host.origin.scheme
@@ -71,7 +171,7 @@ public enum HostGate {
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (_, response) = try await URLSession.shared.data(for: request)
+            let (_, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status != 0 else {
                 ClutchLog.host.notice("gate unreachable (no answer)")
@@ -82,9 +182,17 @@ public enum HostGate {
             case .ready: ClutchLog.host.debug("gate ready")
             case .needsPairing: ClutchLog.host.notice("gate needs pairing")
             case .unreachable: ClutchLog.host.error("gate unreachable status=\(status, privacy: .public)")
+            case .timedOut: ClutchLog.host.notice("gate timed out")
             }
             return state
         } catch {
+            // A timeout is not a host that is gone, so it gets its own
+            // state: the surface stays up for it, and the owner keeps the
+            // thread and the draft they were working on.
+            if let state = classify(error: error, timeout: timeout) {
+                ClutchLog.host.notice("gate timed out")
+                return state
+            }
             ClutchLog.host.error("gate unreachable (transport)")
             return .unreachable(error.localizedDescription)
         }

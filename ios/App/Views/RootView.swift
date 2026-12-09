@@ -278,17 +278,39 @@ struct RootView: View {
     /// the exact moment a sleeping Mac makes that likely.  The surface stays
     /// mounted underneath, and the card covers it fully, so nothing behind
     /// it can be tapped while the host is down.
+    ///
+    /// A host that merely did not answer in time is not down, and the card
+    /// is not the answer for it.  The card covers the surface, and covering
+    /// the surface is what took the open thread and its draft away from the
+    /// owner.  So a timeout gets a strip under the surface instead: the
+    /// thread stays where it was, the draft stays in the composer, and the
+    /// owner is told what happened in one line.  Only the states that really
+    /// stop the surface — a host that needs pairing, a host that cannot be
+    /// reached — put the card over it.
     @MainActor
     private func gated<Content: View>(_ content: Content, host: ClutchHost) -> some View {
-        ZStack {
+        let identity = WorkspaceHostIdentity(host)
+        let isTarget = gateTarget == identity
+        return ZStack {
             content
-                .allowsHitTesting(gateTarget != WorkspaceHostIdentity(host) || gate.isReady)
-                .accessibilityHidden(gateTarget == WorkspaceHostIdentity(host) && !gate.isReady)
-            if gateTarget == WorkspaceHostIdentity(host), !gate.isReady {
+                .allowsHitTesting(!isTarget || !gate.blocksSurface)
+                .accessibilityHidden(isTarget && gate.blocksSurface)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    // The notice rides under the surface rather than over it,
+                    // so nothing on screen is covered and the draft in the
+                    // composer is still there to be sent.
+                    if isTarget, gate.isDegraded {
+                        HostGateDegradedView(
+                            reason: gate.degradedReason ?? "",
+                            onRetry: { Task { await checkGate(host) } }
+                        )
+                    }
+                }
+            if isTarget, let card = gate.card {
                 HostGateView(
                     host: host,
                     store: store,
-                    state: gate,
+                    state: card,
                     onRetry: { Task { await checkGate(host) } },
                     onSwitchHost: { isShowingHosts = true },
                     onPaired: { payload in store.pair(payload) }
