@@ -77,6 +77,7 @@
 		481411DA630496AB07ADDD2F /* ThreadPinStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79BAAC684EAEAAE3855E127D /* ThreadPinStore.swift */; };
 		4BB1DEA9EEAB64C18DE09607 /* FilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEFFD4634096ECB238C1735B /* FilesView.swift */; };
 		4D1CED07C95DBB9673833385 /* CronsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87126ECCBBE04230B81FBC16 /* CronsView.swift */; };
+		4E6616AFA1DE4623B0251F21 /* TapTargetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46351DF1F1C44D83B56FBB2B /* TapTargetTests.swift */; };
 		4F4374435C5B1AB93B2F89A2 /* MarkdownBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1832A27C6035D0A5A449CDC5 /* MarkdownBlocks.swift */; };
 		5187B8140B0C71219BBC980C /* HostsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CED5938D1C9B06ECC1C549 /* HostsSheet.swift */; };
 		53BA9A68701FF301FBB9741A /* MacTranscriptModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1871B16B40D4398AF90EB14 /* MacTranscriptModel.swift */; };
@@ -351,6 +352,7 @@
 		439E15B2D5F4DF1892811FA9 /* Clutch.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Clutch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		44DC68CC228399ED833AC42E /* ClutchLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchLog.swift; sourceTree = "<group>"; };
 		45C52DEAAF7A31217501C449 /* SessionsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionsClient.swift; sourceTree = "<group>"; };
+		46351DF1F1C44D83B56FBB2B /* TapTargetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapTargetTests.swift; sourceTree = "<group>"; };
 		47157EED16C92CC4990C03F8 /* AttachmentPaste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPaste.swift; sourceTree = "<group>"; };
 		487B167888DA469E9827B2FF /* ClutchChatTabUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchChatTabUITests.swift; sourceTree = "<group>"; };
 		4C325C08C6F8A642FCFBB20B /* EngineSignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineSignInView.swift; sourceTree = "<group>"; };
@@ -561,6 +563,7 @@
 				9488AC65A2FCDB1104B7E7C4 /* SceneRestorationTests.swift */,
 				CB35F8724EDB3F045CBD8812 /* SessionsTests.swift */,
 				E7A95E8F0A6509B0C8030883 /* SteerFailureTests.swift */,
+				46351DF1F1C44D83B56FBB2B /* TapTargetTests.swift */,
 				A97542D0DA90E797E6ED4ADF /* ThreadProjectStoreTests.swift */,
 				A73F19B8B52E83EA26EB0EE5 /* ThreadSidebarGroupingTests.swift */,
 				F5B2C76CDD0B285BB24CB178 /* ThreadSidebarMetricsTests.swift */,
@@ -1292,6 +1295,7 @@
 				E8294413703275CBFF23C32A /* SceneRestorationTests.swift in Sources */,
 				9D8A3F2FC3641D362CE8A63A /* SessionsTests.swift in Sources */,
 				954425213A19F67209489125 /* SteerFailureTests.swift in Sources */,
+				4E6616AFA1DE4623B0251F21 /* TapTargetTests.swift in Sources */,
 				BF36ABFC1EBDE5C64942F0E7 /* ThreadProjectStoreTests.swift in Sources */,
 				B0E404301C8D8C4631D2E39F /* ThreadSidebarGroupingTests.swift in Sources */,
 				E50F2AD2CE2332FBA683320A /* ThreadSidebarMetricsTests.swift in Sources */,

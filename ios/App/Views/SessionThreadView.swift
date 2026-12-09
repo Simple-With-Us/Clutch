@@ -1400,6 +1400,7 @@ public struct SessionThreadView: View {
                 } label: {
                     Image(systemName: "magnifyingglass")
                 }
+                .clutchTapTarget()
                 .accessibilityLabel(showFind ? "Hide Find" : "Find In Thread")
                 if !model.bubbles.isEmpty {
                     Menu {
@@ -1413,10 +1414,13 @@ public struct SessionThreadView: View {
                         Label("Continue Or Fork", systemImage: "ellipsis")
                             .labelStyle(.iconOnly)
                     }
+                    .clutchTapTarget()
                     .disabled(model.isSending || model.phase != .ready || model.committedMessageIDs.isEmpty)
+                    .accessibilityLabel("Continue Or Fork")
                     ShareLink(item: exportMarkdown) {
                         Image(systemName: "square.and.arrow.up")
                     }
+                    .clutchTapTarget()
                     .accessibilityLabel("Share Transcript")
                 }
             }
@@ -2307,6 +2311,7 @@ public struct SessionThreadView: View {
                         }
                         .buttonStyle(.plain)
                         .clutchFocusRing()
+                        .clutchTapTarget()
                         .accessibilityLabel("Remove \(attachment.displayName)")
                     }
                     .padding(.horizontal, 8)
@@ -2525,6 +2530,7 @@ struct ThreadBubbleRow: View {
         }
         .buttonStyle(.plain)
         .clutchFocusRing()
+        .clutchTapTarget()
         .accessibilityLabel(copied ? "Copied" : "Copy Message")
         .help(copied ? "Copied" : "Copy Message")
     }
@@ -2570,6 +2576,7 @@ struct ThreadBubbleRow: View {
         }
         .buttonStyle(.plain)
         .clutchFocusRing()
+        .clutchTapTarget()
         .foregroundStyle(ClutchColor.danger)
         .accessibilityLabel("Retry Message")
         .help("Retry This Message")
