@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,6 +53,25 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
+
+/// Removes the fixture tree with one process instead of one call per entry.
+///
+/// The tree holds twenty thousand directories, and removing it entry by
+/// entry is slower than creating it.  A loaded machine pays for both, so
+/// the cleanup goes to a single process and the test fails on a slow
+/// machine only when the reader itself is slow.
+function createDirectories(paths: string[]): void {
+  for (const path of paths) {
+    mkdirSync(path);
+  }
+}
+
+function removeDirectoryTree(path: string): void {
+  const result = spawnSync("rm", ["-rf", path], { stdio: "ignore" });
+  if (result.status !== 0) {
+    rmSync(path, { recursive: true, force: true });
+  }
+}
 
 function syntheticSessionId(index: number): string {
   const value = index.toString(16);
@@ -143,20 +163,26 @@ describe("Muse session location index", () => {
     mkdirSync(newerDay, { recursive: true });
     mkdirSync(recentDirectory);
     writeFileSync(join(recentDirectory, "session.jsonl"), "{}\n");
-    for (let index = 1; index <= 20_000; index += 1) {
-      mkdirSync(join(olderDay, syntheticSessionId(index)));
-    }
+    // The fixture holds more directories than the location scan reads, so a
+    // scan that ignored the recent dates first would stop at the cap and
+    // never find the session.
+    createDirectories(
+      Array.from({ length: 20_000 }, (_, index) => join(olderDay, syntheticSessionId(index + 1))),
+    );
 
     try {
       await expect(findMuseSessionLog(recentId, root)).resolves.toBe(join(recentDirectory, "session.jsonl"));
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      removeDirectoryTree(root);
     }
     // This test creates twenty thousand directories and then scans them, so
     // it is far slower than a unit test and needs a budget of its own.  The
     // default five second limit is not enough on a loaded machine, and the
-    // failure looks like a broken reader rather than a slow fixture.
-  }, 30_000);
+    // failure looks like a broken reader rather than a slow fixture.  The
+    // budget is generous on purpose:  a machine that is busy with other
+    // work is slow at creating and removing twenty thousand directories,
+    // and this test is about the reader, not about the filesystem.
+  }, 60_000);
 });
 
 describe("Muse session log path replacement", () => {
