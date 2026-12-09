@@ -2,6 +2,26 @@ import Foundation
 import Speech
 import AVFoundation
 
+/// The messages the controller publishes when the owner refuses a
+/// permission.
+///
+/// They live outside the controller because they are not the controller's
+/// state: they are the words the composer shows, and a test reads them
+/// without a microphone.
+public enum DictationMessage {
+    /// What the owner reads when speech recognition is not allowed.
+    public static let speechPermissionDenied = Copy.gap(
+        "Speech recognition is not allowed.",
+        "Enable it in Settings, then try again."
+    )
+
+    /// What the owner reads when the microphone is not allowed.
+    public static let microphonePermissionDenied = Copy.gap(
+        "Microphone access is not allowed.",
+        "Enable it in Settings, then try again."
+    )
+}
+
 /// Live dictation into the composer, on both platforms: press the mic,
 /// talk, press it again, and the transcript lands in the draft.  Uses the
 /// system speech recognizer; nothing is recorded to disk and no audio
@@ -11,6 +31,11 @@ public final class DictationController: ObservableObject {
     @Published public private(set) var isRecording = false
     @Published public private(set) var transcript = ""
     @Published public var errorText: String?
+    /// Whether the last failure was a permission the owner refused, rather
+    /// than a recogniser that could not start.  A refused permission is
+    /// the one failure the owner can fix in Settings, so the composer
+    /// says so instead of showing a generic error.
+    @Published public private(set) var isPermissionDenied = false
 
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -31,19 +56,23 @@ public final class DictationController: ObservableObject {
         guard !isRecording else { return }
         errorText = nil
         transcript = ""
+        isPermissionDenied = false
         Task {
             guard await speechAuthorized() else {
-                errorText = Copy.gap("Speech recognition is not allowed.", "Enable it in Settings, then try again.")
+                errorText = DictationMessage.speechPermissionDenied
+                isPermissionDenied = true
                 return
             }
             guard await microphoneAuthorized() else {
-                errorText = Copy.gap("Microphone access is not allowed.", "Enable it in Settings, then try again.")
+                errorText = DictationMessage.microphonePermissionDenied
+                isPermissionDenied = true
                 return
             }
             do {
                 try beginRecording()
             } catch {
                 errorText = error.localizedDescription
+                isPermissionDenied = false
             }
         }
     }
