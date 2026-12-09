@@ -18,6 +18,7 @@ struct ClutchTestWindowModifier: ViewModifier {
                 guard let size = DebugLaunch.windowSize else { return }
                 if DebugLaunch.resetsLayout {
                     MacSidebarWidth.reset()
+                    MacWindowPreferences.reset()
                 }
                 // AppKit restores the saved frame while the window is being
                 // made, so the size is applied again a moment later to win.

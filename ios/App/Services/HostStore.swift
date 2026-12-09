@@ -22,7 +22,11 @@ public final class HostStore {
     /// A UI test names a suite of its own, so a test run never unpairs the
     /// hosts the owner has on this machine.  Everything else uses the app's
     /// own suite.
-    static func resolveDefaults() -> UserDefaults {
+    ///
+    /// The lookup is not on the main actor:  the window's own preferences
+    /// are asked for from a plain value that can be built before the app has
+    /// a window, and there is no main actor to wait for there.
+    nonisolated static func resolveDefaults() -> UserDefaults {
         #if DEBUG
         if let suite = DebugLaunch.defaultsSuite, !suite.isEmpty {
             // A suite that cannot be created must not fall back to the

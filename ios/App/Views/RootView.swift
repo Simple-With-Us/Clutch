@@ -7,7 +7,17 @@ struct RootView: View {
     #else
     @State private var store = HostStore.shared
     #endif
-    @State private var selectedTab: Int = 0
+    /// The tab the owner is on, kept in the scene.
+    ///
+    /// The scene survives a relaunch, so the app comes back on the surface
+    /// the owner left rather than on the workspace.  A host that no longer
+    /// offers the tab takes the selection back to the workspace, which the
+    /// clamp below does.
+    ///
+    /// The scene is the only place the tab is kept:  the Mac has one window
+    /// per thread, so a tab kept for the app as a whole would move every
+    /// window's tab when one window changed it.
+    @SceneStorage("clutch.root.selectedTab") private var selectedTab: Int = 0
     /// How the active host stands with this device.
     ///
     /// The native apps ask the sidecar, not the web origin, so this is the

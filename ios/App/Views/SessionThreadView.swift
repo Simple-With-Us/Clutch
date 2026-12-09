@@ -15,6 +15,16 @@ struct ThreadBubbleItem: Identifiable, Equatable {
         case user
         case assistant
         case tool
+
+        /// The shared role vocabulary, so the phone and the Mac say the
+        /// same words about the same message.
+        var messageRole: MessageRole {
+            switch self {
+            case .user: return .user
+            case .assistant: return .assistant
+            case .tool: return .tool
+            }
+        }
     }
 
     var id: String
@@ -1103,7 +1113,29 @@ public struct SessionThreadView: View {
     @State private var scrollTask: Task<Void, Never>?
     @StateObject private var dictation = DictationController()
     @State private var draftBase = ""
-    /// The photo the user picked for the next turn.
+    /// The words the composer holds, kept in the scene.
+    ///
+    /// The scene survives a relaunch, so the draft the owner typed comes
+    /// back with it.  The store keeps the durable copy on disk;  this one
+    /// is the newer of the two, because it holds what the owner has typed
+    /// this session.
+    @SceneStorage("clutch.thread.draft") private var sceneDraft: String = ""
+    /// The thread this view shows, as the scene and the store key it.
+    private var draftThread: String {
+        DraftStore.key(hostId: host.id, sessionId: session.sessionId)
+    }
+
+    /// Puts the scene's draft back into the composer.
+    ///
+    /// The scene holds the newest words for the thread they were typed in,
+    /// and the store holds the older copy on disk, so the scene wins where
+    /// it belongs to this thread.  A scene that holds nothing for this
+    /// thread leaves the store's copy alone.
+    private func restoreDraft() {
+        guard let text = DraftStore.sceneDraft(stored: sceneDraft, thread: draftThread) else { return }
+        guard model.draft != text else { return }
+        model.draft = text
+    }    /// The photo the user picked for the next turn.
     @State private var pickedPhoto: PhotosPickerItem?
     /// The attach sheet: photo, file, or paste behind one control.
     @State private var showAttachMenu = false
@@ -1244,6 +1276,14 @@ public struct SessionThreadView: View {
             guard let pending else { return }
             model.pendingRestore = nil
             applyRestore(pending)
+        }
+        .onAppear {
+            restoreDraft()
+        }
+        .onChange(of: model.draft) { _, text in
+            // The words travel with the thread they were typed in, so a
+            // restored draft lands in the conversation it belongs to.
+            sceneDraft = DraftStore.sceneValue(text: text, thread: draftThread)
         }
         .onDisappear {
             model.flushDraft()
@@ -1576,6 +1616,14 @@ public struct SessionThreadView: View {
             let parents = model.toolParents
             let matched = Set(matchOrder)
             GeometryReader { outer in
+                // The reading measure: the column stops where a book
+                // would and centres in what the pane has left, so a line
+                // of prose is never a screen wide.  A phone is narrower
+                // than the measure, so the column fills it and nothing
+                // moves.
+                let available = outer.size.width - 2 * ClutchSpacing.gutter
+                let columnWidth = ClutchReadingColumn.width(in: available)
+                let columnInset = ClutchReadingColumn.inset(in: available)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
@@ -1627,11 +1675,13 @@ public struct SessionThreadView: View {
                                     )
                                 })
                         }
-                        // A readable line length on iPad: the bubbles cap
-                        // where a book would, and centre as one column.
-                        .frame(maxWidth: ClutchMetric.readableWidth, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                        .padding(12)
+                        // The column keeps the reading measure, and the
+                        // gutter around it keeps the row clear of the
+                        // pane's edge.
+                        .frame(width: columnWidth, alignment: .leading)
+                        .padding(.leading, columnInset)
+                        .padding(.trailing, columnInset)
+                        .padding(ClutchSpacing.gutter)
                     }
                     .coordinateSpace(name: "threadScroll")
                     .simultaneousGesture(
@@ -2150,6 +2200,19 @@ struct ThreadBubbleRow: View {
         isStreamingTail ? (renderedText ?? bubble.text) : bubble.text
     }
 
+    /// The words VoiceOver reads for this bubble, without the markup.
+    ///
+    /// The agent's answer is drawn as markdown, so the words on the
+    /// screen are the words a reader hears, and not the markup around
+    /// them.  The owner's own message is drawn as it was written.
+    private var spokenText: String {
+        switch bubble.role {
+        case .user: return bubble.text
+        case .assistant: return ClutchMarkdownText.spokenText(for: shownText)
+        case .tool: return bubble.text
+        }
+    }
+
     var body: some View {
         if bubble.role == .tool {
             ThreadToolCard(
@@ -2188,10 +2251,12 @@ struct ThreadBubbleRow: View {
                         RoundedRectangle(cornerRadius: ClutchRadius.bubble)
                             .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: isSelectedMatch ? 2 : 1)
                     )
-                    // VoiceOver reads the message as one piece.  The row
-                    // header stays outside of it, so the role is still
-                    // spoken and the actions stay pressable.
+                    // VoiceOver reads the bubble as one piece, with the
+                    // role named first:  a message read on its own says
+                    // nothing about who sent it.  The row header stays
+                    // outside of it, so the actions stay pressable.
                     .accessibilityElement(children: .combine)
+                    .accessibilityLabel(bubble.role.messageRole.spokenSummary(of: spokenText))
             }
             .frame(maxWidth: .infinity, alignment: bubble.role == .user ? .trailing : .leading)
             .onDisappear {
@@ -2221,6 +2286,9 @@ struct ThreadBubbleRow: View {
         HStack(spacing: ClutchSpacing.tight) {
             Text(bubble.role == .user ? "You" : "Agent")
                 .font(.caption.weight(.semibold))
+                // The bubble says who is speaking, so this word is
+                // decoration for the eye and stays out of the ear's way.
+                .accessibilityHidden(true)
             if let time = bubble.recordedAt {
                 Text(time, style: .time)
                     .font(.caption)
@@ -2241,6 +2309,7 @@ struct ThreadBubbleRow: View {
                 .font(.caption)
         }
         .buttonStyle(.plain)
+        .clutchFocusRing()
         .accessibilityLabel(copied ? "Copied" : "Copy Message")
         .help(copied ? "Copied" : "Copy Message")
     }
@@ -2254,6 +2323,7 @@ struct ThreadBubbleRow: View {
                 .font(.caption)
         }
         .buttonStyle(.plain)
+        .clutchFocusRing()
         .foregroundStyle(ClutchColor.danger)
         .accessibilityLabel("Retry Message")
         .help("Retry This Message")

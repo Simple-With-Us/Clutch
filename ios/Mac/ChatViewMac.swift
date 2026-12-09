@@ -191,7 +191,11 @@ public struct ChatView: View {
     @State private var codeLoaded: [AcpHistoryEntry] = []
     @State private var codePending: [LocalPrompt] = []
     @State private var showingSessions = false
-    @State private var showingSidebar = true
+    /// Whether the thread rail is showing.
+    ///
+    /// The rail comes back as it was left:  the choice is kept in the Mac's
+    /// own preferences, the same place the rail's width is kept.
+    @State private var showingSidebar = MacWindowPreferences.isRailVisible()
     @State private var sidebarSessions: [AcpSessionInfo] = []
     @State private var sidebarLoading = false
     @State private var sidebarError: String?
@@ -961,7 +965,10 @@ public struct ChatView: View {
                         .help("Browse the files in the working folder")
                         .keyboardShortcut("f", modifiers: [.command, .option])
                         Button {
-                            withAnimation(reduceMotion ? nil : .snappy) { showingSidebar.toggle() }
+                            let showing = !showingSidebar
+                            withAnimation(reduceMotion ? nil : .snappy) { showingSidebar = showing }
+                            // The rail comes back as it was left.
+                            MacWindowPreferences.saveRailVisible(showing)
                         } label: {
                             Image(systemName: "sidebar.leading")
                         }
@@ -2550,6 +2557,9 @@ public struct ChatView: View {
         if let host = activeHost {
             MacMcodeStore.clear(for: host)
         }
+        // The rail is shown because a thread needs it, not because the
+        // owner asked for it:  the choice the owner made is left alone, so
+        // the window still comes back the way it was left.
         if !showingSidebar { showingSidebar = true }
     }
 
@@ -4147,6 +4157,10 @@ struct MacChatRow: View {
         HStack(alignment: .bottom, spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
                 ClutchMarkdownText(text: row.text, font: ClutchFont.body)
+                    // The answer that is streaming is still the agent's
+                    // answer, so it says who is speaking as well.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(row.messageRole.spokenSummary(of: ClutchMarkdownText.spokenText(for: row.text)))
                 if row.text == "Working…" {
                     ProgressView()
                         .scaleEffect(0.6)
@@ -4192,6 +4206,11 @@ struct MacChatRow: View {
                         RoundedRectangle(cornerRadius: ClutchRadius.bubble)
                             .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: 2)
                     )
+                    // VoiceOver reads the bubble as one piece, with the
+                    // role named first:  a message read on its own says
+                    // nothing about who sent it.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(row.messageRole.spokenSummary(of: ClutchMarkdownText.spokenText(for: row.text)))
                 HStack(spacing: 6) {
                     if let date = row.date {
                         Text(date, style: .time)

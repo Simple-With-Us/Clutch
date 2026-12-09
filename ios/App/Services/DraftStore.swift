@@ -147,3 +147,29 @@ enum DraftStore {
         }
     }
 }
+
+/// The draft a scene carries.
+///
+/// A scene holds one string, so the words and the thread they were typed
+/// in travel together:  a draft restored into another thread would put the
+/// owner's own sentence in the wrong conversation.
+extension DraftStore {
+    /// The separator between the thread and the words in a scene value.
+    static let sceneSeparator: Character = "\u{1F}"
+
+    /// The scene value that carries a thread's draft.
+    static func sceneValue(text: String, thread: String) -> String {
+        "\(thread)\(sceneSeparator)\(text)"
+    }
+
+    /// The draft a scene value holds for a thread.
+    ///
+    /// Nil when the scene holds nothing for that thread, and the words it
+    /// holds otherwise:  the empty text is a composer the owner cleared,
+    /// which is not the same as nothing at all.
+    static func sceneDraft(stored: String, thread: String) -> String? {
+        guard let index = stored.firstIndex(of: sceneSeparator) else { return nil }
+        guard String(stored[..<index]) == thread else { return nil }
+        return String(stored[index...].dropFirst())
+    }
+}

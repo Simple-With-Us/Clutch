@@ -142,3 +142,46 @@ final class NativeQuickWinsTests: XCTestCase {
         )
     }
 }
+
+/// The role a message bubble says out loud.
+///
+/// I4: a message read on its own says nothing about who sent it, so the
+/// spoken half of a bubble names the role before the words.
+final class BubbleRoleLabelTests: XCTestCase {
+    func testEveryRoleSpeaksItsOwnWords() {
+        let spoken = [MessageRole.user, .assistant, .system, .tool].map(\.spokenLabel)
+        XCTAssertEqual(Set(spoken).count, 4)
+        for label in spoken {
+            XCTAssertFalse(label.isEmpty)
+        }
+    }
+
+    func testTheRoleComesBeforeTheWords() {
+        XCTAssertEqual(MessageRole.user.spokenSummary(of: "Ship it"), "Message from you, Ship it")
+        XCTAssertEqual(MessageRole.assistant.spokenSummary(of: "Shipped"), "Message from the agent, Shipped")
+    }
+
+    func testTheOwnersMessageAndTheAgentsAnswerDoNotSayTheSameThing() {
+        XCTAssertNotEqual(MessageRole.user.spokenLabel, MessageRole.assistant.spokenLabel)
+    }
+
+    func testThePhoneBubbleMapsItsRolesOntoTheSharedVocabulary() {
+        XCTAssertEqual(ThreadBubbleItem.Role.user.messageRole, .user)
+        XCTAssertEqual(ThreadBubbleItem.Role.assistant.messageRole, .assistant)
+        XCTAssertEqual(ThreadBubbleItem.Role.tool.messageRole, .tool)
+    }
+
+    func testTheMacRowKnowsWhoIsSpeaking() {
+        let mine = MacTranscriptModel.Row(id: "m1", kind: .message, text: "Ship it", fromAgent: false)
+        let theirs = MacTranscriptModel.Row(id: "m2", kind: .message, text: "Shipped", fromAgent: true)
+        XCTAssertEqual(mine.messageRole, .user)
+        XCTAssertEqual(theirs.messageRole, .assistant)
+    }
+
+    func testTheSpokenWordsAreTheWordsOnTheScreen() {
+        // The agent's answer is drawn as markdown, so the words read out
+        // are the words on the screen, not the markup around them.
+        XCTAssertEqual(ClutchMarkdownText.spokenText(for: "**Bold** and `code`"), "Bold and code")
+        XCTAssertEqual(ClutchMarkdownText.spokenText(for: "Run:\n```sh\nls\n```"), "Run:\nls")
+    }
+}
