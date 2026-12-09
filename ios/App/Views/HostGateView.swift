@@ -162,7 +162,11 @@ struct HostGateDegradedView: View {
                 .font(ClutchFont.captionStrong)
                 .foregroundStyle(ClutchColor.warning)
                 .accessibilityHidden(true)
-            Text(Copy.gap(reason, "This thread stays open, so a draft in it is not lost."))
+            Text(Copy.gap(
+                reason,
+                "Make sure Tailscale is connected on this device and clutch is running on the Mac.",
+                "Anything you were writing is still here; the host will answer when it wakes."
+            ))
                 .font(ClutchFont.caption)
                 .foregroundStyle(ClutchColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

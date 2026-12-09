@@ -136,7 +136,10 @@ public enum HostGate {
     private static func timeoutReason(seconds: TimeInterval) -> String {
         let rounded = seconds.rounded()
         let count = rounded == seconds ? "\(Int(rounded))" : "\(seconds)"
-        return "The host did not answer within \(count) \(rounded == 1 ? "second" : "seconds")."
+        // The unit follows the number that is printed, so a fractional
+        // timeout reads "0.5 seconds" rather than "0.5 second".
+        let unit = seconds == 1 ? "second" : "seconds"
+        return "The host did not answer within \(count) \(unit)."
     }
 
     /// Asks the sidecar's health route how it stands with this device.
@@ -196,5 +199,60 @@ public enum HostGate {
             ClutchLog.host.error("gate unreachable (transport)")
             return .unreachable(error.localizedDescription)
         }
+    }
+}
+
+
+/// The health probe that is running, so one press means one probe.
+///
+/// The host that just failed to answer is the one the owner taps "Try
+/// Again" on, and every tap used to open a fresh 10-second connection to
+/// that same host.  This keeps the probe that is running and hands it
+/// back, so a second tap waits for the probe already in flight instead of
+/// opening another one against a host that just failed to answer.
+final class HostGateProbe: @unchecked Sendable {
+    /// A probe that is running.
+    struct Running: Sendable {
+        /// The probe's own number, so the probe that answered can be
+        /// recognized and forgotten.
+        let id: Int
+        let task: Task<HostGateState, Never>
+    }
+
+    /// The check the probe runs, so a test can hand it a slow host
+    /// instead of a host on the far end of a real network.
+    private let check: @Sendable (ClutchHost) async -> HostGateState
+
+    private let lock = NSLock()
+    private var task: Task<HostGateState, Never>?
+    private var target: WorkspaceHostIdentity?
+    private var nextID = 0
+
+    init(check: @escaping @Sendable (ClutchHost) async -> HostGateState = { await HostGate.check(host: $0) }) {
+        self.check = check
+    }
+
+    /// The probe for this host, started if there is not one already.
+    func probe(for host: ClutchHost, target: WorkspaceHostIdentity) -> Running {
+        lock.lock()
+        defer { lock.unlock() }
+        if let running = task, self.target == target {
+            return Running(id: nextID, task: running)
+        }
+        nextID += 1
+        let fresh = Task { await check(host) }
+        task = fresh
+        self.target = target
+        return Running(id: nextID, task: fresh)
+    }
+
+    /// Forgets the probe that has answered, so the next tap starts a
+    /// fresh one.
+    func forget(id: Int, target: WorkspaceHostIdentity) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard self.target == target, nextID == id else { return }
+        task = nil
+        self.target = nil
     }
 }

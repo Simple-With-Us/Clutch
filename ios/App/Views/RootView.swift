@@ -17,6 +17,13 @@ struct RootView: View {
     @State private var gate: HostGateState = .ready
     @State private var gateTarget: WorkspaceHostIdentity?
     @State private var gateRequest = 0
+    /// The health probe that is running right now.
+    ///
+    /// The host that just failed to answer is the one the owner taps "Try
+    /// Again" on, and every tap used to open a fresh 10-second connection
+    /// to it.  The probe keeps the one that is running and hands it back,
+    /// so a second tap waits for that probe instead of adding another.
+    @State private var gateProbe = HostGateProbe()
     @State private var unavailableThreadLink = false
     #if os(iOS)
     @State private var permissionReview = PermissionReviewPresentation()
@@ -345,9 +352,14 @@ struct RootView: View {
     private func checkGate(_ host: ClutchHost) async {
         let target = WorkspaceHostIdentity(host)
         guard store.activeHost.map(WorkspaceHostIdentity.init) == target else { return }
+        // A probe against this host is already running: it is the answer
+        // for this host, so the tap waits for that one rather than opening
+        // a second connection to a host that just failed to answer.
+        let running = gateProbe.probe(for: host, target: target)
         gateRequest += 1
         let request = gateRequest
-        let state = await HostGate.check(host: host)
+        let state = await running.task.value
+        gateProbe.forget(id: running.id, target: target)
         // A check that was cancelled, or that belongs to a host the owner has
         // since left, must not answer for the host on screen.
         guard !Task.isCancelled, request == gateRequest,
