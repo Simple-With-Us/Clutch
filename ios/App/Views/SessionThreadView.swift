@@ -179,6 +179,10 @@ final class SessionThreadModel {
     /// value to fire on.
     var turnTick = 0
     var permissionTick = 0
+    /// Bumped when a turn starts, so the send haptic lands once per send.
+    var sendTick = 0
+    /// Bumped when the owner stops a turn, so the stop haptic lands once.
+    var stopTick = 0
     /// The permission requests the engine is waiting on, oldest first.
     ///
     /// The engine asks one question at a time, but a second request can land
@@ -413,6 +417,8 @@ final class SessionThreadModel {
         // turn that fails next, not on an old one.
         failedTurn = nil
         isSending = true
+        // The turn is away, so the composer answers with a tap of its own.
+        sendTick += 1
         runStartedAt = .now
         thoughtLine = nil
         // The capabilities belong to the turn that reported them, so a new
@@ -992,7 +998,7 @@ final class SessionThreadModel {
         supportsSteering = false
         TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
         TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
-        turnTick += 1
+        stopTick += 1
         clearActiveRun()
         isSending = false
     }
@@ -1393,9 +1399,24 @@ public struct SessionThreadView: View {
             scrollTask = nil
         }
         // Haptics keyed on counters so each event lands once.
-        .sensoryFeedback(.success, trigger: model.turnTick)
-        .sensoryFeedback(.warning, trigger: model.permissionTick)
-        .sensoryFeedback(.error, trigger: model.sendError)
+        .onChange(of: model.turnTick) { _, _ in
+            ClutchHaptics.play(.turnCompleted)
+        }
+        .onChange(of: model.permissionTick) { _, _ in
+            ClutchHaptics.play(.permissionArrived)
+        }
+        .onChange(of: model.sendTick) { _, _ in
+            ClutchHaptics.play(.messageSent)
+        }
+        .onChange(of: model.stopTick) { _, _ in
+            ClutchHaptics.play(.turnStopped)
+        }
+        .onChange(of: model.sendError) { _, error in
+            // A cleared error is not a failure, so only the message that
+            // names one gets the buzz.
+            guard error != nil else { return }
+            ClutchHaptics.play(.sendFailed)
+        }
     }
 
     private var modelBar: some View {
@@ -1852,6 +1873,14 @@ public struct SessionThreadView: View {
         }
     }
 
+    /// What the composer says about dictation right now.
+    ///
+    /// The strip is the one the chat and the Mac use, so a refused
+    /// permission reads the same everywhere.
+    private var dictationState: DictationAffordanceState {
+        DictationAffordance.state(of: dictation)
+    }
+
     /// The composer dock.  The field closes only when the thread itself is
     /// unusable (failed or still loading) — never while a turn runs, where
     /// text steers or queues instead.
@@ -1859,6 +1888,12 @@ public struct SessionThreadView: View {
         VStack(spacing: 6) {
             if !model.attachments.isEmpty {
                 attachmentStrip
+            }
+            // The dictation strip sits with the composer, so a refused
+            // permission or a failed recogniser is read right above the
+            // mic that caused it.
+            if dictationState.isVisible {
+                DictationAffordanceBanner(state: dictationState, horizontalInset: 0)
             }
             HStack(alignment: .bottom, spacing: 8) {
             Button {
