@@ -79,6 +79,37 @@ final class UncertainDeliveryTests: XCTestCase {
     }
 
     @MainActor
+    func testAFailureTheHostNamesAfterItProducedOutputIsUncertain() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Run the long task"
+        model.send()
+        try await fixture.waitForRequests(1)
+
+        // The host took the turn and produced output, and then it failed.
+        // The failure names a reason, but the turn already ran, so a
+        // retry would run the same prompt twice.
+        fixture.requests[0].events.yield(.started(sessionId: "fixture-chat", engine: "mcode"))
+        fixture.requests[0].events.yield(.message("Working on it"))
+        fixture.requests[0].events.yield(.failed("The model gave up."))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.delivery, .uncertain)
+        XCTAssertFalse(model.canRetryFailedTurn)
+        XCTAssertTrue(model.sendError?.contains("Check the thread") == true)
+        // The output that did arrive is still on screen.
+        XCTAssertTrue(model.bubbles.contains { $0.text.contains("Working on it") })
+
+        // A retry must not send the prompt a second time.
+        model.retryFailedTurn()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fixture.requests.count, 1)
+    }
+
+    @MainActor
     func testAFailureBeforeDispatchIsCertainAndCanBeSentAgain() async throws {
         let fixture = DeliveryFixture()
         let model = fixture.model
@@ -129,6 +160,11 @@ final class UncertainDeliveryTests: XCTestCase {
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cancelled)), .uncertain)
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cannotParseResponse)), .uncertain)
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cannotDecodeContentData)), .uncertain)
+        // A URL failure that is not one of the codes that prove the request
+        // never left the device may have happened after the sidecar took it.
+        XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.badServerResponse)), .uncertain)
+        XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.zeroByteResource)), .uncertain)
+        XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.httpTooManyRedirects)), .uncertain)
         // An error the client does not recognise says nothing about whether
         // the turn ran, so it is not a rejection before dispatch either.
         XCTAssertEqual(TurnFailureDelivery.delivery(for: UnknownFailure()), .uncertain)

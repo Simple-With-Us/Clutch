@@ -48,10 +48,10 @@ public enum TurnFailureDelivery {
     /// The failures that leave the outcome unknown are a timeout, a lost
     /// connection, a cancelled request, an answer that is not an HTTP
     /// response, a response that could not be read, and any error the
-    /// client does not recognise.  Every other failure is read as one
-    /// that happened before the request was delivered:  no host, no
-    /// route, no network and no TLS all fail before the request is
-    /// sent, and a refusal the host names never reached the model.
+    /// client does not recognise.  Only the failures that establish that
+    /// the request never left the device are certain:  no host, no
+    /// route, no network, no TLS and no request to send, plus a refusal
+    /// the host names before it took the turn.
     public static func delivery(for error: Error) -> FailedTurnDelivery {
         if let clientError = error as? ChatClientError {
             switch clientError {
@@ -74,16 +74,20 @@ public enum TurnFailureDelivery {
         }
         if let urlError = error as? URLError {
             switch urlError.code {
-            case .timedOut, .networkConnectionLost, .cancelled:
-                // The request may have reached the sidecar.
-                return .uncertain
-            case .cannotParseResponse, .cannotDecodeContentData:
-                // The sidecar answered, so it may have taken the turn.
-                return .uncertain
-            default:
-                // Every other URL failure happened before the request was
-                // delivered: no host, no route, no network, no TLS.
+            case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+                 .notConnectedToInternet, .secureConnectionFailed, .badURL,
+                 .unsupportedURL, .internationalRoamingOff, .dataNotAllowed:
+                // These failures establish that the request never left the
+                // device:  no host, no route, no network, no TLS, and no
+                // request to send in the first place.
                 return .certain
+            default:
+                // Every other URL failure may have happened after the
+                // sidecar took the request.  A timeout, a lost connection,
+                // a cancelled request and an answer that could not be
+                // read all say the same thing:  nothing says the turn
+                // never ran.
+                return .uncertain
             }
         }
         // An error the client does not recognise may have come from the
@@ -98,8 +102,9 @@ public enum TurnFailureDelivery {
 public enum TurnFailureOutcome: Equatable {
     /// The host named a refusal, so the turn never ran.
     case refused(String)
-    /// The host took the turn and then ended it on an error stop
-    /// reason.
+    /// The host took the turn and then ended it without completing:
+    /// an error stop reason, or a failure after the host had already
+    /// produced output.
     case endedEarly(String)
     /// The stream ended without the host saying anything about how
     /// the turn went:  no event is not proof of no send.

@@ -443,6 +443,11 @@ final class SessionThreadModel {
             // without either leaves the outcome unknown, and the turn
             // is treated as one that may still be running on the host.
             var hostReportedOutcome = false
+            // Set when the host produced something:  a message, a
+            // thought, a tool call or a permission request.  A failure
+            // after that is not a refusal, because the host took the
+            // turn and worked on it.
+            var hostProducedOutput = false
             // Set when a failure path below clears the submitting
             // queued turn itself: the post-loop unconfirmed-submission
             // warning keys off the submitting id, so it reads this
@@ -457,13 +462,16 @@ final class SessionThreadModel {
                     case .started(let id, _):
                         chatId = id
                     case .message(let text):
+                        hostProducedOutput = true
                         acceptQueuedTurn(userBubble)
                         thoughtLine = nil
                         reply += text
                         upsert(replyId, text: reply)
                     case .thought(let text):
+                        hostProducedOutput = true
                         thoughtLine = text
                     case .tool(let call):
+                        hostProducedOutput = true
                         acceptQueuedTurn(userBubble)
                         upsertTool(
                             id: call.id,
@@ -474,6 +482,7 @@ final class SessionThreadModel {
                             output: call.output
                         )
                     case .permission(let request):
+                        hostProducedOutput = true
                         acceptQueuedTurn(userBubble)
                         // The engine is blocked on this request until the
                         // answer goes back, so it is held on screen, put in
@@ -594,13 +603,20 @@ final class SessionThreadModel {
                             submittingQueuedTurn = nil
                             removeQueuedTurn(queuedId)
                         }
+                        // A failure the host names is a refusal only
+                        // when it names it before it took the turn.  A
+                        // failure after the host produced output means it
+                        // took the turn and worked on it, so a retry
+                        // would run the same prompt twice.
                         recordFailedTurn(
                             bubbleId: promptId,
                             prompt: prompt,
                             images: sentImages,
                             modelId: requested.modelId,
                             effort: requested.effort,
-                            delivery: TurnFailureDelivery.delivery(for: .refused(message))
+                            delivery: TurnFailureDelivery.delivery(
+                                for: hostProducedOutput ? .endedEarly(message) : .refused(message)
+                            )
                         )
                         ErrorReporting.turnFailed(engine: engine, message: message)
                         pendingPermissions.clearAll()
