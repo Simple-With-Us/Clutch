@@ -233,9 +233,9 @@ extension XCTestCase {
     /// True when the surface shows the element named `expected`.
     ///
     /// The name is matched against the identifier and the label of the
-    /// elements in the app, and the element has to be inside the captured
-    /// surface:  an element that is there but scrolled out of the picture
-    /// is not shown by it.
+    /// elements in the captured surface's own subtree, and the element
+    /// has to be inside the captured surface:  an element that is there
+    /// but scrolled out of the picture is not shown by it.
     private static func shows(_ expected: String, in surface: XCUIElement) -> Bool {
         let predicate = NSPredicate(
             format: "identifier == %@ OR label == %@ OR label CONTAINS %@",
@@ -243,7 +243,7 @@ extension XCTestCase {
             expected,
             expected
         )
-        let matches = XCUIApplication()
+        let matches = surface
             .descendants(matching: .any)
             .matching(predicate)
             .allElementsBoundByIndex
