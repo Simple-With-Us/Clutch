@@ -100,6 +100,9 @@ final class UncertainDeliveryTests: XCTestCase {
         XCTAssertEqual(failed.delivery, .uncertain)
         XCTAssertFalse(model.canRetryFailedTurn)
         XCTAssertTrue(model.sendError?.contains("Check the thread") == true)
+        // The reason the host gave stays on screen, with the guidance
+        // added to it.
+        XCTAssertTrue(model.sendError?.contains("The model gave up.") == true)
         // The output that did arrive is still on screen.
         XCTAssertTrue(model.bubbles.contains { $0.text.contains("Working on it") })
 
@@ -263,6 +266,55 @@ final class UncertainDeliveryTests: XCTestCase {
         model.retryFailedTurn()
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(fixture.requests.count, 1)
+    }
+
+    func testTheCheckReadsWhatTheThreadFound() {
+        // The words are in the history:  the host took the turn, so the
+        // failure is over.
+        XCTAssertEqual(
+            ThreadCheck.outcome(hostHasThePrompt: true, historyMayBeTruncated: false),
+            .hostTookTheTurn
+        )
+        // The words are not in the history and the history holds every
+        // turn:  the host never took it, so the turn can be sent again.
+        XCTAssertEqual(
+            ThreadCheck.outcome(hostHasThePrompt: false, historyMayBeTruncated: false),
+            .hostNeverTookTheTurn
+        )
+        // A history too short to hold every turn cannot prove that the
+        // host never took the turn.
+        XCTAssertEqual(
+            ThreadCheck.outcome(hostHasThePrompt: false, historyMayBeTruncated: true),
+            .historyTooShortToTell
+        )
+        // A truncated history that holds the words still says the host
+        // took the turn.
+        XCTAssertEqual(
+            ThreadCheck.outcome(hostHasThePrompt: true, historyMayBeTruncated: true),
+            .hostTookTheTurn
+        )
+    }
+
+    @MainActor
+    func testAnUncertainFailureKeepsTheHostWordsAndAddsTheGuidance() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Reach the host"
+        model.send()
+        try await fixture.waitForRequests(1)
+
+        // The host answered with a status, and the status says nothing
+        // about what the sidecar did with the turn.
+        fixture.requests[0].events.finish(throwing: ChatClientError.http(500))
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.delivery, .uncertain)
+        // The status the host answered with stays on screen.
+        XCTAssertTrue(model.sendError?.contains("500") == true)
+        // And the guidance for an uncertain delivery is added to it.
+        XCTAssertTrue(model.sendError?.contains("Check the thread") == true)
     }
 
     func testTheClassifierReadsTheTurnOutcomes() {

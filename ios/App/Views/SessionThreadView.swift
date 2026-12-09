@@ -323,6 +323,56 @@ final class SessionThreadModel {
         await fetch()
     }
 
+    /// Checks the thread after an uncertain delivery, so the words of
+    /// the turn are never lost.
+    ///
+    /// A reload replaces the transcript with the host's history, so the
+    /// turn that failed may or may not be in it.  When the host took the
+    /// turn, the failure is over and the transcript says so.  When the
+    /// host never took it, the turn certainly never landed, so the
+    /// transcript keeps the turn and offers the retry that is now safe.
+    /// A history too short to hold every turn cannot prove that the host
+    /// never took it, so the turn stays uncertain and the owner is sent
+    /// to the host.
+    func checkFailedTurnAgainstThread() async {
+        guard let failed = failedTurn, failed.delivery == .uncertain else { return }
+        let text = failed.text
+        await fetch()
+        let outcome = ThreadCheck.outcome(
+            hostHasThePrompt: bubbles.contains {
+                $0.role == .user
+                    && $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        == text.trimmingCharacters(in: .whitespacesAndNewlines)
+            },
+            historyMayBeTruncated: historyCount >= Self.historyLimit
+        )
+        switch outcome {
+        case .hostTookTheTurn:
+            // The host took it, so the turn is running on the thread and
+            // there is nothing to send again.
+            failedTurn = nil
+            sendError = "The host took this turn.\u{00A0} It is running on the thread."
+        case .hostNeverTookTheTurn:
+            // The host never took it, so the turn certainly never
+            // landed: the words stay in the transcript and the retry
+            // that is now safe is offered on them.
+            if !bubbles.contains(where: { $0.id == failed.bubbleId }) {
+                bubbles.append(ThreadBubbleItem(id: failed.bubbleId, role: .user, text: text))
+            }
+            failedTurn = FailedTurn(
+                bubbleId: failed.bubbleId,
+                text: text,
+                images: failed.images,
+                modelId: failed.modelId,
+                effort: failed.effort,
+                delivery: .certain
+            )
+            sendError = "The host never took this turn.\u{00A0} Its words are in the transcript again, with a retry."
+        case .historyTooShortToTell:
+            sendError = "The thread history is too long to confirm this turn.\u{00A0} Check the host before sending it again."
+        }
+    }
+
     private func fetch() async {
         guard phase != .loading else { return }
         phase = .loading
@@ -677,9 +727,10 @@ final class SessionThreadModel {
                 // reached the sidecar, so the owner is sent to the
                 // thread instead of being handed a second send.
                 let delivery = TurnFailureDelivery.delivery(for: error)
-                sendError = delivery == .uncertain
-                    ? Self.uncertainDeliveryMessage
-                    : error.localizedDescription
+                // The failure's own words say what the host answered, so
+                // they stay on screen.  The guidance for an uncertain
+                // delivery is added to them, never instead of them.
+                sendError = error.localizedDescription
                 // A queued turn's bubble only reaches the
                 // transcript when the bridge accepts it, and a
                 // failure never gets accepted: put the bubble in
@@ -873,7 +924,11 @@ final class SessionThreadModel {
             delivery: delivery
         )
         if delivery == .uncertain {
-            sendError = Self.uncertainDeliveryMessage
+            // The reason the failure gave stays on screen; the guidance
+            // is added to it, so the owner sees both what the host said
+            // and what to do about it.
+            let guidance = Self.uncertainDeliveryMessage
+            sendError = sendError.map { $0 + "\n" + guidance } ?? guidance
         }
     }
 
@@ -1786,7 +1841,7 @@ public struct SessionThreadView: View {
                                     isStreamingTail: model.isSending && bubble.id == model.activeReplyId,
                                     failedTurnDelivery: model.failedTurnDelivery(for: bubble.id),
                                     onRetry: { model.retryFailedTurn() },
-                                    onCheckThread: { Task { await model.reload() } }
+                                    onCheckThread: { Task { await model.checkFailedTurnAgainstThread() } }
                                 )
                                     .id(bubble.id)
                                 if let metrics = model.turnMetrics[bubble.id] {

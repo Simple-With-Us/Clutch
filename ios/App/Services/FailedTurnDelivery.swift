@@ -110,3 +110,32 @@ public enum TurnFailureOutcome: Equatable {
     /// the turn went:  no event is not proof of no send.
     case silent
 }
+
+/// What a check of the thread found about a turn whose delivery was
+/// uncertain.
+public enum ThreadCheckOutcome: Equatable {
+    /// The host took the turn:  its words are in the history, so the
+    /// failure is over.
+    case hostTookTheTurn
+    /// The host never took the turn:  it certainly never landed, so the
+    /// words can be sent again.
+    case hostNeverTookTheTurn
+    /// The history cannot hold every turn, so it cannot say.
+    case historyTooShortToTell
+}
+
+/// Reads what a check of the thread found.
+///
+/// The check reloads the transcript from the host.  The words of the turn
+/// in that history mean the host took it.  Their absence means the host
+/// never took it, unless the history is too short to hold every turn:  a
+/// truncated history cannot prove a negative, so the turn stays uncertain
+/// and the owner is sent to the host.
+public enum ThreadCheck {
+    /// The outcome of a check.
+    public static func outcome(hostHasThePrompt: Bool, historyMayBeTruncated: Bool) -> ThreadCheckOutcome {
+        if hostHasThePrompt { return .hostTookTheTurn }
+        if historyMayBeTruncated { return .historyTooShortToTell }
+        return .hostNeverTookTheTurn
+    }
+}
