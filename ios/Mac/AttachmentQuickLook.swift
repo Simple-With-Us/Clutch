@@ -1,6 +1,5 @@
 import SwiftUI
 import QuickLookUI
-import UniformTypeIdentifiers
 
 /// An attachment written to a temporary file, ready for Quick Look.
 struct PreviewedAttachment: Identifiable {
@@ -13,47 +12,28 @@ struct PreviewedAttachment: Identifiable {
 ///
 /// The attachment travels as base64 in the chat request, so opening one
 /// means writing its bytes to a temporary file and handing that file to
-/// Quick Look.  The temporary file is named after the attachment id, so a
-/// name that came from a paste can never point outside the temporary
-/// directory, and Quick Look shows the name the owner gave the file.
-struct AttachmentQuickLookView: NSViewControllerRepresentable {
+/// Quick Look.  The file name is a UUID inside the shared preview
+/// directory, so nothing the host sent can point the write somewhere else,
+/// and Quick Look shows the name the owner gave the file.
+///
+/// The Mac app uses `QLPreviewView`, the view macOS ships.  The iOS-only
+/// `QLPreviewController` does not exist on this platform.
+struct AttachmentQuickLookView: NSViewRepresentable {
     let url: URL
     let title: String
 
-    func makeNSViewController(context: Context) -> QLPreviewController {
-        let controller = QLPreviewController()
-        controller.dataSource = context.coordinator
-        return controller
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view: QLPreviewView = QLPreviewView(frame: .zero, style: .normal)
+        view.autostarts = true
+        view.previewItem = PreviewItem(url: url, title: title)
+        return view
     }
 
-    func updateNSViewController(_ controller: QLPreviewController, context: Context) {
-        controller.reloadData()
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(url: url, title: title)
-    }
-
-    /// Hands Quick Look the one file it opens.
-    final class Coordinator: NSObject, QLPreviewControllerDataSource {
-        private let url: URL
-        private let title: String
-
-        init(url: URL, title: String) {
-            self.url = url
-            self.title = title
-        }
-
-        func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
-            1
-        }
-
-        func previewController(
-            _ controller: QLPreviewController,
-            previewItemAt index: Int
-        ) -> QLPreviewItem {
-            PreviewItem(url: url, title: title)
-        }
+    func updateNSView(_ view: QLPreviewView, context: Context) {
+        let item = PreviewItem(url: url, title: title)
+        let current = view.previewItem as? PreviewItem
+        guard current?.url != item.url || current?.title != item.title else { return }
+        view.previewItem = item
     }
 
     /// The file Quick Look opens, with the name the owner gave it.
@@ -77,9 +57,11 @@ enum AttachmentQuickLook {
     /// be read or written.
     static func temporaryFile(for attachment: ChatAttachment) -> PreviewedAttachment? {
         guard let data = Data(base64Encoded: attachment.data) else { return nil }
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("clutch-attachments", isDirectory: true)
-        let url = directory.appendingPathComponent(fileName(for: attachment))
+        let directory = AttachmentPreview.previewDirectoryURL
+        let url = AttachmentPreview.temporaryFileURL(for: attachment)
+        // The file name is a UUID inside the preview directory, so the
+        // write can only land there.  The check says so out loud.
+        guard url.deletingLastPathComponent().path == directory.path else { return nil }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
@@ -89,13 +71,12 @@ enum AttachmentQuickLook {
         return PreviewedAttachment(id: attachment.id, url: url, title: attachment.displayName)
     }
 
-    /// The name of the temporary file.  It is the attachment id, so a name
-    /// that came from a paste can never point outside the temporary
-    /// directory.
+    /// The name of the temporary file for an attachment.
+    ///
+    /// It is a UUID and an extension taken from the media type, so nothing
+    /// the host sent can point the file outside the preview directory.
     static func fileName(for attachment: ChatAttachment) -> String {
-        let ext = UTType(mimeType: attachment.mimeType)?.preferredFilenameExtension ?? "bin"
-        let stem = attachment.id.isEmpty ? "attachment" : attachment.id.replacingOccurrences(of: "/", with: "-")
-        return "\(stem).\(ext)"
+        AttachmentPreview.temporaryFileName(for: attachment)
     }
 
     /// Removes a temporary file, ignoring a file that is already gone.

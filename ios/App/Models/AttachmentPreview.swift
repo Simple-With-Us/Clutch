@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// How a composer shows one attachment.
 ///
@@ -97,6 +98,41 @@ public enum AttachmentPreview: Equatable, Sendable {
             return "\(whole) \(units[unit])"
         }
         return "\(whole).\(fraction) \(units[unit])"
+    }
+
+    /// The directory the previewable copies of attachments live in.
+    public static let previewDirectoryName = "clutch-attachments"
+
+    /// The directory the previewable copies of attachments live in.
+    public static var previewDirectoryURL: URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent(previewDirectoryName, isDirectory: true)
+    }
+
+    /// The name of the temporary file an attachment's bytes are written to.
+    ///
+    /// The attachment id is text the host sent, so it never reaches the
+    /// path.  The name is a fresh UUID with an extension taken from the
+    /// media type, so a write can only ever land inside the preview
+    /// directory, and two attachments never share a file.
+    public static func temporaryFileName(for attachment: ChatAttachment) -> String {
+        "\(UUID().uuidString).\(safeExtension(for: attachment.mimeType))"
+    }
+
+    /// The file an attachment's bytes are written to.
+    public static func temporaryFileURL(for attachment: ChatAttachment) -> URL {
+        previewDirectoryURL.appendingPathComponent(temporaryFileName(for: attachment))
+    }
+
+    /// The extension a temporary file carries.
+    ///
+    /// It comes from the media type, and only letters and digits survive,
+    /// so the extension can never hold a separator or a dot-dot.
+    static func safeExtension(for mimeType: String) -> String {
+        let preferred = UTType(mimeType: mimeType)?.preferredFilenameExtension ?? ""
+        let allowed = CharacterSet.alphanumerics
+        let cleaned = String(preferred.unicodeScalars.filter { allowed.contains($0) })
+        return cleaned.isEmpty ? "bin" : cleaned
     }
 
     /// Decoded answers by attachment id, so a composer that redraws does

@@ -129,4 +129,44 @@ final class AttachmentPreviewTests: XCTestCase {
         XCTAssertEqual(AttachmentPreview.humanSize(bytes: 512), "512 B")
         XCTAssertEqual(AttachmentPreview.humanSize(bytes: 1023), "1023 B")
     }
+
+    /// A hostile attachment id cannot walk out of the preview directory.
+    func testTheTemporaryFileNameNeverCarriesHostTextIntoThePath() {
+        let attachment = ChatAttachment(id: "../../etc/passwd", mimeType: "image/png", data: Self.pngBase64, name: "photo.png")
+        let name = AttachmentPreview.temporaryFileName(for: attachment)
+        XCTAssertFalse(name.contains("/"))
+        XCTAssertFalse(name.contains(".."))
+        XCTAssertTrue(name.hasSuffix(".png"))
+    }
+
+    /// The temporary file lands inside the preview directory, whatever the
+    /// attachment id says.
+    func testTheTemporaryFileLandsInsideThePreviewDirectory() {
+        let attachment = ChatAttachment(id: "../../escape", mimeType: "image/png", data: Self.pngBase64, name: "photo.png")
+        let url = AttachmentPreview.temporaryFileURL(for: attachment)
+        let directory = url.deletingLastPathComponent()
+        XCTAssertEqual(directory.lastPathComponent, AttachmentPreview.previewDirectoryName)
+        XCTAssertTrue(directory.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+        XCTAssertFalse(url.lastPathComponent.contains("/"))
+    }
+
+    /// Two attachments never share a temporary file.
+    func testTwoAttachmentsNeverShareATemporaryFile() {
+        let first = ChatAttachment(id: "same", mimeType: "image/png", data: Self.pngBase64, name: "a.png")
+        let second = ChatAttachment(id: "same", mimeType: "image/png", data: Self.pngBase64, name: "b.png")
+        XCTAssertNotEqual(AttachmentPreview.temporaryFileName(for: first), AttachmentPreview.temporaryFileName(for: second))
+    }
+
+    /// A media type with no extension still gets a safe one.
+    func testAMediaTypeWithNoExtensionStillGetsASafeOne() {
+        let attachment = ChatAttachment(id: "x", mimeType: "not-a-media-type", data: "", name: "x")
+        XCTAssertEqual(AttachmentPreview.temporaryFileName(for: attachment).hasSuffix(".bin"), true)
+    }
+
+    /// An extension can never hold a separator or a dot-dot.
+    func testAnExtensionNeverHoldsASeparatorOrADotDot() {
+        XCTAssertFalse(AttachmentPreview.safeExtension(for: "image/png").contains("/"))
+        XCTAssertFalse(AttachmentPreview.safeExtension(for: "image/png").contains(".."))
+        XCTAssertFalse(AttachmentPreview.safeExtension(for: "../../../x").contains("/"))
+    }
 }
