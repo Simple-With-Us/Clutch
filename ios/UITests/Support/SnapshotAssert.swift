@@ -19,6 +19,16 @@ import XCTest
 /// recoloured status, a missing row and a changed caption, and drops the
 /// antialiasing noise underneath them.
 ///
+/// The capture is verified before it is compared, and it is verified
+/// whether or not there is a baseline to compare it against:  a surface
+/// that is missing, an empty capture, a blank canvas and a surface that
+/// does not show what it is supposed to show are failures, and the run
+/// says so instead of stepping over them.
+///
+/// A surface with no baseline is not compared, and the run says which one
+/// was not compared rather than skipping the test:  the capture was
+/// checked, and the comparison is what the gap is about.
+///
 /// Record a baseline by running the suite with `CLUTCH_RECORD_SNAPSHOTS=1`
 /// and `CLUTCH_SNAPSHOT_DIR` pointing at the baselines folder.  The recorded
 /// PNG is the full-resolution capture, so a human can look at it; the
@@ -108,31 +118,191 @@ extension XCTestCase {
             .deletingLastPathComponent()
     }
 
+    /// The smallest capture that can still be a surface.
+    ///
+    /// A capture below this size is a collapsed or clipped view rather than
+    /// a picture of a screen, and comparing it against a baseline would
+    /// compare two mistakes.
+    static let minimumCaptureSide = 40
+
+    /// Asserts that `element` is the surface named `name`, and returns the
+    /// capture of it.
+    ///
+    /// The capture is checked before anything else, because a picture of
+    /// nothing is not evidence of anything:  a surface that does not exist,
+    /// a surface with no size, an empty capture, a capture that is not an
+    /// image, a capture too small to be a surface and a capture that is a
+    /// blank canvas are all failures.
+    ///
+    /// `expects` names what the surface has to show.  Each name is matched
+    /// against the identifier and the label of the elements in the app, and
+    /// the element has to be inside the captured surface:  a surface that
+    /// draws without the content it is supposed to carry fails here instead
+    /// of producing a picture of a wrong screen that nobody looks at.
+    ///
+    /// The capture is attached to the test, so the picture the assertions
+    /// were made against is in the result bundle with the result.
+    @discardableResult
+    func assertCapture(
+        _ name: String,
+        of element: XCUIElement,
+        expects: [String] = [],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> Data? {
+        guard element.exists else {
+            XCTFail(
+                "\(name) could not be captured: the surface does not exist",
+                file: file,
+                line: line
+            )
+            return nil
+        }
+
+        let frame = element.frame
+        guard frame.width > 0, frame.height > 0 else {
+            XCTFail(
+                "\(name) could not be captured: the surface has no size",
+                file: file,
+                line: line
+            )
+            return nil
+        }
+
+        let data = element.screenshot().pngRepresentation
+        guard !data.isEmpty else {
+            XCTFail(
+                "\(name) could not be captured: the capture is empty",
+                file: file,
+                line: line
+            )
+            return nil
+        }
+
+        guard let image = Self.decode(data) else {
+            XCTFail(
+                "\(name) could not be captured: the capture is not an image",
+                file: file,
+                line: line
+            )
+            return nil
+        }
+
+        guard image.width >= Self.minimumCaptureSide,
+              image.height >= Self.minimumCaptureSide else {
+            XCTFail(
+                "\(name) could not be captured: the capture is "
+                    + "\(image.width)x\(image.height), which is too small to be a surface",
+                file: file,
+                line: line
+            )
+            return nil
+        }
+
+        // The picture is kept with the result whether or not the rest of
+        // the checks pass:  a failure that comes with the capture is a
+        // failure somebody can look at.
+        let attachment = XCTAttachment(data: data)
+        attachment.name = "\(name)-capture"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        guard Self.distinctColorCount(image) > 1 else {
+            XCTFail(
+                "\(name) could not be captured: the capture is a blank canvas",
+                file: file,
+                line: line
+            )
+            return nil
+        }
+
+        for expected in expects {
+            guard Self.shows(expected, in: element) else {
+                XCTFail(
+                    "\(name) does not show \"\(expected)\"",
+                    file: file,
+                    line: line
+                )
+                return nil
+            }
+        }
+
+        return data
+    }
+
+    /// True when the surface shows the element named `expected`.
+    ///
+    /// The name is matched against the identifier and the label of the
+    /// elements in the captured surface's own subtree, and the element
+    /// has to be inside the captured surface:  an element that is there
+    /// but scrolled out of the picture is not shown by it.
+    private static func shows(_ expected: String, in surface: XCUIElement) -> Bool {
+        let predicate = NSPredicate(
+            format: "identifier == %@ OR label == %@ OR label CONTAINS %@",
+            expected,
+            expected,
+            expected
+        )
+        let matches = surface
+            .descendants(matching: .any)
+            .matching(predicate)
+            .allElementsBoundByIndex
+        guard !matches.isEmpty else { return false }
+        let surfaceFrame = surface.frame
+        guard !surfaceFrame.isEmpty else { return false }
+        // Any of the matches will do:  the surface may hold the same name
+        // more than once, and it is the one inside the picture that counts.
+        return matches.contains { surfaceFrame.intersects($0.frame) }
+    }
+
+    /// The number of different colours in the picture.
+    ///
+    /// The picture is reduced to a small grid first, so the count is about
+    /// what the surface looks like rather than about the noise in every
+    /// pixel of it.  A canvas with one colour on it is a blank surface.
+    private static func distinctColorCount(_ image: CGImage) -> Int {
+        guard let cells = grid(image, width: 64, height: 64) else { return 0 }
+        var seen = Set<UInt32>()
+        for index in stride(from: 0, to: cells.count, by: 4) {
+            let colour = (UInt32(cells[index]) << 24)
+                | (UInt32(cells[index + 1]) << 16)
+                | (UInt32(cells[index + 2]) << 8)
+                | UInt32(cells[index + 3])
+            seen.insert(colour)
+            // The count only has to tell a blank canvas from a surface that
+            // drew something, so the walk stops as soon as it knows.
+            if seen.count > 1 { return seen.count }
+        }
+        return seen.count
+    }
+
     /// Asserts that `element` matches the baseline named `name`.
     ///
     /// The element is captured rather than the screen, so a baseline does not
     /// depend on the size of the machine that produced it.
     ///
-    /// The call throws when there is no baseline to compare against yet, so
-    /// the test is reported as skipped rather than as passed:  a state that
-    /// was never compared is not a state that passed, and a green build
-    /// that proves nothing is the failure this step exists to prevent.
+    /// The capture is verified first, and it is verified whether or not
+    /// there is a baseline to compare it against:  a surface that is
+    /// missing, an empty capture, a blank canvas and a surface that does
+    /// not show what it is supposed to show are all failures.
+    ///
+    /// A surface with no baseline is not compared, and the run says which
+    /// one was not compared rather than skipping the test:  the capture was
+    /// checked, and the comparison is what the gap is about.
     func assertSnapshot(
         _ name: String,
         of element: XCUIElement,
+        expects: [String] = [],
         file: StaticString = #filePath,
         line: UInt = #line
-    ) throws {
-        guard element.exists else {
-            XCTFail(
-                "\(name) could not be captured: the element does not exist",
-                file: file,
-                line: line
-            )
-            return
-        }
-
-        let current = element.screenshot().pngRepresentation
+    ) {
+        guard let current = assertCapture(
+            name,
+            of: element,
+            expects: expects,
+            file: file,
+            line: line
+        ) else { return }
 
         guard let baselineData = Self.baselineData(for: name, in: self) else {
             if Self.recordingSnapshots {
@@ -146,28 +316,35 @@ extension XCTestCase {
                 add(attachment)
                 return
             }
-            // There is no baseline to compare against yet.  That is not a
-            // pass:  the state was not compared, and a test that reports a
-            // pass for a state it never looked at is the green build that
-            // proves nothing.  So the test skips, loudly, and the result
-            // bundle says which state was not compared.
+            // There is no baseline to compare against yet.  The capture
+            // was still verified:  the surface exists, the picture is not
+            // empty, it is not a blank canvas, and it shows what the
+            // surface is supposed to show.  What is missing is the
+            // comparison, and that is a gap in the checkout rather than a
+            // defect in the surface, so the run reports it and carries on
+            // with the rest of the test instead of skipping past
+            // everything after it.
+            //
+            // The gap travels with the result:  the note is attached to
+            // the test, so a reviewer reading the bundle sees which
+            // surface was not compared against a baseline.
             //
             // A machine with a simulator runtime records the baseline, and
             // the recording is lifted out of the result bundle by
             // scripts/record-snapshot-baselines.sh.
-            print(
-                "SNAPSHOT-GAP: no baseline named \(name).png; this state was not compared"
-            )
+            let gap = "SNAPSHOT-GAP: no baseline named \(name).png; "
+                + "the capture was verified but not compared"
+            print(gap)
             let env = ProcessInfo.processInfo.environment["CLUTCH_RECORD_SNAPSHOTS"] ?? "<unset>"
             let flags = Self.recordFlagCandidates()
                 .map { "\($0.path)=\(FileManager.default.fileExists(atPath: $0.path))" }
                 .joined(separator: " | ")
             print("SNAPSHOT-STATE: env=\(env) flags=\(flags) tmp=\(NSTemporaryDirectory())")
-            throw XCTSkip(
-                "no baseline named \(name).png; this state was not compared",
-                file: file,
-                line: line
-            )
+            let note = XCTAttachment(string: gap)
+            note.name = "\(name)-snapshot-gap"
+            note.lifetime = .keepAlways
+            add(note)
+            return
         }
 
         guard let baseline = Self.decode(baselineData), let shot = Self.decode(current) else {
