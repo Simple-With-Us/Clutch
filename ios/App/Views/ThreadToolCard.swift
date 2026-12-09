@@ -2,8 +2,7 @@ import SwiftUI
 
 /// One tool call in a transcript, live or replayed:  what the call was, what
 /// it answered, and where it stands.  Shared by the Mac chat pane and the
-/// iOS thread view so a tool looks the same on both.  (The older
-/// `ToolCallCard` in Components uses UIKit colors and stays iOS-only.)
+/// iOS thread view so a tool looks the same on both.
 public struct ThreadToolCard: View {
     public var name: String
     public var status: String
