@@ -106,6 +106,11 @@ public struct ChatView: View {
     public init(activeHost: ClutchHost? = nil, store: HostStore? = nil) {
         self.activeHost = activeHost
         self.store = store
+        // The engine the owner last picked on this host is remembered, so
+        // the chat opens on it.
+        _selectedEngine = State(initialValue: activeHost.flatMap {
+            EngineChoicePreferences.engine(for: $0, scope: EngineChoicePreferences.agentScope)
+        } ?? "deepseek")
     }
 
     public var body: some View {
@@ -294,6 +299,14 @@ public struct ChatView: View {
                 selectedEffort = nil
                 latestMetrics = nil
                 latestUsage = nil
+                // The engine the owner picked on this host is remembered,
+                // so the chat opens on the engine they were working in.
+                if let remembered = EngineChoicePreferences.engine(
+                    for: host,
+                    scope: EngineChoicePreferences.agentScope
+                ), remembered != selectedEngine {
+                    selectedEngine = remembered
+                }
                 // The catalog comes first: the strip is on screen while the
                 // chat connects, and a failed read is worth saying early.
                 await loadCatalog(for: selectedEngine)
@@ -647,6 +660,10 @@ public struct ChatView: View {
     private func selectEngine(_ id: String) {
         guard id != selectedEngine else { return }
         selectedEngine = id
+        // The engine the owner picked is remembered for this host.
+        if let host = activeHost {
+            EngineChoicePreferences.remember(id, for: host, scope: EngineChoicePreferences.agentScope)
+        }
         selectedModel = nil
         selectedEffort = nil
         if !sending {

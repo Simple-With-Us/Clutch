@@ -413,3 +413,68 @@ public enum ModelVisibilityPreferences {
         return try? JSONDecoder().decode(Store.self, from: data)
     }
 }
+
+/// The engine the owner last picked, remembered per host.
+///
+/// Two surfaces on one host keep different engines - the thread list and
+/// the agent conversation are two conversations, not one - so the choice
+/// is stored per host and per surface rather than per host alone.
+///
+/// The store is one JSON blob in UserDefaults, shaped like the other
+/// per-host preferences in this file:  a hosts dictionary keyed by the
+/// host's uuid, each entry holding one engine id per surface.
+public enum EngineChoicePreferences {
+    public static let storageKey = "engineChoicePreferences"
+
+    /// The thread list:  the engine whose threads are listed.
+    public static let threadsScope = "threads"
+    /// The agent conversation:  the engine the relay answers with.
+    public static let agentScope = "agent"
+
+    private struct Store: Codable {
+        var hosts: [String: [String: String]] = [:]
+    }
+
+    /// The engine remembered for one host and surface;  nil when nothing
+    /// was picked there yet.
+    public static func engine(scope: String, hostKey: String, preferencesJSON: String?) -> String? {
+        guard let store = decode(preferencesJSON),
+              let engine = store.hosts[hostKey]?[scope],
+              !engine.isEmpty else { return nil }
+        return engine
+    }
+
+    /// The engine remembered for one host and surface, read from this
+    /// device's store.
+    public static func engine(for host: ClutchHost, scope: String, defaults: UserDefaults = .standard) -> String? {
+        engine(scope: scope, hostKey: host.id.uuidString, preferencesJSON: defaults.string(forKey: storageKey))
+    }
+
+    /// Remember the engine for one host and surface.
+    public static func remember(_ engine: String, for host: ClutchHost, scope: String, defaults: UserDefaults = .standard) {
+        let json = setting(
+            engine,
+            scope: scope,
+            hostKey: host.id.uuidString,
+            preferencesJSON: defaults.string(forKey: storageKey)
+        )
+        defaults.set(json, forKey: storageKey)
+    }
+
+    /// The store with one engine written into it.
+    public static func setting(_ engine: String, scope: String, hostKey: String, preferencesJSON: String?) -> String {
+        var store = decode(preferencesJSON) ?? Store()
+        store.hosts[hostKey, default: [:]][scope] = engine
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(store), let json = String(data: data, encoding: .utf8) else {
+            return preferencesJSON ?? "{}"
+        }
+        return json
+    }
+
+    private static func decode(_ json: String?) -> Store? {
+        guard let json, let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(Store.self, from: data)
+    }
+}
