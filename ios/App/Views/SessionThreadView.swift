@@ -147,8 +147,23 @@ final class SessionThreadModel {
         let images: [ChatAttachment]
         let modelId: String?
         let effort: String?
+        /// What the failure said about delivery:  a certain failure never
+        /// reached the sidecar, an uncertain one may have.
+        let delivery: FailedTurnDelivery
     }
     private(set) var failedTurn: FailedTurn?
+    /// Whether the failed turn can be sent again.  A turn whose delivery
+    /// is uncertain cannot:  the sidecar may have taken it and be running
+    /// it now, and a second send would run the same prompt twice.
+    var canRetryFailedTurn: Bool {
+        failedTurn?.delivery == .certain
+    }
+    /// The delivery of the turn that failed on this bubble, or nil when
+    /// this bubble is not the turn that failed.
+    func failedTurnDelivery(for bubbleId: String) -> FailedTurnDelivery? {
+        guard let failed = failedTurn, failed.bubbleId == bubbleId else { return nil }
+        return failed.delivery
+    }
     /// The words a retry is carrying, so a retry that certainly never
     /// reached the sidecar can hand them back the way a failed steer does.
     private var retryingTurnText: String?
@@ -308,6 +323,56 @@ final class SessionThreadModel {
         await fetch()
     }
 
+    /// Checks the thread after an uncertain delivery, so the words of
+    /// the turn are never lost.
+    ///
+    /// A reload replaces the transcript with the host's history, so the
+    /// turn that failed may or may not be in it.  When the host took the
+    /// turn, the failure is over and the transcript says so.  When the
+    /// host never took it, the turn certainly never landed, so the
+    /// transcript keeps the turn and offers the retry that is now safe.
+    /// A history too short to hold every turn cannot prove that the host
+    /// never took it, so the turn stays uncertain and the owner is sent
+    /// to the host.
+    func checkFailedTurnAgainstThread() async {
+        guard let failed = failedTurn, failed.delivery == .uncertain else { return }
+        let text = failed.text
+        await fetch()
+        let outcome = ThreadCheck.outcome(
+            hostHasThePrompt: bubbles.contains {
+                $0.role == .user
+                    && $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        == text.trimmingCharacters(in: .whitespacesAndNewlines)
+            },
+            historyMayBeTruncated: historyCount >= Self.historyLimit
+        )
+        switch outcome {
+        case .hostTookTheTurn:
+            // The host took it, so the turn is running on the thread and
+            // there is nothing to send again.
+            failedTurn = nil
+            sendError = "The host took this turn.\u{00A0} It is running on the thread."
+        case .hostNeverTookTheTurn:
+            // The host never took it, so the turn certainly never
+            // landed: the words stay in the transcript and the retry
+            // that is now safe is offered on them.
+            if !bubbles.contains(where: { $0.id == failed.bubbleId }) {
+                bubbles.append(ThreadBubbleItem(id: failed.bubbleId, role: .user, text: text))
+            }
+            failedTurn = FailedTurn(
+                bubbleId: failed.bubbleId,
+                text: text,
+                images: failed.images,
+                modelId: failed.modelId,
+                effort: failed.effort,
+                delivery: .certain
+            )
+            sendError = "The host never took this turn.\u{00A0} Its words are in the transcript again, with a retry."
+        case .historyTooShortToTell:
+            sendError = "The thread history is too long to confirm this turn.\u{00A0} Check the host before sending it again."
+        }
+    }
+
     private func fetch() async {
         guard phase != .loading else { return }
         phase = .loading
@@ -423,6 +488,16 @@ final class SessionThreadModel {
         sendTask = Task {
             var pendingTurnMetrics: AcpTurnMetrics?
             var definitelyRejected = false
+            // Set when the host says how the turn went:  a turn it
+            // finished, or a refusal it named.  A stream that ends
+            // without either leaves the outcome unknown, and the turn
+            // is treated as one that may still be running on the host.
+            var hostReportedOutcome = false
+            // Set when the host produced something:  a message, a
+            // thought, a tool call or a permission request.  A failure
+            // after that is not a refusal, because the host took the
+            // turn and worked on it.
+            var hostProducedOutput = false
             // Set when a failure path below clears the submitting
             // queued turn itself: the post-loop unconfirmed-submission
             // warning keys off the submitting id, so it reads this
@@ -437,13 +512,16 @@ final class SessionThreadModel {
                     case .started(let id, _):
                         chatId = id
                     case .message(let text):
+                        hostProducedOutput = true
                         acceptQueuedTurn(userBubble)
                         thoughtLine = nil
                         reply += text
                         upsert(replyId, text: reply)
                     case .thought(let text):
+                        hostProducedOutput = true
                         thoughtLine = text
                     case .tool(let call):
+                        hostProducedOutput = true
                         acceptQueuedTurn(userBubble)
                         upsertTool(
                             id: call.id,
@@ -454,6 +532,7 @@ final class SessionThreadModel {
                             output: call.output
                         )
                     case .permission(let request):
+                        hostProducedOutput = true
                         acceptQueuedTurn(userBubble)
                         // The engine is blocked on this request until the
                         // answer goes back, so it is held on screen, put in
@@ -487,6 +566,7 @@ final class SessionThreadModel {
                     case .plan(let entries):
                         plan = entries
                     case .done(let stopReason, _, let remote):
+                        hostReportedOutcome = true
                         if stopReason != "cancelled" {
                             acceptQueuedTurn(userBubble)
                             committedMessageIDs.insert(promptId)
@@ -532,14 +612,19 @@ final class SessionThreadModel {
                             // than a completion is a failure the app
                             // already reports (TurnNotifier.turnFinished
                             // (failed: !completed)): record it too, or
-                            // that failure has no retry.  A cancelled turn
-                            // is not a failure and carries none.
-                            failedTurn = FailedTurn(
+                            // that failure has no row.  The host took
+                            // the turn and then stopped on an error, so
+                            // it is not a rejection before dispatch and
+                            // the owner is sent to the thread.  A
+                            // cancelled turn is not a failure and
+                            // carries none.
+                            recordFailedTurn(
                                 bubbleId: promptId,
-                                text: prompt,
+                                prompt: prompt,
                                 images: sentImages,
                                 modelId: requested.modelId,
-                                effort: requested.effort
+                                effort: requested.effort,
+                                delivery: TurnFailureDelivery.delivery(for: .endedEarly(stopReason))
                             )
                         }
                     case .turnMetrics(let metrics):
@@ -550,6 +635,7 @@ final class SessionThreadModel {
                     case .contextControls(let controls):
                         contextControls = controls
                     case .failed(let message):
+                        hostReportedOutcome = true
                         didFinish = false
                         sendError = message
                         // A queued turn's bubble only reaches the
@@ -567,12 +653,20 @@ final class SessionThreadModel {
                             submittingQueuedTurn = nil
                             removeQueuedTurn(queuedId)
                         }
-                        failedTurn = FailedTurn(
+                        // A failure the host names is a refusal only
+                        // when it names it before it took the turn.  A
+                        // failure after the host produced output means it
+                        // took the turn and worked on it, so a retry
+                        // would run the same prompt twice.
+                        recordFailedTurn(
                             bubbleId: promptId,
-                            text: prompt,
+                            prompt: prompt,
                             images: sentImages,
                             modelId: requested.modelId,
-                            effort: requested.effort
+                            effort: requested.effort,
+                            delivery: TurnFailureDelivery.delivery(
+                                for: hostProducedOutput ? .endedEarly(message) : .refused(message)
+                            )
                         )
                         ErrorReporting.turnFailed(engine: engine, message: message)
                         pendingPermissions.clearAll()
@@ -590,6 +684,36 @@ final class SessionThreadModel {
                         )
                     }
                 }
+                // The stream ended without the host saying anything
+                // about how the turn went:  no event is not proof of
+                // no send, so the sidecar may have taken the turn and
+                // be running it now.
+                if !hostReportedOutcome && !Task.isCancelled {
+                    // A queued turn's bubble only reaches the
+                    // transcript when the bridge accepts it, and a
+                    // turn that never reported an outcome never gets
+                    // accepted: put the bubble in now, or the failed
+                    // turn is recorded against an id no row carries and
+                    // the row never appears.  The queued item drops
+                    // out with it, so the same words live in one place
+                    // only.
+                    if !bubbles.contains(where: { $0.id == promptId }) {
+                        bubbles.append(userBubble)
+                    }
+                    if let queuedId = submittingQueuedTurn {
+                        queuedSubmissionWasInFlight = true
+                        submittingQueuedTurn = nil
+                        removeQueuedTurn(queuedId)
+                    }
+                    recordFailedTurn(
+                        bubbleId: promptId,
+                        prompt: prompt,
+                        images: sentImages,
+                        modelId: requested.modelId,
+                        effort: requested.effort,
+                        delivery: TurnFailureDelivery.delivery(for: .silent)
+                    )
+                }
             } catch {
                 // A stopped turn is not a failure: the owner asked for it,
                 // so the surface says nothing about it.
@@ -599,6 +723,13 @@ final class SessionThreadModel {
                 case .badHost, .missingToken, .http(409): definitelyRejected = true
                 default: break
                 }
+                // A failure that leaves the outcome unknown may have
+                // reached the sidecar, so the owner is sent to the
+                // thread instead of being handed a second send.
+                let delivery = TurnFailureDelivery.delivery(for: error)
+                // The failure's own words say what the host answered, so
+                // they stay on screen.  The guidance for an uncertain
+                // delivery is added to them, never instead of them.
                 sendError = error.localizedDescription
                 // A queued turn's bubble only reaches the
                 // transcript when the bridge accepts it, and a
@@ -615,17 +746,18 @@ final class SessionThreadModel {
                     submittingQueuedTurn = nil
                     removeQueuedTurn(queuedId)
                 }
-                failedTurn = FailedTurn(
+                recordFailedTurn(
                     bubbleId: promptId,
-                    text: prompt,
+                    prompt: prompt,
                     images: sentImages,
                     modelId: requested.modelId,
-                    effort: requested.effort
+                    effort: requested.effort,
+                    delivery: delivery
                 )
                 ErrorReporting.turnTransportFailed(engine: engine, error: error)
                 // A retry that certainly never reached the sidecar gives
                 // the words back, the way a failed steer does.
-                if let retryText, SteerFailure.failedBeforeSend(error) {
+                if let retryText, delivery == .certain {
                     restoreToComposer(retryText)
                 }
                 TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
@@ -740,6 +872,10 @@ final class SessionThreadModel {
     /// first attempt.
     func retryFailedTurn() {
         guard let failed = failedTurn, !isSending, phase == .ready else { return }
+        // A turn whose delivery is uncertain must not be sent again:  the
+        // sidecar may have taken it and be running it now, and a second
+        // send would run the same prompt twice.
+        guard failed.delivery == .certain else { return }
         // The retry goes out as the failed turn went out - the same words,
         // the same images, the same model and effort - and the thread's own
         // draft and picker are left where the owner put them.
@@ -757,6 +893,43 @@ final class SessionThreadModel {
         attachments = savedAttachments
         modelId = savedModelId
         effort = savedEffort
+    }
+
+    /// What the owner is told when the turn may still be running on
+    /// the host:  the sidecar may have taken it, so the owner is sent
+    /// to the thread instead of being handed a second send.
+    private static let uncertainDeliveryMessage =
+        "This turn may still be running on the host, so its delivery is uncertain.\u{00A0} Check the thread before sending it again."
+
+    /// Records the turn that failed, with what the failure said about
+    /// delivery.
+    ///
+    /// A failure that leaves the outcome unknown may have reached the
+    /// sidecar, so the owner is sent to the thread instead of being
+    /// handed a second send.
+    private func recordFailedTurn(
+        bubbleId: String,
+        prompt: String,
+        images: [ChatAttachment],
+        modelId: String?,
+        effort: String?,
+        delivery: FailedTurnDelivery
+    ) {
+        failedTurn = FailedTurn(
+            bubbleId: bubbleId,
+            text: prompt,
+            images: images,
+            modelId: modelId,
+            effort: effort,
+            delivery: delivery
+        )
+        if delivery == .uncertain {
+            // The reason the failure gave stays on screen; the guidance
+            // is added to it, so the owner sees both what the host said
+            // and what to do about it.
+            let guidance = Self.uncertainDeliveryMessage
+            sendError = sendError.map { $0 + "\n" + guidance } ?? guidance
+        }
     }
 
     private func acceptQueuedTurn(_ prompt: ThreadBubbleItem) {
@@ -1670,8 +1843,9 @@ public struct SessionThreadView: View {
                                     isSelectedMatch: selectedMatch == bubble.id,
                                     depth: model.toolDepth(of: bubble, parents: parents),
                                     isStreamingTail: model.isSending && bubble.id == model.activeReplyId,
-                                    isFailedTurn: model.failedTurn?.bubbleId == bubble.id,
-                                    onRetry: { model.retryFailedTurn() }
+                                    failedTurnDelivery: model.failedTurnDelivery(for: bubble.id),
+                                    onRetry: { model.retryFailedTurn() },
+                                    onCheckThread: { Task { await model.checkFailedTurnAgainstThread() } }
                                 )
                                     .id(bubble.id)
                                 if let metrics = model.turnMetrics[bubble.id] {
@@ -1679,10 +1853,9 @@ public struct SessionThreadView: View {
                                 }
                             }
                             if let error = model.sendError {
-                                Label(error, systemImage: "exclamationmark.triangle")
-                                    .font(.caption)
-                                    .foregroundStyle(ClutchColor.danger)
-                                    .padding(.horizontal, 12)
+                                ClutchErrorBanner(
+                                    state: ClutchErrorBannerState(severity: .error, message: error)
+                                )
                                 if engine == "muse", EngineAuthenticationAttempt.isRequired(error) {
                                     Button("Sign In To Muse") { showMuseSignIn = true }
                                 }
@@ -1864,9 +2037,9 @@ public struct SessionThreadView: View {
             // A thread that is not open has no transcript to carry the
             // refusal, so the dock says what the refused tap did.
             if !composerEnabled, let refusal = model.sendError {
-                Text(refusal)
-                    .font(.caption)
-                    .foregroundStyle(ClutchColor.danger)
+                ClutchErrorBanner(
+                    state: ClutchErrorBannerState(severity: .error, message: refusal)
+                )
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if !composerEnabled, !composerEnabledMessage.isEmpty {
                 Text(composerEnabledMessage)
@@ -2229,11 +2402,17 @@ struct ThreadBubbleRow: View {
     /// re-parses at most four times a second instead of per chunk, which
     /// would make a long reply quadratic; the settled text parses fully.
     var isStreamingTail: Bool = false
-    /// Whether this bubble is the turn that failed, so the row offers a
-    /// retry on the message that failed and on no other.
-    var isFailedTurn: Bool = false
+    /// The delivery of the turn that failed on this bubble, or nil when
+    /// this bubble is not the turn that failed.  A failure that
+    /// certainly never reached the sidecar can be sent again; one that
+    /// may have reached it cannot, and the row offers a check of the
+    /// thread instead.
+    var failedTurnDelivery: FailedTurnDelivery?
     /// Puts the failed turn back out, through the model's own send path.
     var onRetry: () -> Void = {}
+    /// Reloads the thread, so the owner can see whether the sidecar took
+    /// the turn that failed.
+    var onCheckThread: () -> Void = {}
     @State private var renderedText: String?
     @State private var pendingText: String?
     @State private var renderTask: Task<Void, Never>?
@@ -2342,7 +2521,7 @@ struct ThreadBubbleRow: View {
                     .environment(\.timeZone, TimeZone(identifier: "America/Chicago") ?? .current)
             }
             copyButton
-            if isFailedTurn { retryButton }
+            failedTurnAction
         }
         .foregroundStyle(.secondary)
     }
@@ -2360,6 +2539,37 @@ struct ThreadBubbleRow: View {
         .clutchTapTarget()
         .accessibilityLabel(copied ? "Copied" : "Copy Message")
         .help(copied ? "Copied" : "Copy Message")
+    }
+
+    /// The action the turn that failed carries:  a retry when the
+    /// failure certainly never reached the sidecar, and a check of the
+    /// thread when it may have been taken and be running now.
+    @ViewBuilder
+    private var failedTurnAction: some View {
+        if let delivery = failedTurnDelivery {
+            if delivery == .uncertain {
+                checkThreadButton
+            } else {
+                retryButton
+            }
+        }
+    }
+
+    /// The action a turn of uncertain delivery carries:  the owner is
+    /// sent to the thread, because the sidecar may have taken the turn
+    /// and be running it now.
+    private var checkThreadButton: some View {
+        Button {
+            onCheckThread()
+        } label: {
+            Image(systemName: "list.bullet.rectangle")
+                .font(.caption)
+        }
+        .buttonStyle(.plain)
+        .clutchFocusRing()
+        .foregroundStyle(ClutchColor.warning)
+        .accessibilityLabel("Check Thread")
+        .help("Check The Thread")
     }
 
     /// The retry action the turn that failed carries.

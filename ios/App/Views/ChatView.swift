@@ -235,11 +235,9 @@ public struct ChatView: View {
                                 .padding(.vertical, 4)
                             }
                             if let error = sendError {
-                                Text(error)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(ClutchColor.danger)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4)
+                                ClutchErrorBanner(
+                                    state: ClutchErrorBannerState(severity: .error, message: error)
+                                )
                             }
                             // The permission card sits above the composer, so
                             // the question the engine is asking is answered

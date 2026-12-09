@@ -172,7 +172,7 @@ final class MessageActionTests: XCTestCase {
         XCTAssertTrue(model.queuedTurns.isEmpty)
     }
 
-    func testATurnEndingOnAFailedStopReasonIsOfferedForRetry() async throws {
+    func testATurnEndingOnAFailedStopReasonIsNotOfferedForRetry() async throws {
         let fixture = MessageActionFixture()
         defer { fixture.cleanUp() }
         let model = fixture.model
@@ -194,6 +194,11 @@ final class MessageActionTests: XCTestCase {
             model.bubbles.first(where: { $0.id == failed.bubbleId })?.text,
             "Ship the fix"
         )
+        // The host took the turn and then stopped on an error, so it is
+        // not a rejection before dispatch:  the owner is sent to the
+        // thread instead of being handed a second send.
+        XCTAssertEqual(failed.delivery, .uncertain)
+        XCTAssertFalse(model.canRetryFailedTurn)
     }
 
     func testACancelledTurnCarriesNoRetry() async throws {
