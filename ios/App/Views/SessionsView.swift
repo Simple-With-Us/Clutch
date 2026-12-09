@@ -282,7 +282,20 @@ extension HomeSelection {
     /// would be a different conversation.
     static func selection(sceneValue: String, hostId: UUID) -> HomeSelection {
         guard let (host, rest) = split(sceneValue), host == hostId.uuidString else { return .none }
-        guard let (kind, payload) = split(rest) else { return .none }
+        // A thread carries the engine and the id after the kind; the quick
+        // chat, the approvals and the crons carry nothing more, so the
+        // payload is empty rather than missing.  Asking for a second
+        // separator before the name was read made all three read as
+        // nothing.
+        let kind: String
+        let payload: String
+        if let index = rest.firstIndex(of: sceneSeparator) {
+            kind = String(rest[..<index])
+            payload = String(rest[rest.index(after: index)...])
+        } else {
+            kind = rest
+            payload = ""
+        }
         switch kind {
         case "thread":
             guard let (engine, id) = split(payload) else { return .none }
