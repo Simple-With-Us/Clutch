@@ -169,33 +169,64 @@ final class ChatTurnBufferTests: XCTestCase {
         try await fixture.waitForRequests(3)
         fixture.requests[2].events.finish(throwing: ChatClientError.http(409))
         try await fixture.waitUntil { !model.isSending }
-        XCTAssertTrue(model.queuePaused)
 
-        model.sendNextQueuedTurn()
-        try await fixture.waitForRequests(4)
+        // A queued turn the host refuses outright leaves the queue.  Its
+        // words land in the transcript as a failed turn, so they live in
+        // one place only and the retry can offer them back.
+        XCTAssertTrue(model.queuedTurns.isEmpty)
+        XCTAssertFalse(model.queuePaused)
+        XCTAssertTrue(model.bubbles.contains { $0.text == "Queued with an image" })
+        XCTAssertEqual(model.failedTurn?.text, "Queued with an image")
+        XCTAssertEqual(model.failedTurn?.modelId, "model-a")
+        XCTAssertEqual(model.failedTurn?.effort, "low")
+        XCTAssertEqual(model.failedTurn?.images, [image])
+        // A refusal the host states outright is not an unconfirmed
+        // submission, so the owner is not sent to check the thread.
+        XCTAssertTrue(model.sendError?.contains("409") == true)
+        XCTAssertFalse(model.sendError?.contains("Check the thread") == true)
+    }
+
+    @MainActor
+    func testAQueuedTurnThatEndsEarlyWarnsAboutTheThreadAndKeepsItsWords() async throws {
+        let fixture = ThreadQueueFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Start the turn"
+        model.send()
+        try await fixture.waitForRequests(1)
+
+        model.draft = "Queued behind the turn"
+        model.modelId = "model-b"
+        model.effort = "high"
+        model.queueDraft()
+        XCTAssertEqual(model.queuedTurns.count, 1)
+
         model.draft = "Keep this newer draft"
         let newerImage = ChatAttachment(mimeType: "image/png", data: "bmV3ZXI=", name: "newer.png")
         model.attachments = [newerImage]
-        fixture.requests[3].events.yield(.started(sessionId: "fixture-chat", engine: "mcode"))
-        fixture.requests[3].events.yield(.failed("The requested model is unavailable."))
-        fixture.requests[3].events.finish()
-        try await fixture.waitUntil { !model.isSending }
+
+        model.stop()
         XCTAssertTrue(model.queuePaused)
-        XCTAssertEqual(fixture.requests.count, 4)
+
+        model.sendNextQueuedTurn()
+        try await fixture.waitForRequests(2)
+        fixture.requests[1].events.yield(.started(sessionId: "fixture-chat", engine: "mcode"))
+        fixture.requests[1].events.yield(.failed("The requested model is unavailable."))
+        fixture.requests[1].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        // The queued turn ended early, so its words are in the transcript
+        // with a retry, and the sidecar may never have taken it.
+        XCTAssertTrue(model.queuedTurns.isEmpty)
+        XCTAssertFalse(model.queuePaused)
+        XCTAssertTrue(model.bubbles.contains { $0.text == "Queued behind the turn" })
+        XCTAssertEqual(model.failedTurn?.text, "Queued behind the turn")
+        XCTAssertEqual(model.failedTurn?.modelId, "model-b")
+        XCTAssertEqual(model.failedTurn?.effort, "high")
+        XCTAssertTrue(model.sendError?.contains("Check the thread") == true)
+        // The composer keeps the newer words the owner was working on.
         XCTAssertEqual(model.draft, "Keep this newer draft")
         XCTAssertEqual(model.attachments, [newerImage])
-        XCTAssertFalse(model.bubbles.contains { $0.text == "Queued with an image" })
-        XCTAssertTrue(model.sendError?.contains("Check the thread") == true)
-
-        let queued = try XCTUnwrap(model.queuedTurns.first)
-        XCTAssertFalse(model.editQueuedTurn(queued.id))
-        model.draft = ""
-        model.attachments = []
-        XCTAssertTrue(model.editQueuedTurn(queued.id))
-        XCTAssertEqual(model.draft, "Queued with an image")
-        XCTAssertEqual(model.attachments, [image])
-        XCTAssertEqual(model.modelId, "model-a")
-        XCTAssertEqual(model.effort, "low")
     }
 }
 
@@ -245,7 +276,12 @@ private final class ThreadQueueFixture {
         model.stop()
         model.flushDraft()
         for request in requests { request.events.finish() }
-        try? FileManager.default.removeItem(at: drafts)
+        // The fixture's directory only exists once a draft has been
+        // written into it, so the removal is guarded: a directory that
+        // is not there is the expected case, not an error.
+        if FileManager.default.fileExists(atPath: drafts.path) {
+            try? FileManager.default.removeItem(at: drafts)
+        }
     }
 
     private struct Timeout: Error {}
