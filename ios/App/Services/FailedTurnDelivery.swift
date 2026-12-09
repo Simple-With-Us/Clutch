@@ -1,0 +1,141 @@
+import Foundation
+
+/// Whether a failed turn certainly never reached the sidecar, or may have.
+///
+/// The transcript offers a retry on the turn that failed.  A failure
+/// that certainly happened before the request was delivered can be
+/// sent again, because the sidecar never took the turn.  A failure
+/// that leaves the outcome unknown cannot: the sidecar may have taken
+/// the turn and be running it now, and a second send would run the
+/// same prompt twice.
+public enum FailedTurnDelivery: Equatable {
+    /// The host refused the turn, or the prompt certainly never left the
+    /// device: a retry sends it for the first time.
+    case certain
+    /// The host may have taken the turn and be running it now: a retry
+    /// would send the same prompt twice.
+    case uncertain
+}
+
+/// Classifies a transport error by what it says about delivery.
+///
+/// The taxonomy is the one SteerFailure already uses for a steer, so
+/// the two agree about what a failure means.  A turn differs from a
+/// steer in one place: a turn the host refused outright never reached
+/// the sidecar, so a retry of it is safe.
+public enum TurnFailureDelivery {
+    /// Classifies how a turn failed by what it says about delivery.
+    ///
+    /// A refusal the host named is certain:  the host took the turn
+    /// and then stopped on an error, or the stream ended before the
+    /// host said anything at all, and both leave the outcome unknown.
+    /// The sidecar may have taken the turn and be running it now.
+    public static func delivery(for outcome: TurnFailureOutcome) -> FailedTurnDelivery {
+        switch outcome {
+        case .refused:
+            // The host named the refusal, so the turn never ran.
+            return .certain
+        case .endedEarly, .silent:
+            // The host took the turn and stopped on an error, or the
+            // stream ended before it said anything:  the sidecar may
+            // have taken the turn and be running it now.
+            return .uncertain
+        }
+    }
+
+    /// Classifies a transport error by what it says about delivery.
+    ///
+    /// The failures that leave the outcome unknown are a timeout, a lost
+    /// connection, a cancelled request, an answer that is not an HTTP
+    /// response, a response that could not be read, and any error the
+    /// client does not recognise.  Only the failures that establish that
+    /// the request never left the device are certain:  no host, no
+    /// route, no network, no TLS and no request to send, plus a refusal
+    /// the host names before it took the turn.
+    public static func delivery(for error: Error) -> FailedTurnDelivery {
+        if let clientError = error as? ChatClientError {
+            switch clientError {
+            case .missingToken, .badHost:
+                // The request never left the device: there is no host
+                // to send it to, or no token to send it with.
+                return .certain
+            case .http(let code):
+                // The host answered and refused the turn, so it never
+                // took it: a retry sends the prompt for the first time.
+                // Any other status leaves the outcome unknown, because
+                // nothing says what the sidecar did with the request.
+                return code == 409 ? .certain : .uncertain
+            case .steerRejected:
+                // The refusal names a steering request and not this
+                // turn, so it says nothing about what the sidecar did
+                // with this turn.
+                return .uncertain
+            }
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost,
+                 .notConnectedToInternet, .secureConnectionFailed, .badURL,
+                 .unsupportedURL, .internationalRoamingOff, .dataNotAllowed:
+                // These failures establish that the request never left the
+                // device:  no host, no route, no network, no TLS, and no
+                // request to send in the first place.
+                return .certain
+            default:
+                // Every other URL failure may have happened after the
+                // sidecar took the request.  A timeout, a lost connection,
+                // a cancelled request and an answer that could not be
+                // read all say the same thing:  nothing says the turn
+                // never ran.
+                return .uncertain
+            }
+        }
+        // An error the client does not recognise may have come from the
+        // sidecar rather than from the code that built the request, so
+        // nothing says the turn never ran.  The owner is sent to the
+        // thread instead of being handed a second send.
+        return .uncertain
+    }
+}
+
+/// How a turn failed, as the host reported it.
+public enum TurnFailureOutcome: Equatable {
+    /// The host named a refusal, so the turn never ran.
+    case refused(String)
+    /// The host took the turn and then ended it without completing:
+    /// an error stop reason, or a failure after the host had already
+    /// produced output.
+    case endedEarly(String)
+    /// The stream ended without the host saying anything about how
+    /// the turn went:  no event is not proof of no send.
+    case silent
+}
+
+/// What a check of the thread found about a turn whose delivery was
+/// uncertain.
+public enum ThreadCheckOutcome: Equatable {
+    /// The host took the turn:  its words are in the history, so the
+    /// failure is over.
+    case hostTookTheTurn
+    /// The host never took the turn:  it certainly never landed, so the
+    /// words can be sent again.
+    case hostNeverTookTheTurn
+    /// The history cannot hold every turn, so it cannot say.
+    case historyTooShortToTell
+}
+
+/// Reads what a check of the thread found.
+///
+/// The check reloads the transcript from the host.  The words of the turn
+/// in that history mean the host took it.  Their absence means the host
+/// never took it, unless the history is too short to hold every turn:  a
+/// truncated history cannot prove a negative, so the turn stays uncertain
+/// and the owner is sent to the host.
+public enum ThreadCheck {
+    /// The outcome of a check.
+    public static func outcome(hostHasThePrompt: Bool, historyMayBeTruncated: Bool) -> ThreadCheckOutcome {
+        if hostHasThePrompt { return .hostTookTheTurn }
+        if historyMayBeTruncated { return .historyTooShortToTell }
+        return .hostNeverTookTheTurn
+    }
+}
