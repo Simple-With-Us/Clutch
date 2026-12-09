@@ -312,7 +312,7 @@ struct FilePreviewView: View {
                 .textSelection(.enabled)
                 // A readable line length on iPad, the same cap the
                 // transcript uses.
-                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: ClutchReadingColumn.maximumWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(16)
         }

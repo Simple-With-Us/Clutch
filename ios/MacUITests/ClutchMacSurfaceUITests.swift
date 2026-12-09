@@ -65,6 +65,18 @@ final class ClutchMacSurfaceUITests: XCTestCase {
 
         setup.bringToFront()
         setup.snap("mac-workspace-threads")
+
+        // The capture is the evidence the run leaves behind, so it is
+        // checked like everything else:  the picture has to be a picture of
+        // the workspace, and the workspace has to be in it.  The Mac target
+        // ships a Baselines folder for the comparison, and the comparison
+        // starts working the day a baseline is recorded; until then the
+        // capture is still asserted.
+        assertSnapshot(
+            "mac-workspace-threads",
+            of: app.windows.firstMatch,
+            expects: ["Threads", "Fix The Login Redirect"]
+        )
     }
 
     func testWorkspaceShowsTheEngineCatalogTheStubServed() throws {

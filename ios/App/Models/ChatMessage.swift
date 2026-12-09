@@ -5,6 +5,30 @@ public enum MessageRole: String, Codable {
     case assistant = "assistant"
     case system = "system"
     case tool = "tool"
+
+    /// What VoiceOver calls a message of this role.
+    ///
+    /// A message read on its own says nothing about who is speaking, so
+    /// the spoken half of a bubble names the role in words:  the owner's
+    /// own message, the agent's answer, the system talking, or a tool
+    /// call.
+    public var spokenLabel: String {
+        switch self {
+        case .user: return "Message from you"
+        case .assistant: return "Message from the agent"
+        case .system: return "Message from the system"
+        case .tool: return "Tool call"
+        }
+    }
+
+    /// What VoiceOver reads for a message of this role:  who is speaking,
+    /// then the words of the message.
+    ///
+    /// The role comes first, because a message read on its own says
+    /// nothing about who sent it.
+    public func spokenSummary(of text: String) -> String {
+        "\(spokenLabel), \(text)"
+    }
 }
 
 public enum ToolStatus: String, Codable {

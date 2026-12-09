@@ -165,6 +165,27 @@ public enum ClutchMetric {
     public static let railMax: CGFloat = 460
 }
 
+/// The reading measure for transcript prose.
+///
+/// A line of prose much wider than a page is hard to read: the eye
+/// loses the start of the next line on the way back.  So the transcript
+/// caps its column at the measure and centres it in whatever width the
+/// pane has left.  A phone is narrower than the measure, so the column
+/// takes the whole width there and nothing moves.
+public enum ClutchReadingColumn {
+    /// The widest the column ever gets.
+    public static let maximumWidth: CGFloat = ClutchMetric.readableWidth
+    /// The width the column takes inside an available width.
+    public static func width(in availableWidth: CGFloat) -> CGFloat {
+        min(max(availableWidth, 0), maximumWidth)
+    }
+    /// The space left on each side of the column, so it sits in the
+    /// middle of the pane rather than against its edge.
+    public static func inset(in availableWidth: CGFloat) -> CGFloat {
+        max(0, (availableWidth - width(in: availableWidth)) / 2)
+    }
+}
+
 // MARK: - Motion
 
 /// Motion durations.  `stream` is the near-instant tick a streaming

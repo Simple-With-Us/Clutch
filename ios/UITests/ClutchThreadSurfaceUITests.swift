@@ -56,21 +56,45 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
 
         // The home list is the root surface; the thread list needs no tab
         // tap anymore.
-        snap("ios-workspace-threads")
-        try assertSnapshot("ios-workspace-threads", of: app.windows.firstMatch)
-
-        // Open the stub's one thread.  The row is a selection-driven List
-        // row whose combined element carries the thread's name and button
-        // semantics, so the query targets that element, not a bare text.
+        //
+        // The row is waited for before the capture, because a picture of a
+        // list that has not loaded yet is a picture of a spinner, and the
+        // assertion on that capture has to be about the surface the
+        // capture is meant to show.
+        //
+        // The row is a selection-driven List row whose combined element
+        // carries the thread's name and button semantics, so the query
+        // targets that element, not a bare text.
         let thread = app.buttons["Thread, Fix The Login Redirect"].firstMatch
         if !thread.waitForExistence(timeout: 30) {
             snap("ios-workspace-threads-missing")
             dump("ios-workspace-threads-tree")
             XCTFail("the stub's thread did not appear in the Workspace tab")
+            return
         }
+        snap("ios-workspace-threads")
+        assertSnapshot(
+            "ios-workspace-threads",
+            of: app.windows.firstMatch,
+            expects: ["Fix The Login Redirect"]
+        )
+
         thread.tap()
+
+        // The thread replays the stub's history, so the reply is waited for
+        // before the capture:  a picture of a thread that has not replayed
+        // yet is a picture of an empty surface, and the assertion on that
+        // capture has to be about the surface the capture is meant to show.
+        let reply = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "The redirect now points"))
+            .firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 30))
         snap("ios-thread-open")
-        try assertSnapshot("ios-thread-open", of: app.windows.firstMatch)
+        assertSnapshot(
+            "ios-thread-open",
+            of: app.windows.firstMatch,
+            expects: ["The redirect now points"]
+        )
 
         // The find bar is open with the query in it, and the position label
         // ("1 of 1") is the bar's own feedback that the search ran and can
@@ -78,7 +102,11 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
         // position is exactly one.
         XCTAssertTrue(app.staticTexts["1 of 1"].waitForExistence(timeout: 30))
         snap("ios-find-match")
-        try assertSnapshot("ios-find-match", of: app.windows.firstMatch)
+        assertSnapshot(
+            "ios-find-match",
+            of: app.windows.firstMatch,
+            expects: ["1 of 1"]
+        )
     }
 
     func testProjectCombinesThreadsFromDifferentHostsAndCodingTools() throws {

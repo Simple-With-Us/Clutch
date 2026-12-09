@@ -84,3 +84,43 @@ final class HostStatusColourTests: XCTestCase {
         XCTAssertNotEqual(HostStatus.offline.statusColor, Color.red)
     }
 }
+
+/// The status the picker says out loud.
+///
+/// I4: the picker draws a status mark beside every host, and the mark is
+/// a picture, so the spoken half names the status in words, the way the
+/// owner reads the word beside the mark.
+final class HostStatusSpeechTests: XCTestCase {
+    private func host(_ status: HostStatus = .online) -> ClutchHost {
+        ClutchHost(name: "Mac", origin: URL(string: "http://127.0.0.1:3180")!, status: status)
+    }
+
+    func testThePickerNamesTheHostAndItsStatusInWords() {
+        XCTAssertEqual(host().spokenSummary(), "Mac, Online")
+    }
+
+    func testEveryHostStatusSpeaksTheWordTheOwnerReadsBesideTheMark() {
+        for status in [HostStatus.online, .notClutch, .offline, .unknown] {
+            XCTAssertEqual(host(status).spokenSummary(), "Mac, \(status.label)")
+        }
+    }
+
+    func testTheFourHostStatusesSpeakFourDifferentThings() {
+        let spoken = Set([HostStatus.online, .notClutch, .offline, .unknown].map { host($0).spokenSummary() })
+        XCTAssertEqual(spoken.count, 4)
+    }
+
+    func testTheSpokenSummaryNeverNamesTheMark() {
+        // Reading a mark's name out loud says "exclamationmark triangle
+        // fill" instead of the status, which is the picture the owner
+        // reads and not the state it stands for.
+        for status in [HostStatus.online, .notClutch, .offline, .unknown] {
+            XCTAssertFalse(host(status).spokenSummary().contains(status.symbol))
+        }
+    }
+
+    func testASurfaceCanSpeakTheStatusItKnowsBetterThanTheProbe() {
+        // The host the owner is on speaks the state the surface shows.
+        XCTAssertEqual(host(.offline).spokenSummary(status: .online), "Mac, Online")
+    }
+}

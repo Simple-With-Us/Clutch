@@ -1,8 +1,8 @@
 import XCTest
 @testable import Clutch
 
-/// Tests for the window's own preferences:  the rail's visibility, the tab
-/// the window is left on, and the size a first run opens at.
+/// Tests for the window's own preferences:  the rail's visibility and the
+/// size a first run opens at.
 final class MacWindowPreferencesTests: XCTestCase {
     /// A suite of the test's own, so a run never touches the owner's layout.
     private let suiteName = "codes.clutch.tests.mac-window-preferences"
@@ -32,26 +32,12 @@ final class MacWindowPreferencesTests: XCTestCase {
         XCTAssertTrue(MacWindowPreferences.isRailVisible(defaults: defaults))
     }
 
-    func testSelectedTabIsTheWorkspaceOnFirstRun() {
-        XCTAssertEqual(MacWindowPreferences.selectedTab(defaults: defaults), HostTabs.workspace)
-    }
-
-    func testSelectedTabIsRemembered() {
-        MacWindowPreferences.saveSelectedTab(3, defaults: defaults)
-        XCTAssertEqual(MacWindowPreferences.selectedTab(defaults: defaults), 3)
-
-        MacWindowPreferences.saveSelectedTab(1, defaults: defaults)
-        XCTAssertEqual(MacWindowPreferences.selectedTab(defaults: defaults), 1)
-    }
-
     func testResetForgetsTheSavedLayout() {
         MacWindowPreferences.saveRailVisible(false, defaults: defaults)
-        MacWindowPreferences.saveSelectedTab(3, defaults: defaults)
 
         MacWindowPreferences.reset(defaults: defaults)
 
         XCTAssertTrue(MacWindowPreferences.isRailVisible(defaults: defaults))
-        XCTAssertEqual(MacWindowPreferences.selectedTab(defaults: defaults), HostTabs.workspace)
     }
 
     func testDefaultSizeHoldsTheRailTranscriptAndInspector() {
