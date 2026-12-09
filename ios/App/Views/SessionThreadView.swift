@@ -1096,7 +1096,29 @@ public struct SessionThreadView: View {
     @State private var scrollTask: Task<Void, Never>?
     @StateObject private var dictation = DictationController()
     @State private var draftBase = ""
-    /// The photo the user picked for the next turn.
+    /// The words the composer holds, kept in the scene.
+    ///
+    /// The scene survives a relaunch, so the draft the owner typed comes
+    /// back with it.  The store keeps the durable copy on disk;  this one
+    /// is the newer of the two, because it holds what the owner has typed
+    /// this session.
+    @SceneStorage("clutch.thread.draft") private var sceneDraft: String = ""
+    /// The thread this view shows, as the scene and the store key it.
+    private var draftThread: String {
+        DraftStore.key(hostId: host.id, sessionId: session.sessionId)
+    }
+
+    /// Puts the scene's draft back into the composer.
+    ///
+    /// The scene holds the newest words for the thread they were typed in,
+    /// and the store holds the older copy on disk, so the scene wins where
+    /// it belongs to this thread.  A scene that holds nothing for this
+    /// thread leaves the store's copy alone.
+    private func restoreDraft() {
+        guard let text = DraftStore.sceneDraft(stored: sceneDraft, thread: draftThread) else { return }
+        guard model.draft != text else { return }
+        model.draft = text
+    }    /// The photo the user picked for the next turn.
     @State private var pickedPhoto: PhotosPickerItem?
     /// The attach sheet: photo, file, or paste behind one control.
     @State private var showAttachMenu = false
@@ -1237,6 +1259,14 @@ public struct SessionThreadView: View {
             guard let pending else { return }
             model.pendingRestore = nil
             applyRestore(pending)
+        }
+        .onAppear {
+            restoreDraft()
+        }
+        .onChange(of: model.draft) { _, text in
+            // The words travel with the thread they were typed in, so a
+            // restored draft lands in the conversation it belongs to.
+            sceneDraft = DraftStore.sceneValue(text: text, thread: draftThread)
         }
         .onDisappear {
             model.flushDraft()

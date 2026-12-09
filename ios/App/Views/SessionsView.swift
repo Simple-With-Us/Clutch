@@ -248,6 +248,63 @@ enum HomeSelection: Hashable {
     case none
 }
 
+/// The scene value that carries a home selection.
+///
+/// A scene holds a string, and a selection is three things:  the host it
+/// belongs to, the surface it points at, and the thread with the engine it
+/// runs on.  They travel as one string, separated by a unit separator no
+/// host id, engine name or thread id carries.  Only the first separator
+/// splits, so a thread id that carries one keeps it.
+extension HomeSelection {
+    /// The separator between the parts of a scene value.
+    static let sceneSeparator: Character = "\u{1F}"
+
+    /// The scene value that carries this selection.
+    static func sceneValue(hostId: UUID, selection: HomeSelection) -> String {
+        switch selection {
+        case .none:
+            return ""
+        case .thread(let id, let engine):
+            return "\(hostId.uuidString)\(sceneSeparator)thread\(sceneSeparator)\(engine ?? "")\(sceneSeparator)\(id)"
+        case .quickChat:
+            return "\(hostId.uuidString)\(sceneSeparator)quickChat"
+        case .approvals:
+            return "\(hostId.uuidString)\(sceneSeparator)approvals"
+        case .crons:
+            return "\(hostId.uuidString)\(sceneSeparator)crons"
+        }
+    }
+
+    /// The selection a scene value carries.
+    ///
+    /// A value that names another host is dropped:  the thread ids belong
+    /// to the host that issued them, so one carried over to another host
+    /// would be a different conversation.
+    static func selection(sceneValue: String, hostId: UUID) -> HomeSelection {
+        guard let (host, rest) = split(sceneValue), host == hostId.uuidString else { return .none }
+        guard let (kind, payload) = split(rest) else { return .none }
+        switch kind {
+        case "thread":
+            guard let (engine, id) = split(payload) else { return .none }
+            return .thread(id, engine: engine.isEmpty ? nil : engine)
+        case "quickChat":
+            return .quickChat
+        case "approvals":
+            return .approvals
+        case "crons":
+            return .crons
+        default:
+            return .none
+        }
+    }
+
+    /// The text before the first separator, and the text after it.
+    private static func split(_ value: String) -> (String, String)? {
+        guard let index = value.firstIndex(of: sceneSeparator) else { return nil }
+        return (String(value[..<index]), String(value[index...].dropFirst()))
+    }
+}
+
 /// One working folder's threads in the home list.
 struct HomeFolderGroup: Identifiable {
     let name: String
@@ -302,9 +359,23 @@ public struct SessionsView: View {
     /// one the owner picked from the menu above the list.
     @State private var engine: String = "mcode"
     @State private var model: SessionsModel
-    /// Where the detail pane is pointed: a thread, the agent conversation,
-    /// or nothing.  The agent conversation is a destination now, not a tab.
-    @State private var selection: HomeSelection = .none
+    /// Where the detail pane is pointed, kept in the scene.
+    ///
+    /// The scene survives a relaunch, so the thread the owner left open
+    /// comes back with it.  The selection is a string in the scene rather
+    /// than the enum itself, because a scene holds a string and a selection
+    /// is three things:  the host it belongs to, the surface, and the
+    /// thread with the engine it runs on.
+    @SceneStorage("clutch.home.selection") private var selectionValue: String = ""
+    /// The selection the scene holds, or nothing when it holds none.
+    ///
+    /// A selection that names another host reads as nothing:  the thread
+    /// ids belong to the host that issued them, so one carried over to
+    /// another host is a different conversation.
+    private var selection: HomeSelection {
+        get { HomeSelection.selection(sceneValue: selectionValue, hostId: host.id) }
+        set { selectionValue = HomeSelection.sceneValue(hostId: host.id, selection: newValue) }
+    }
     /// The thread a link asked for, waiting for this surface to take it.
     @State private var threadLinkRouter = ThreadLinkRouter.shared
     /// The approvals list a link asked for, waiting for this surface to
@@ -369,6 +440,9 @@ public struct SessionsView: View {
             openPendingApprovals()
         }
         .onAppear {
+            // A restored selection opens its thread straight away, so the
+            // compact layout pushes the detail rather than the list.
+            if selection != .none { preferredColumn = .detail }
             // A link can arrive before this surface exists, so the thread it
             // names is opened when the surface appears as well as when the
             // link changes.
