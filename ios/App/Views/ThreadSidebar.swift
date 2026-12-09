@@ -274,7 +274,7 @@ struct ThreadSidebar: View {
         HStack(spacing: 6) {
             Button(action: onNew) {
                 Image(systemName: "square.and.pencil")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(ClutchFont.microStrong)
             }
             .buttonStyle(.plain)
             .clutchFocusRing()
@@ -289,7 +289,7 @@ struct ThreadSidebar: View {
             if let onNewWindow {
                 Button(action: onNewWindow) {
                     Image(systemName: "macwindow.badge.plus")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(ClutchFont.microStrong)
                 }
                 .buttonStyle(.plain)
                 .clutchFocusRing()
@@ -317,7 +317,7 @@ struct ThreadSidebar: View {
             if let onToggleArchived {
                 Button(action: onToggleArchived) {
                     Image(systemName: showArchived ? "archivebox.fill" : "archivebox")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(ClutchFont.microStrong)
                 }
                 .buttonStyle(.plain)
                 .clutchFocusRing()
@@ -337,7 +337,7 @@ struct ThreadSidebar: View {
             } else {
                 Button(action: onRefresh) {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(ClutchFont.microStrong)
                 }
                 .buttonStyle(.plain)
                 .clutchFocusRing()
@@ -378,7 +378,7 @@ struct ThreadSidebar: View {
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(ClutchFont.microStrong)
             }
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(.secondary)
@@ -399,7 +399,7 @@ struct ThreadSidebar: View {
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 10, weight: .semibold))
+                .font(ClutchFont.microStrong)
                 .foregroundStyle(.tertiary)
             TextField("Filter Threads", text: $query)
                 .textFieldStyle(.plain)
@@ -409,11 +409,12 @@ struct ThreadSidebar: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(ClutchFont.micro)
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
                 .clutchFocusRing()
+                .clutchTapTarget()
                 .accessibilityLabel("Clear Filter")
             }
         }
@@ -452,7 +453,7 @@ struct ThreadSidebar: View {
                     Divider()
                     HStack(spacing: 5) {
                         Image(systemName: "folder")
-                            .font(.system(size: 9))
+                            .font(ClutchFont.micro)
                             .foregroundStyle(.tertiary)
                         Text(cwd)
                             .font(.system(size: 10, design: .monospaced))
@@ -617,7 +618,7 @@ struct ThreadSidebarRow: View {
                 HStack(spacing: 4) {
                     if isPinned {
                         Image(systemName: "pin.fill")
-                            .font(.system(size: 8))
+                            .font(ClutchFont.micro)
                             .foregroundStyle(.secondary)
                     }
                     Text(session.displayTitle)
@@ -643,7 +644,7 @@ struct ThreadSidebarRow: View {
                     HStack(spacing: 4) {
                         if let cwd = session.cwd, !cwd.isEmpty {
                             Image(systemName: "folder")
-                                .font(.system(size: 8))
+                                .font(ClutchFont.micro)
                                 .foregroundStyle(.tertiary)
                             Text((cwd as NSString).lastPathComponent)
                                 .font(.system(size: 10, design: .monospaced))
