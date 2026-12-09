@@ -24,6 +24,25 @@ public enum FailedTurnDelivery: Equatable {
 /// steer in one place: a turn the host refused outright never reached
 /// the sidecar, so a retry of it is safe.
 public enum TurnFailureDelivery {
+    /// Classifies how a turn failed by what it says about delivery.
+    ///
+    /// A refusal the host named is certain:  the host took the turn
+    /// and then stopped on an error, or the stream ended before the
+    /// host said anything at all, and both leave the outcome unknown.
+    /// The sidecar may have taken the turn and be running it now.
+    public static func delivery(for outcome: TurnFailureOutcome) -> FailedTurnDelivery {
+        switch outcome {
+        case .refused:
+            // The host named the refusal, so the turn never ran.
+            return .certain
+        case .endedEarly, .silent:
+            // The host took the turn and stopped on an error, or the
+            // stream ended before it said anything:  the sidecar may
+            // have taken the turn and be running it now.
+            return .uncertain
+        }
+    }
+
     /// Classifies a transport error by what it says about delivery.
     ///
     /// The failures that leave the outcome unknown are a timeout, a lost
@@ -70,4 +89,16 @@ public enum TurnFailureDelivery {
         // built the request rather than from the sidecar.
         return .certain
     }
+}
+
+/// How a turn failed, as the host reported it.
+public enum TurnFailureOutcome: Equatable {
+    /// The host named a refusal, so the turn never ran.
+    case refused(String)
+    /// The host took the turn and then ended it on an error stop
+    /// reason.
+    case endedEarly(String)
+    /// The stream ended without the host saying anything about how
+    /// the turn went:  no event is not proof of no send.
+    case silent
 }

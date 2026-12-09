@@ -69,6 +69,11 @@ final class UncertainDeliveryTests: XCTestCase {
         try await fixture.waitForRequests(2)
         XCTAssertEqual(fixture.requests.count, 2)
         XCTAssertEqual(fixture.requests[1].prompt, "Try the model again")
+        fixture.requests[1].events.yield(.done(
+            stopReason: "end_turn",
+            sessionId: "fixture-chat",
+            remoteSessionId: "fixture-thread"
+        ))
         fixture.requests[1].events.finish()
         try await fixture.waitUntil { !model.isSending }
     }
@@ -96,6 +101,11 @@ final class UncertainDeliveryTests: XCTestCase {
         model.retryFailedTurn()
         try await fixture.waitForRequests(2)
         XCTAssertEqual(fixture.requests[1].prompt, "Reach the host")
+        fixture.requests[1].events.yield(.done(
+            stopReason: "end_turn",
+            sessionId: "fixture-chat",
+            remoteSessionId: "fixture-thread"
+        ))
         fixture.requests[1].events.finish()
         try await fixture.waitUntil { !model.isSending }
     }
@@ -120,6 +130,119 @@ final class UncertainDeliveryTests: XCTestCase {
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cancelled)), .uncertain)
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cannotParseResponse)), .uncertain)
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cannotDecodeContentData)), .uncertain)
+    }
+    @MainActor
+    func testAStreamThatYieldsNoEventsAndEndsIsUncertain() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Start the turn"
+        model.send()
+        try await fixture.waitForRequests(1)
+
+        // The stream closed without the host saying anything:  no event
+        // is not proof of no send, so the sidecar may have taken the
+        // turn and be running it now.
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.text, "Start the turn")
+        XCTAssertEqual(failed.delivery, .uncertain)
+        XCTAssertFalse(model.canRetryFailedTurn)
+        XCTAssertTrue(model.sendError?.contains("uncertain") == true)
+        XCTAssertTrue(model.sendError?.contains("Check the thread") == true)
+        XCTAssertEqual(
+            model.bubbles.first(where: { $0.id == failed.bubbleId })?.text,
+            "Start the turn"
+        )
+
+        // A retry must not send the prompt a second time, and the words
+        // do not go back to the composer.
+        model.retryFailedTurn()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fixture.requests.count, 1)
+        XCTAssertTrue(model.draft.isEmpty)
+    }
+
+    @MainActor
+    func testAStreamThatEndsWithNoTerminalEventIsUncertain() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Start the turn"
+        model.send()
+        try await fixture.waitForRequests(1)
+
+        // The host opened the chat and then the stream closed without
+        // the host saying how the turn went.
+        fixture.requests[0].events.yield(.started(sessionId: "fixture-chat", engine: "mcode"))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.delivery, .uncertain)
+        XCTAssertFalse(model.canRetryFailedTurn)
+        XCTAssertTrue(model.sendError?.contains("uncertain") == true)
+
+        // A retry must not send the prompt a second time.
+        model.retryFailedTurn()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fixture.requests.count, 1)
+    }
+
+    @MainActor
+    func testATurnEndingOnAnErrorStopReasonIsUncertain() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Ship the fix"
+        model.send()
+        try await fixture.waitForRequests(1)
+
+        // The host took the turn and then stopped on an error, so it is
+        // not a rejection before dispatch.
+        fixture.requests[0].events.yield(.done(
+            stopReason: "max_tokens",
+            sessionId: "fixture-chat",
+            remoteSessionId: "fixture-thread"
+        ))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.delivery, .uncertain)
+        XCTAssertFalse(model.canRetryFailedTurn)
+        XCTAssertTrue(model.sendError?.contains("Check the thread") == true)
+        // The words live in the transcript, not back in the composer.
+        XCTAssertTrue(model.draft.isEmpty)
+        XCTAssertEqual(
+            model.bubbles.first(where: { $0.id == failed.bubbleId })?.text,
+            "Ship the fix"
+        )
+
+        // A retry must not send the prompt a second time.
+        model.retryFailedTurn()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fixture.requests.count, 1)
+    }
+
+    func testTheClassifierReadsTheTurnOutcomes() {
+        // A refusal the host named:  the turn never ran.
+        XCTAssertEqual(
+            TurnFailureDelivery.delivery(for: TurnFailureOutcome.refused("The model is unavailable.")),
+            .certain
+        )
+        // The host took the turn and stopped on an error, or the stream
+        // ended before it said anything:  the outcome is unknown.
+        XCTAssertEqual(
+            TurnFailureDelivery.delivery(for: TurnFailureOutcome.endedEarly("max_tokens")),
+            .uncertain
+        )
+        XCTAssertEqual(
+            TurnFailureDelivery.delivery(for: TurnFailureOutcome.silent),
+            .uncertain
+        )
     }
 }
 
