@@ -164,6 +164,10 @@ final class SessionThreadModel {
     /// value to fire on.
     var turnTick = 0
     var permissionTick = 0
+    /// Bumped when a turn starts, so the send haptic lands once per send.
+    var sendTick = 0
+    /// Bumped when the owner stops a turn, so the stop haptic lands once.
+    var stopTick = 0
     /// The permission requests the engine is waiting on, oldest first.
     ///
     /// The engine asks one question at a time, but a second request can land
@@ -398,6 +402,8 @@ final class SessionThreadModel {
         // turn that fails next, not on an old one.
         failedTurn = nil
         isSending = true
+        // The turn is away, so the composer answers with a tap of its own.
+        sendTick += 1
         runStartedAt = .now
         thoughtLine = nil
         // The capabilities belong to the turn that reported them, so a new
@@ -890,7 +896,7 @@ final class SessionThreadModel {
         supportsSteering = false
         TurnActivity.shared.approvalsCleared(hostId: host.id, engine: engine, sessionId: session.sessionId)
         TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
-        turnTick += 1
+        stopTick += 1
         clearActiveRun()
         isSending = false
     }
@@ -1291,9 +1297,24 @@ public struct SessionThreadView: View {
             scrollTask = nil
         }
         // Haptics keyed on counters so each event lands once.
-        .sensoryFeedback(.success, trigger: model.turnTick)
-        .sensoryFeedback(.warning, trigger: model.permissionTick)
-        .sensoryFeedback(.error, trigger: model.sendError)
+        .onChange(of: model.turnTick) { _, _ in
+            ClutchHaptics.play(.turnCompleted)
+        }
+        .onChange(of: model.permissionTick) { _, _ in
+            ClutchHaptics.play(.permissionArrived)
+        }
+        .onChange(of: model.sendTick) { _, _ in
+            ClutchHaptics.play(.messageSent)
+        }
+        .onChange(of: model.stopTick) { _, _ in
+            ClutchHaptics.play(.turnStopped)
+        }
+        .onChange(of: model.sendError) { _, error in
+            // A cleared error is not a failure, so only the message that
+            // names one gets the buzz.
+            guard error != nil else { return }
+            ClutchHaptics.play(.sendFailed)
+        }
     }
 
     private var modelBar: some View {

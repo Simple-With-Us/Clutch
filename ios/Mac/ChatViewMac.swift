@@ -3317,6 +3317,8 @@ public struct ChatView: View {
         }
         sendError = nil
         sending = true
+        // The turn is away, so the composer answers with a tap of its own.
+        ClutchHaptics.play(.messageSent)
         steering = false
         steeringSupported = false
         liveTurn = ChatTurnBuffer()
@@ -3629,6 +3631,8 @@ public struct ChatView: View {
 
     private func stop() {
         guard sending else { return }
+        // The owner means it, so the stop answers with a firmer tap.
+        ClutchHaptics.play(.turnStopped)
         queuePaused = true
         if let host = activeHost, let chatId = isWorkspace ? codeChatId : sessionId {
             Task { await ChatSessionClient.cancel(host: host, sessionId: chatId) }
