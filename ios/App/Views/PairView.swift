@@ -88,11 +88,13 @@ struct PairingActions: View {
             #endif
 
             if let errorMessage {
-                Text(errorMessage)
-                    .font(.footnote)
-                    .foregroundStyle(ClutchColor.danger)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("pairing-error")
+                ClutchErrorBanner(
+                    state: ClutchErrorBannerState(
+                        severity: .error,
+                        message: errorMessage,
+                        accessibilityIdentifier: "pairing-error"
+                    )
+                )
             }
         }
         #if os(iOS)

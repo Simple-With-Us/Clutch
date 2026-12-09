@@ -1554,9 +1554,9 @@ struct NewThreadSheet: View {
                 workingFolderRow
 
                 if let error = model.errorText {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(ClutchColor.danger)
+                    ClutchErrorBanner(
+                        state: ClutchErrorBannerState(severity: .error, message: error)
+                    )
                     if engine == "muse", EngineAuthenticationAttempt.isRequired(error) {
                         Button("Sign In To Muse") { showMuseSignIn = true }
                             .buttonStyle(.borderedProminent)
@@ -2794,9 +2794,9 @@ struct LiveThreadView: View {
                     }
                 }
                 if let error = model.errorText {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(ClutchColor.danger)
+                    ClutchErrorBanner(
+                        state: ClutchErrorBannerState(severity: .error, message: error)
+                    )
                     if engine == "muse", EngineAuthenticationAttempt.isRequired(error) {
                         Button("Sign In To Muse") { showMuseSignIn = true }
                             .buttonStyle(.borderedProminent)

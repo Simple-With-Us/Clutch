@@ -68,6 +68,9 @@
 		3F1A5C82D90B47E6A15C8D01 /* FailedTurnDelivery.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08E4A7D51B6F3927D4E8C15 /* FailedTurnDelivery.swift */; };
 		3F28C2D69084CCD65D209013 /* MacWindowPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9EA5CFA88FCCC9F98D9DB19 /* MacWindowPreferences.swift */; };
 		3F57DD206F3B9C5217C134CC /* SessionThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03D0F871D64D6329CCD18ED0 /* SessionThreadView.swift */; };
+		4A17C3D2E5B64091A8C3F202 /* ClutchErrorBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A17C3D2E5B64091A8C3F201 /* ClutchErrorBanner.swift */; };
+		4A17C3D2E5B64091A8C3F203 /* ClutchErrorBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A17C3D2E5B64091A8C3F201 /* ClutchErrorBanner.swift */; };
+		4A17C3D2E5B64091A8C3F212 /* ErrorBannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A17C3D2E5B64091A8C3F211 /* ErrorBannerTests.swift */; };
 		B2E7D5F93A4C58EAC1F6B8D2 /* DictationAffordance.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D6C4E82F3B47D9B0E5A7C1 /* DictationAffordance.swift */; };
 		C3F8E60A4B5D69FBD2A7C9E3 /* DictationAffordance.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D6C4E82F3B47D9B0E5A7C1 /* DictationAffordance.swift */; };
 		415790D1EB7F6C28A5E51834 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CE812BB0094810DBA4C76BF /* KeychainStore.swift */; };
@@ -318,6 +321,8 @@
 		0215A08CC97DE1B4EB644A68 /* MacSurfaceSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSurfaceSetup.swift; sourceTree = "<group>"; };
 		02BD5C517F092893BF4C6806 /* MacWorkspaceCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWorkspaceCommands.swift; sourceTree = "<group>"; };
 		03D0F871D64D6329CCD18ED0 /* SessionThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionThreadView.swift; sourceTree = "<group>"; };
+		4A17C3D2E5B64091A8C3F201 /* ClutchErrorBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchErrorBanner.swift; sourceTree = "<group>"; };
+		4A17C3D2E5B64091A8C3F211 /* ErrorBannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ErrorBannerTests.swift; sourceTree = "<group>"; };
 		A1D6C4E82F3B47D9B0E5A7C1 /* DictationAffordance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationAffordance.swift; sourceTree = "<group>"; };
 		06F0339A3E0FBDCCAEC93ECE /* SentryTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SentryTelemetry.swift; sourceTree = "<group>"; };
 		075F6C76C816463CB4A9C109 /* StubSidecar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StubSidecar.swift; sourceTree = "<group>"; };
@@ -542,6 +547,7 @@
 				68CB050C53E3A8393858BC8C /* DraftStoreTests.swift */,
 				A876D2D27DB766F9708C5338 /* DshHostMuxTests.swift */,
 				25E5918CD8EB83C254B0421E /* EngineCatalogTests.swift */,
+				4A17C3D2E5B64091A8C3F211 /* ErrorBannerTests.swift */,
 				135C3F6B7CC34C00DEF47ED4 /* ErrorReportingTests.swift */,
 				54131BB89133F9E0A911D218 /* FilesClientTests.swift */,
 				7F222C5FD52094175AB7B778 /* FleetRecallClientTests.swift */,
@@ -724,6 +730,7 @@
 				65FB727540304DA0F8BF49CD /* ApprovalsView.swift */,
 				D4D12E442CE8D0366D48D4EA /* AttachmentThumbnail.swift */,
 				F81457A11AE35E90469E20EF /* ChatView.swift */,
+				4A17C3D2E5B64091A8C3F201 /* ClutchErrorBanner.swift */,
 				9FB096CE7DC8183522B3A435 /* ClutchMarkdownText.swift */,
 				00151CA2F2819FC9AA668C56 /* ContextPanel.swift */,
 				87126ECCBBE04230B81FBC16 /* CronsView.swift */,
@@ -1063,6 +1070,7 @@
 				7EEFC08F22A07EA8F05DFCF4 /* ClutchActivityController.swift in Sources */,
 				ECC5E23C72532310D3204406 /* ClutchActivityWork.swift in Sources */,
 				218A167CAF93CB70A5F65247 /* ClutchApp.swift in Sources */,
+				4A17C3D2E5B64091A8C3F202 /* ClutchErrorBanner.swift in Sources */,
 				C7A41D0E5B92F3861AD0C4E2 /* ClutchHaptics.swift in Sources */,
 				85FE6D6A9B15CBBE47D30D40 /* ClutchHost.swift in Sources */,
 				5A5BEFABAF055F609FF6000F /* ClutchLog.swift in Sources */,
@@ -1170,6 +1178,7 @@
 				04B670D98D7050AFAE86A516 /* ClutchActivityController.swift in Sources */,
 				BE77738D1465DE74C35AC2EE /* ClutchActivityWork.swift in Sources */,
 				B2B00BC850F55C4E250BA2CE /* ClutchApp.swift in Sources */,
+				4A17C3D2E5B64091A8C3F203 /* ClutchErrorBanner.swift in Sources */,
 				C7A41D0E5B92F3861AD0C4E3 /* ClutchHaptics.swift in Sources */,
 				8F2E011FE99CABF8C774B69D /* ClutchHost.swift in Sources */,
 				34DD08B00F06F4348D4FACA0 /* ClutchLog.swift in Sources */,
@@ -1273,6 +1282,7 @@
 				1776763F47BEF00AA5AD174E /* DraftStoreTests.swift in Sources */,
 				E4800116971DD2A9EDD6864D /* DshHostMuxTests.swift in Sources */,
 				2C2578083CD85C72C8338998 /* EngineCatalogTests.swift in Sources */,
+				4A17C3D2E5B64091A8C3F212 /* ErrorBannerTests.swift in Sources */,
 				370FBEA63878C948DC0E9C77 /* ErrorReportingTests.swift in Sources */,
 				BB0BE97CF949D0F463F80087 /* FilesClientTests.swift in Sources */,
 				A3EC07AC552CF5719B378649 /* FleetRecallClientTests.swift in Sources */,

@@ -93,6 +93,8 @@ public enum ClutchColor {
     public static let warningWash = warning.opacity(0.12)
     /// The wash behind an error surface.
     public static let dangerWash = danger.opacity(0.12)
+    /// The wash behind an informational surface.
+    public static let infoWash = info.opacity(0.12)
 }
 
 // MARK: - Type
