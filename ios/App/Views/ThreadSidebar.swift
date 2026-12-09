@@ -167,22 +167,15 @@ struct ThreadSidebar: View {
                 Divider()
 
                 if let errorText, !errorText.isEmpty {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(ClutchColor.warning)
-                        Text(errorText)
-                            .font(.system(size: 11))
-                            .lineLimit(4)
-                            .truncationMode(.tail)
-                            .help(errorText)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        Button("Retry", action: onRetry ?? onRefresh)
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(ClutchColor.warningWash)
+                    ClutchErrorBanner(
+                        state: ClutchErrorBannerState(
+                            severity: .warning,
+                            message: errorText,
+                            actionTitle: "Retry",
+                            lineLimit: 4
+                        ),
+                        onAction: onRetry ?? onRefresh
+                    )
                     Divider()
                 }
 

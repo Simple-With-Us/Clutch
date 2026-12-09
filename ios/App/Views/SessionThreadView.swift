@@ -1654,10 +1654,9 @@ public struct SessionThreadView: View {
                                 }
                             }
                             if let error = model.sendError {
-                                Label(error, systemImage: "exclamationmark.triangle")
-                                    .font(.caption)
-                                    .foregroundStyle(ClutchColor.danger)
-                                    .padding(.horizontal, 12)
+                                ClutchErrorBanner(
+                                    state: ClutchErrorBannerState(severity: .error, message: error)
+                                )
                                 if engine == "muse", EngineAuthenticationAttempt.isRequired(error) {
                                     Button("Sign In To Muse") { showMuseSignIn = true }
                                 }
@@ -1825,9 +1824,9 @@ public struct SessionThreadView: View {
             // A thread that is not open has no transcript to carry the
             // refusal, so the dock says what the refused tap did.
             if !composerEnabled, let refusal = model.sendError {
-                Text(refusal)
-                    .font(.caption)
-                    .foregroundStyle(ClutchColor.danger)
+                ClutchErrorBanner(
+                    state: ClutchErrorBannerState(severity: .error, message: refusal)
+                )
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if !composerEnabled, !composerEnabledMessage.isEmpty {
                 Text(composerEnabledMessage)
