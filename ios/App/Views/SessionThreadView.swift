@@ -1606,6 +1606,14 @@ public struct SessionThreadView: View {
             let parents = model.toolParents
             let matched = Set(matchOrder)
             GeometryReader { outer in
+                // The reading measure: the column stops where a book
+                // would and centres in what the pane has left, so a line
+                // of prose is never a screen wide.  A phone is narrower
+                // than the measure, so the column fills it and nothing
+                // moves.
+                let available = outer.size.width - 2 * ClutchSpacing.gutter
+                let columnWidth = ClutchReadingColumn.width(in: available)
+                let columnInset = ClutchReadingColumn.inset(in: available)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
@@ -1657,11 +1665,13 @@ public struct SessionThreadView: View {
                                     )
                                 })
                         }
-                        // A readable line length on iPad: the bubbles cap
-                        // where a book would, and centre as one column.
-                        .frame(maxWidth: ClutchMetric.readableWidth, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                        .padding(12)
+                        // The column keeps the reading measure, and the
+                        // gutter around it keeps the row clear of the
+                        // pane's edge.
+                        .frame(width: columnWidth, alignment: .leading)
+                        .padding(.leading, columnInset)
+                        .padding(.trailing, columnInset)
+                        .padding(ClutchSpacing.gutter)
                     }
                     .coordinateSpace(name: "threadScroll")
                     .simultaneousGesture(
