@@ -45,13 +45,14 @@ Linear (team **C**, issue ids like `C-76`) is the system of record for claims, s
 
 ```bash
 command -v simple-board   # expect ~/.local/bin/simple-board
-simple-board stats
-simple-board list --team C --status open,in_progress
+simple-board list --team C --status open
 simple-board file --title "..." --app clutch --severity P1 --by <SEAT> --env Mac
 simple-board claim <id> --by <SEAT> --env Mac --where "~/apps/clutch-<seat> @ <branch>"
 simple-board comment <id> --by <SEAT> --text "..."
 simple-board status <id> completed --resolution "Landed in #123."
 ```
+
+**The remote-mode CLI takes one `--status` value per call and has no `stats` subcommand.**  `simple-board list --team C --status open,in_progress` is refused with "--status takes a single value in remote mode", and `simple-board stats` answers that `stats` is not available in remote mode (the remote route supports only `whoami`, `show`, `list`, `claim`, `comment`, `status` and `file`).  List one status per call, and use the `simple-tools` MCP `linear_list` route for a combined view.
 
 `<id>` is a Linear identifier (`C-76`), a full legacy board id, or the first eight or more hex characters of a legacy board id.  Writes need `AGENT_SEAT` in the same shell and `--by` must match it.  Before substantial work: list, then claim (or file and claim).  When done: set a status with a real resolution.  Canonical: `FLEET-PROTOCOL.md` § Linear / THE BOARD.
 
