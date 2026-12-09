@@ -172,14 +172,14 @@ final class HostProbeTests: XCTestCase {
 /// A gate that lets a test hold a probe open while it changes the pairing
 /// the probe is about.
 private actor ProbeGate {
-    private var arrived = false
+    private var hasArrived = false
     private var released = false
     private var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
     private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// The probe is running now.
     func arrived() {
-        arrived = true
+        hasArrived = true
         let waiters = arrivalWaiters
         arrivalWaiters = []
         for waiter in waiters { waiter.resume() }
@@ -187,7 +187,7 @@ private actor ProbeGate {
 
     /// Waits until the probe is running.
     func waitForArrival() async {
-        if arrived { return }
+        if hasArrived { return }
         await withCheckedContinuation { continuation in
             arrivalWaiters.append(continuation)
         }
