@@ -697,7 +697,14 @@ public struct SessionsView: View {
     private var homeList: some View {
         List(selection: Binding(
             get: { selection == .none ? nil : selection },
-            set: { selection = $0 ?? .none }
+            set: { picked in
+                selection = picked ?? .none
+                // The tap is the owner's own, so it answers with a tick.
+                // A row that is only cleared has nothing to mark.
+                if picked != nil {
+                    ClutchHaptics.play(.threadSelected)
+                }
+            }
         )) {
             if let message = failureText {
                 Section {

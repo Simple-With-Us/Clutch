@@ -94,6 +94,10 @@ public struct ChatView: View {
     /// value to fire on.
     @State private var turnTick = 0
     @State private var permissionTick = 0
+    /// Bumped when a turn starts, so the send haptic lands once per send.
+    @State private var sendTick = 0
+    /// Bumped when the owner stops a turn, so the stop haptic lands once.
+    @State private var stopTick = 0
     /// When each on-screen request last woke the owner, by request id, so a
     /// re-emitted request re-wakes at most once per interval instead of on
     /// every arrival.
@@ -111,6 +115,14 @@ public struct ChatView: View {
         _selectedEngine = State(initialValue: activeHost.flatMap {
             EngineChoicePreferences.engine(for: $0, scope: EngineChoicePreferences.agentScope)
         } ?? "deepseek")
+    }
+
+    /// What the composer says about dictation right now.
+    ///
+    /// The strip is the one the thread and the Mac use, so a refused
+    /// permission reads the same everywhere.
+    private var dictationState: DictationAffordanceState {
+        DictationAffordance.state(of: dictation)
     }
 
     public var body: some View {
@@ -158,18 +170,11 @@ public struct ChatView: View {
 
                 Divider()
 
-                if dictation.isRecording {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .scaleEffect(0.8)
-                        Text(Copy.gap("Listening…", "Tap the mic again to stop."))
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.1))
+                // One dictation strip for every composer: it says the
+                // microphone is open, and it says what to do when the
+                // permission was refused.
+                if dictationState.isVisible {
+                    DictationAffordanceBanner(state: dictationState)
                 }
 
                 // Thread surface
@@ -286,8 +291,18 @@ public struct ChatView: View {
             }
             // Haptics keyed on counters, not on state booleans, so the
             // feedback fires once per event rather than on every layout pass.
-            .sensoryFeedback(.success, trigger: turnTick)
-            .sensoryFeedback(.warning, trigger: permissionTick)
+            .onChange(of: turnTick) { _, _ in
+                ClutchHaptics.play(.turnCompleted)
+            }
+            .onChange(of: permissionTick) { _, _ in
+                ClutchHaptics.play(.permissionArrived)
+            }
+            .onChange(of: sendTick) { _, _ in
+                ClutchHaptics.play(.messageSent)
+            }
+            .onChange(of: stopTick) { _, _ in
+                ClutchHaptics.play(.turnStopped)
+            }
             .task(id: activeHost?.pairingKey) {
                 guard let host = activeHost else { return }
                 // A different host means a different catalog: the old one is
@@ -773,6 +788,8 @@ public struct ChatView: View {
         draft = ""
         sendError = nil
         sending = true
+        // The turn is away, so the composer answers with a tap of its own.
+        sendTick += 1
         runStartedAt = .now
         activeRunEngine = engineLabel
         activeRunModel = modelLabel
@@ -1100,7 +1117,7 @@ public struct ChatView: View {
     private func isSendingStopFeedback() {
         // Stop is a deliberate destructive-feeling tap; a medium impact
         // marks it without a notification-grade buzz.
-        turnTick += 1
+        stopTick += 1
     }
 
     /// The pill naming what is waiting for the running turn to end.
