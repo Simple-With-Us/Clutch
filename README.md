@@ -2,9 +2,27 @@
 
 # Clutch
 
+Clutch lets you run coding agents on a host you control and follow the same work from the web, native Mac app, or iPhone companion.  Open a project or thread, review tool permission requests, and inspect recorded project usage.
+
 Clutch provides a web interface, coding profiles, and ACP bridges around the upstream `@deepseek-ai/dsh` package.  It includes configurations for DeepSeek, MiniMax, and Muse Code; available tools and behavior depend on the selected profile, model, and provider.  Engines beyond those can be dropped in as files under [`engines/`](./engines).
 
-[Clutch.Codes](https://clutch.codes) · [Source](https://github.com/Simple-With-Us/Clutch) · [Setup](#install) · [Package integration](docs/package.md)
+[Product overview](https://clutch.codes) · [Mac beta for Apple silicon](https://github.com/Simple-With-Us/Clutch/releases/latest/download/Clutch-mac-arm64.zip) · [iPhone TestFlight](https://testflight.apple.com/join/fdxMTF1F) · [Host setup](#install) · [Package integration](docs/package.md)
+
+## Screenshots
+
+[Clutch.Codes product page](https://simplewithus.com/clutch/) for platform availability and more context.
+
+<img src="https://raw.githubusercontent.com/Simple-With-Us/Simple-With-Us/80606665506490320bd66b50dd3ef053a13632b2/assets/screenshots/clutch/mac-native-permission.webp" width="760" alt="Clutch Mac workspace showing a coding thread and a tool permission card">
+
+Review a tool request before allowing it, or reject it. Shown with sample data.
+
+<img src="https://raw.githubusercontent.com/Simple-With-Us/Simple-With-Us/80606665506490320bd66b50dd3ef053a13632b2/assets/screenshots/clutch/ios-threads.webp" width="250" alt="Clutch iPhone thread list with project navigation and a thread filter">
+
+Find coding threads and switch projects in the iPhone companion. Shown with sample data.
+
+<img src="https://raw.githubusercontent.com/Simple-With-Us/Simple-With-Us/80606665506490320bd66b50dd3ef053a13632b2/assets/screenshots/clutch/ios-project-usage.webp" width="250" alt="Clutch iPhone Project Usage with filters for coding tool, host, and activity date">
+
+Review recorded token usage and filter by tool, host, or activity date. Shown with sample data.
 
 ## License
 
