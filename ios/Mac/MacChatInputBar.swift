@@ -11,7 +11,7 @@ struct MacChatInputBar: View {
     var onSteer: () -> Void
     var canSteer: Bool = false
     var isSteering: Bool = false
-    var isDictating: Bool = false
+    var dictationState: DictationAffordanceState = .idle
     var onMic: () -> Void = {}
     var attachments: [ChatAttachment] = []
     var onAttach: () -> Void = {}
@@ -28,8 +28,16 @@ struct MacChatInputBar: View {
         return preferred == .steer && !canSteer ? .queue : preferred
     }
 
+    /// Whether the microphone is open right now.
+    private var isDictating: Bool { dictationState.isRecording }
+
     var body: some View {
         VStack(spacing: 4) {
+            // The dictation strip, the same one the phone composers show,
+            // so a refused permission reads the same on the Mac.
+            if dictationState.isVisible {
+                DictationAffordanceBanner(state: dictationState, horizontalInset: 0)
+            }
             if !attachments.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(attachments) { attachment in

@@ -313,6 +313,15 @@ public struct ChatView: View {
     /// Tool calls from the in-flight turn; folded into the transcript on done.
     private var streamingText: String { liveTurn.text }
     private var liveTools: [ChatTurnBuffer.Tool] { liveTurn.tools }
+
+    /// What the composer says about dictation right now.
+    ///
+    /// The strip is the one the phone composers use, so a refused
+    /// permission reads the same everywhere.
+    private var dictationState: DictationAffordanceState {
+        DictationAffordance.state(of: dictation)
+    }
+
     @State private var showFind = false
     @State private var findText = ""
     @State private var findFocusId: String?
@@ -1307,7 +1316,7 @@ public struct ChatView: View {
                 onSteer: { steerDraft() },
                 canSteer: steeringSupported,
                 isSteering: steering,
-                isDictating: dictation.isRecording,
+                dictationState: dictationState,
                 onMic: {
                     if !dictation.isRecording { draftBase = draft }
                     dictation.toggle()

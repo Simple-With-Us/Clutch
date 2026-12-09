@@ -1749,6 +1749,14 @@ public struct SessionThreadView: View {
         }
     }
 
+    /// What the composer says about dictation right now.
+    ///
+    /// The strip is the one the chat and the Mac use, so a refused
+    /// permission reads the same everywhere.
+    private var dictationState: DictationAffordanceState {
+        DictationAffordance.state(of: dictation)
+    }
+
     /// The composer dock.  The field closes only when the thread itself is
     /// unusable (failed or still loading) — never while a turn runs, where
     /// text steers or queues instead.
@@ -1756,6 +1764,12 @@ public struct SessionThreadView: View {
         VStack(spacing: 6) {
             if !model.attachments.isEmpty {
                 attachmentStrip
+            }
+            // The dictation strip sits with the composer, so a refused
+            // permission or a failed recogniser is read right above the
+            // mic that caused it.
+            if dictationState.isVisible {
+                DictationAffordanceBanner(state: dictationState, horizontalInset: 0)
             }
             HStack(alignment: .bottom, spacing: 8) {
             Button {

@@ -113,6 +113,14 @@ public struct ChatView: View {
         } ?? "deepseek")
     }
 
+    /// What the composer says about dictation right now.
+    ///
+    /// The strip is the one the thread and the Mac use, so a refused
+    /// permission reads the same everywhere.
+    private var dictationState: DictationAffordanceState {
+        DictationAffordance.state(of: dictation)
+    }
+
     public var body: some View {
         agentBody
     }
@@ -158,18 +166,11 @@ public struct ChatView: View {
 
                 Divider()
 
-                if dictation.isRecording {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .scaleEffect(0.8)
-                        Text(Copy.gap("Listening…", "Tap the mic again to stop."))
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.accentColor.opacity(0.1))
+                // One dictation strip for every composer: it says the
+                // microphone is open, and it says what to do when the
+                // permission was refused.
+                if dictationState.isVisible {
+                    DictationAffordanceBanner(state: dictationState)
                 }
 
                 // Thread surface
