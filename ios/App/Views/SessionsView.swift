@@ -2028,11 +2028,17 @@ struct NewThreadSheet: View {
             HStack(spacing: 8) {
                 ForEach(model.attachments) { attachment in
                     HStack(spacing: 4) {
-                        Image(systemName: "photo")
-                            .font(.system(size: 10))
-                        Text(attachment.displayName)
-                            .font(.system(size: 11))
-                            .lineLimit(1)
+                        AttachmentThumbnail(attachment: attachment)
+                        VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                            Text(attachment.displayName)
+                                .font(.system(size: 11))
+                                .lineLimit(1)
+                            if let note = AttachmentPreview.presentation(for: attachment).note {
+                                Text(note)
+                                    .font(ClutchFont.micro)
+                                    .foregroundStyle(ClutchColor.warning)
+                            }
+                        }
                         Button {
                             model.attachments.removeAll { $0.id == attachment.id }
                         } label: {

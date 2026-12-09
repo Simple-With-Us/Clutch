@@ -36,7 +36,7 @@
   "ios/App/Views/SessionsView.swift": {
     ".system(size: 12)": 2,
     ".system(size: 12, weight: .semibold)": 5,
-    ".system(size: 10)": 2,
+    ".system(size: 10)": 1,
     ".system(size: 13)": 1,
     ".system(size: 11)": 3,
     ".system(size: 9, weight: .bold)": 2,
@@ -69,7 +69,6 @@
   },
   "ios/Mac/MacChatInputBar.swift": {
     ".system(size: 10)": 1,
-    ".system(size: 11)": 2,
     ".system(size: 15)": 3,
     ".system(size: 20)": 1,
     ".system(size: 24)": 2,
