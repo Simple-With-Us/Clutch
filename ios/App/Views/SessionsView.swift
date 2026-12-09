@@ -2806,7 +2806,7 @@ struct LiveThreadView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
                     .background(Color.clutchSecondaryBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .clipShape(RoundedRectangle(cornerRadius: ClutchRadius.composer))
                 Button {
                     send()
                 } label: {
