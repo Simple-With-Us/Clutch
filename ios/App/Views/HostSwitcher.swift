@@ -62,6 +62,14 @@ public struct HostSwitcher: View {
                         Label("\(candidate.name) · \(candidate.status.label)", systemImage: candidate.status.symbol)
                     }
                 }
+                // The picker draws a status mark beside every host, and the
+                // mark is a picture:  its colour never reaches the ear.
+                // The spoken half names the host and its status in words,
+                // the way the owner reads the word beside the mark, and
+                // the host the owner is on speaks the state this surface
+                // shows rather than the state the probe found.
+                .accessibilityLabel(candidate.spokenSummary(status: candidate.id == host.id ? shownStatus : nil))
+                .accessibilityAddTraits(candidate.id == host.id ? .isSelected : [])
             }
             Divider()
             Button("Check Host Status", systemImage: "arrow.clockwise") {

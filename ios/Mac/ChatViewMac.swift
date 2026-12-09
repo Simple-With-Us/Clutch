@@ -4147,6 +4147,10 @@ struct MacChatRow: View {
         HStack(alignment: .bottom, spacing: 6) {
             VStack(alignment: .leading, spacing: 4) {
                 ClutchMarkdownText(text: row.text, font: ClutchFont.body)
+                    // The answer that is streaming is still the agent's
+                    // answer, so it says who is speaking as well.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(row.messageRole.spokenSummary(of: ClutchMarkdownText.spokenText(for: row.text)))
                 if row.text == "Working…" {
                     ProgressView()
                         .scaleEffect(0.6)
@@ -4192,6 +4196,11 @@ struct MacChatRow: View {
                         RoundedRectangle(cornerRadius: ClutchRadius.bubble)
                             .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: 2)
                     )
+                    // VoiceOver reads the bubble as one piece, with the
+                    // role named first:  a message read on its own says
+                    // nothing about who sent it.
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(row.messageRole.spokenSummary(of: ClutchMarkdownText.spokenText(for: row.text)))
                 HStack(spacing: 6) {
                     if let date = row.date {
                         Text(date, style: .time)

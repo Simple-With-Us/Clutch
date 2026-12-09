@@ -15,6 +15,16 @@ struct ThreadBubbleItem: Identifiable, Equatable {
         case user
         case assistant
         case tool
+
+        /// The shared role vocabulary, so the phone and the Mac say the
+        /// same words about the same message.
+        var messageRole: MessageRole {
+            switch self {
+            case .user: return .user
+            case .assistant: return .assistant
+            case .tool: return .tool
+            }
+        }
     }
 
     var id: String
@@ -2190,6 +2200,19 @@ struct ThreadBubbleRow: View {
         isStreamingTail ? (renderedText ?? bubble.text) : bubble.text
     }
 
+    /// The words VoiceOver reads for this bubble, without the markup.
+    ///
+    /// The agent's answer is drawn as markdown, so the words on the
+    /// screen are the words a reader hears, and not the markup around
+    /// them.  The owner's own message is drawn as it was written.
+    private var spokenText: String {
+        switch bubble.role {
+        case .user: return bubble.text
+        case .assistant: return ClutchMarkdownText.spokenText(for: shownText)
+        case .tool: return bubble.text
+        }
+    }
+
     var body: some View {
         if bubble.role == .tool {
             ThreadToolCard(
@@ -2228,10 +2251,12 @@ struct ThreadBubbleRow: View {
                         RoundedRectangle(cornerRadius: ClutchRadius.bubble)
                             .stroke(isMatch ? Color.accentColor : Color.clear, lineWidth: isSelectedMatch ? 2 : 1)
                     )
-                    // VoiceOver reads the message as one piece.  The row
-                    // header stays outside of it, so the role is still
-                    // spoken and the actions stay pressable.
+                    // VoiceOver reads the bubble as one piece, with the
+                    // role named first:  a message read on its own says
+                    // nothing about who sent it.  The row header stays
+                    // outside of it, so the actions stay pressable.
                     .accessibilityElement(children: .combine)
+                    .accessibilityLabel(bubble.role.messageRole.spokenSummary(of: spokenText))
             }
             .frame(maxWidth: .infinity, alignment: bubble.role == .user ? .trailing : .leading)
             .onDisappear {
@@ -2261,6 +2286,9 @@ struct ThreadBubbleRow: View {
         HStack(spacing: ClutchSpacing.tight) {
             Text(bubble.role == .user ? "You" : "Agent")
                 .font(.caption.weight(.semibold))
+                // The bubble says who is speaking, so this word is
+                // decoration for the eye and stays out of the ear's way.
+                .accessibilityHidden(true)
             if let time = bubble.recordedAt {
                 Text(time, style: .time)
                     .font(.caption)

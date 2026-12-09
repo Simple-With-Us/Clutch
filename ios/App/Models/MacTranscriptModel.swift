@@ -265,6 +265,15 @@ public struct MacTranscriptModel: Equatable, Sendable {
         /// lets Find say where a row is in the words the reader uses.
         public var turn: Int?
 
+        /// The role this row speaks as.
+        ///
+        /// A message row is the owner's own message or the agent's
+        /// answer, and the reader has to be told which:  a message read
+        /// on its own says nothing about who sent it.
+        public var messageRole: MessageRole {
+            fromAgent ? .assistant : .user
+        }
+
         public init(
             id: String,
             kind: Kind = .message,
