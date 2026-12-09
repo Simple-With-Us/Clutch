@@ -552,6 +552,9 @@ struct ThreadSidebarRow: View {
     var onSelect: (AcpSessionInfo) -> Void
     var isPinned: Bool = false
     var onTogglePin: ((AcpSessionInfo) -> Void)?
+    /// True when the engine wrote to the thread after the owner last had
+    /// it open, so the row carries an unread mark.
+    var isUnread: Bool = false
     /// Handles the Project, Archive and Finder items of the context menu.
     /// nil where no surface handles them (the Mac Code tab's thread list), so
     /// those items are left out there instead of shown and silently ignored.
@@ -602,9 +605,16 @@ struct ThreadSidebarRow: View {
         // VoiceOver needs the thread named, not just its working directory,
         // and the row behaves as a button: the combined element carries the
         // name and lands in `app.buttons`, where the UI tests tap it.
-        .accessibilityLabel(isLoading ? "Opening Thread, \(session.displayTitle)" : "Thread, \(session.displayTitle)")
+        .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(isLoading ? "Opening" : isSelected ? "Selected" : "")
         .accessibilityAddTraits(isListSelectable ? [.isButton] : [])
+    }
+
+    /// The row's name for VoiceOver, with the unread mark said out loud:
+    /// a mark nobody hears is a mark nobody has.
+    private var accessibilityTitle: String {
+        let name = isLoading ? "Opening Thread, \(session.displayTitle)" : "Thread, \(session.displayTitle)"
+        return isUnread ? "\(name), Unread" : name
     }
 
     /// What the row draws, shared by both selection owners.
@@ -620,6 +630,16 @@ struct ThreadSidebarRow: View {
                     Text(session.displayTitle)
                         .font(.system(size: 12, weight: isSelected || isLoading ? .semibold : .regular))
                         .lineLimit(1)
+                    if isUnread {
+                        // A shape as well as a colour, and it says what it
+                        // is:  a bare swatch would leave the colour as the
+                        // only thing left to read.
+                        Image(systemName: "circle.fill")
+                            .font(ClutchFont.micro)
+                            .imageScale(.small)
+                            .foregroundStyle(ClutchColor.accent)
+                            .accessibilityLabel("Unread")
+                    }
                 }
                 if isLoading {
                     Text("Opening…")

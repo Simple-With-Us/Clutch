@@ -400,6 +400,11 @@ final class SessionThreadModel {
         sendTask = Task {
             var pendingTurnMetrics: AcpTurnMetrics?
             var definitelyRejected = false
+            // Set when a failure path below clears the submitting
+            // queued turn itself: the post-loop unconfirmed-submission
+            // warning keys off the submitting id, so it reads this
+            // capture instead or it would never fire for those turns.
+            var queuedSubmissionWasInFlight = false
             do {
                 for try await event in streamTurn(client, prompt) {
                     guard !Task.isCancelled else { return }
@@ -499,6 +504,21 @@ final class SessionThreadModel {
                             )
                         }
                         didFinish = completed
+                        if !completed && stopReason != "cancelled" {
+                            // A turn that ended on a stop reason other
+                            // than a completion is a failure the app
+                            // already reports (TurnNotifier.turnFinished
+                            // (failed: !completed)): record it too, or
+                            // that failure has no retry.  A cancelled turn
+                            // is not a failure and carries none.
+                            failedTurn = FailedTurn(
+                                bubbleId: promptId,
+                                text: prompt,
+                                images: sentImages,
+                                modelId: requested.modelId,
+                                effort: requested.effort
+                            )
+                        }
                     case .turnMetrics(let metrics):
                         latestTurnMetrics = metrics
                         pendingTurnMetrics = metrics
@@ -509,6 +529,21 @@ final class SessionThreadModel {
                     case .failed(let message):
                         didFinish = false
                         sendError = message
+                        // A queued turn's bubble only reaches the
+                        // transcript when the bridge accepts it, and a
+                        // failure never gets accepted: put the bubble in
+                        // now, or the failed turn is recorded against an
+                        // id no row carries and the retry button never
+                        // appears.  The queued item drops out with it,
+                        // so the same words live in one place only.
+                        if !bubbles.contains(where: { $0.id == promptId }) {
+                            bubbles.append(userBubble)
+                        }
+                        if let queuedId = submittingQueuedTurn {
+                            queuedSubmissionWasInFlight = true
+                            submittingQueuedTurn = nil
+                            removeQueuedTurn(queuedId)
+                        }
                         failedTurn = FailedTurn(
                             bubbleId: promptId,
                             text: prompt,
@@ -542,6 +577,21 @@ final class SessionThreadModel {
                 default: break
                 }
                 sendError = error.localizedDescription
+                // A queued turn's bubble only reaches the
+                // transcript when the bridge accepts it, and a
+                // failure never gets accepted: put the bubble in
+                // now, or the failed turn is recorded against an
+                // id no row carries and the retry button never
+                // appears.  The queued item drops out with it,
+                // so the same words live in one place only.
+                if !bubbles.contains(where: { $0.id == promptId }) {
+                    bubbles.append(userBubble)
+                }
+                if let queuedId = submittingQueuedTurn {
+                    queuedSubmissionWasInFlight = true
+                    submittingQueuedTurn = nil
+                    removeQueuedTurn(queuedId)
+                }
                 failedTurn = FailedTurn(
                     bubbleId: promptId,
                     text: prompt,
@@ -563,7 +613,7 @@ final class SessionThreadModel {
             thoughtLine = nil
             clearActiveRun()
             isSending = false
-            if submittingQueuedTurn != nil && !definitelyRejected {
+            if (submittingQueuedTurn != nil || queuedSubmissionWasInFlight) && !definitelyRejected {
                 warnAboutUnconfirmedSubmission()
             }
             submittingQueuedTurn = nil
@@ -2085,6 +2135,9 @@ struct ThreadBubbleRow: View {
     @State private var renderTask: Task<Void, Never>?
     /// Whether the last copy landed, so the button says so for a moment.
     @State private var copied = false
+    /// The task that clears the copy mark, held so a later copy or the
+    /// row going away can cancel it before it fires.
+    @State private var copyResetTask: Task<Void, Never>?
 
     private var shownText: String {
         isStreamingTail ? (renderedText ?? bubble.text) : bubble.text
@@ -2134,6 +2187,10 @@ struct ThreadBubbleRow: View {
                     .accessibilityElement(children: .combine)
             }
             .frame(maxWidth: .infinity, alignment: bubble.role == .user ? .trailing : .leading)
+            .onDisappear {
+                copyResetTask?.cancel()
+                copyResetTask = nil
+            }
             .onAppear {
                 if isStreamingTail, renderedText == nil { renderedText = bubble.text }
             }
@@ -2199,8 +2256,10 @@ struct ThreadBubbleRow: View {
     private func copyMessage() {
         MessageClipboard.copy(bubble.text)
         copied = true
-        Task {
+        copyResetTask?.cancel()
+        copyResetTask = Task {
             try? await Task.sleep(for: .milliseconds(1_200))
+            guard !Task.isCancelled else { return }
             copied = false
         }
     }

@@ -1178,3 +1178,161 @@ final class SessionListPageTests: XCTestCase {
         XCTAssertNil(SessionsClient.SessionListLimit.next(after: 1000))
     }
 }
+
+/// The engine the owner picked is remembered per host and per surface, so
+/// a surface opens on the engine they were working in.
+final class EngineChoicePreferencesTests: XCTestCase {
+    func testAHostThatPickedNothingHasNoRememberedEngine() {
+        XCTAssertNil(EngineChoicePreferences.engine(
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-1",
+            preferencesJSON: "{}"
+        ))
+    }
+
+    func testTheEngineIsRememberedForTheHostThatPickedIt() {
+        let json = EngineChoicePreferences.setting(
+            "muse",
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-1",
+            preferencesJSON: nil
+        )
+
+        XCTAssertEqual(EngineChoicePreferences.engine(
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-1",
+            preferencesJSON: json
+        ), "muse")
+    }
+
+    func testOneHostsEngineIsNotAnotherHostsEngine() {
+        var json = EngineChoicePreferences.setting(
+            "muse",
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-1",
+            preferencesJSON: nil
+        )
+        json = EngineChoicePreferences.setting(
+            "deepseek",
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-2",
+            preferencesJSON: json
+        )
+
+        XCTAssertEqual(EngineChoicePreferences.engine(
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-1",
+            preferencesJSON: json
+        ), "muse")
+        XCTAssertEqual(EngineChoicePreferences.engine(
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-2",
+            preferencesJSON: json
+        ), "deepseek")
+    }
+
+    func testTheThreadListAndTheAgentChatKeepTheirOwnEngine() {
+        var json = EngineChoicePreferences.setting(
+            "mcode",
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-1",
+            preferencesJSON: nil
+        )
+        json = EngineChoicePreferences.setting(
+            "deepseek",
+            scope: EngineChoicePreferences.agentScope,
+            hostKey: "host-1",
+            preferencesJSON: json
+        )
+
+        XCTAssertEqual(EngineChoicePreferences.engine(
+            scope: EngineChoicePreferences.threadsScope,
+            hostKey: "host-1",
+            preferencesJSON: json
+        ), "mcode")
+        XCTAssertEqual(EngineChoicePreferences.engine(
+            scope: EngineChoicePreferences.agentScope,
+            hostKey: "host-1",
+            preferencesJSON: json
+        ), "deepseek")
+    }
+}
+
+/// The unread mark on a row:  the engine wrote to the thread after the
+/// owner last had it open.
+final class UnreadThreadStoreTests: XCTestCase {
+    func testAThreadNobodyOpenedCarriesNoMark() {
+        XCTAssertFalse(UnreadThreadStore.isUnread(
+            threadID: "mcode|s-1",
+            updatedAt: Date(timeIntervalSince1970: 2_000),
+            seenDates: [:]
+        ))
+    }
+
+    func testAThreadTheEngineWroteToAfterTheOwnerLookedIsUnread() {
+        XCTAssertTrue(UnreadThreadStore.isUnread(
+            threadID: "mcode|s-1",
+            updatedAt: Date(timeIntervalSince1970: 2_000),
+            seenDates: ["mcode|s-1": Date(timeIntervalSince1970: 1_000)]
+        ))
+    }
+
+    func testTheThreadTheOwnerHasOpenIsNotUnread() {
+        // A turn running in the open thread moves that row's own update
+        // time past the seen stamp, so the dot would light for the turn
+        // the owner is watching.  The open thread is not unread.
+        XCTAssertFalse(UnreadThreadStore.isUnread(
+            threadID: "mcode|s-1",
+            updatedAt: Date(timeIntervalSince1970: 2_000),
+            seenDates: ["mcode|s-1": Date(timeIntervalSince1970: 1_000)],
+            isSelected: true
+        ))
+    }
+
+    func testAThreadTheEngineHasNotWrittenToSinceIsNotUnread() {
+        XCTAssertFalse(UnreadThreadStore.isUnread(
+            threadID: "mcode|s-1",
+            updatedAt: Date(timeIntervalSince1970: 1_000),
+            seenDates: ["mcode|s-1": Date(timeIntervalSince1970: 2_000)]
+        ))
+    }
+
+    func testTheSeenTableKeepsEveryThread() {
+        var json = UnreadThreadStore.setting(
+            threadID: "mcode|s-1",
+            seenAt: Date(timeIntervalSince1970: 10),
+            preferencesJSON: nil
+        )
+        json = UnreadThreadStore.setting(
+            threadID: "muse|s-1",
+            seenAt: Date(timeIntervalSince1970: 20),
+            preferencesJSON: json
+        )
+
+        let seen = UnreadThreadStore.seenDates(preferencesJSON: json)
+        XCTAssertEqual(seen.count, 2)
+        XCTAssertEqual(seen["mcode|s-1"]?.timeIntervalSince1970, 10)
+        XCTAssertEqual(seen["muse|s-1"]?.timeIntervalSince1970, 20)
+    }
+
+    func testOneHostsSeenThreadsAreNotAnotherHosts() {
+        let suite = "codes.clutch.unread-thread-tests"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            return XCTFail("expected a defaults suite")
+        }
+        defaults.removePersistentDomain(forName: suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let hostId = UUID()
+        UnreadThreadStore.markSeen(
+            hostId: hostId,
+            engine: "mcode",
+            sessionId: "s-1",
+            at: Date(timeIntervalSince1970: 10),
+            defaults: defaults
+        )
+
+        XCTAssertEqual(UnreadThreadStore.seenDates(forHost: hostId, defaults: defaults).count, 1)
+        XCTAssertTrue(UnreadThreadStore.seenDates(forHost: UUID(), defaults: defaults).isEmpty)
+    }
+}

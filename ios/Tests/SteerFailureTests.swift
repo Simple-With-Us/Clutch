@@ -138,6 +138,114 @@ final class MessageActionTests: XCTestCase {
         XCTAssertNil(model.sendError)
     }
 
+    func testAQueuedFailureStillCarriesARetryRow() async throws {
+        let fixture = MessageActionFixture()
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+
+        model.draft = "First turn"
+        model.send()
+        try await fixture.waitUntil { fixture.requests.count == 1 }
+        model.draft = "Queued follow-up"
+        model.queueDraft()
+        XCTAssertEqual(model.queuedTurns.count, 1)
+        fixture.requests[0].events.yield(.done(
+            stopReason: "end_turn",
+            sessionId: "fixture-chat",
+            remoteSessionId: "fixture-thread"
+        ))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { fixture.requests.count == 2 }
+
+        fixture.requests[1].events.yield(.failed("The host refused the turn."))
+        fixture.requests[1].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.text, "Queued follow-up")
+        XCTAssertEqual(
+            model.bubbles.first(where: { $0.id == failed.bubbleId })?.text,
+            "Queued follow-up"
+        )
+        // The words live in one place: the failed bubble carrying the
+        // retry, not a still-queued item as well.
+        XCTAssertTrue(model.queuedTurns.isEmpty)
+    }
+
+    func testATurnEndingOnAFailedStopReasonIsOfferedForRetry() async throws {
+        let fixture = MessageActionFixture()
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+
+        model.draft = "Ship the fix"
+        model.send()
+        try await fixture.waitUntil { fixture.requests.count == 1 }
+        fixture.requests[0].events.yield(.done(
+            stopReason: "max_tokens",
+            sessionId: "fixture-chat",
+            remoteSessionId: "fixture-thread"
+        ))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.text, "Ship the fix")
+        XCTAssertEqual(
+            model.bubbles.first(where: { $0.id == failed.bubbleId })?.text,
+            "Ship the fix"
+        )
+    }
+
+    func testACancelledTurnCarriesNoRetry() async throws {
+        let fixture = MessageActionFixture()
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+
+        model.draft = "Ship the fix"
+        model.send()
+        try await fixture.waitUntil { fixture.requests.count == 1 }
+        fixture.requests[0].events.yield(.done(
+            stopReason: "cancelled",
+            sessionId: "fixture-chat",
+            remoteSessionId: "fixture-thread"
+        ))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        XCTAssertNil(model.failedTurn)
+    }
+
+    func testAQueuedTransportFailureStillWarnsAboutTheUnconfirmedSubmission() async throws {
+        let fixture = MessageActionFixture()
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+
+        model.draft = "First turn"
+        model.send()
+        try await fixture.waitUntil { fixture.requests.count == 1 }
+        model.draft = "Queued follow-up"
+        model.queueDraft()
+        fixture.requests[0].events.yield(.done(
+            stopReason: "end_turn",
+            sessionId: "fixture-chat",
+            remoteSessionId: "fixture-thread"
+        ))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { fixture.requests.count == 2 }
+
+        // A timeout leaves the outcome unknown: the queued message may
+        // have been applied remotely, so the warning that guards against
+        // sending it twice must survive the queue item dropping out.
+        fixture.requests[1].events.finish(throwing: URLError(.timedOut))
+        try await fixture.waitUntil { !model.isSending }
+
+        XCTAssertEqual(model.failedTurn?.text, "Queued follow-up")
+        XCTAssertTrue(model.queuedTurns.isEmpty)
+        XCTAssertTrue(
+            model.sendError?.contains("Check the thread before sending this queued message again.") ?? false
+        )
+    }
+
     func testCopyPutsTheMessageOnThePasteboard() {
         MessageClipboard.copy("Copied message")
         #if os(iOS)
