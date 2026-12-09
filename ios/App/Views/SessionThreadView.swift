@@ -2298,9 +2298,16 @@ public struct SessionThreadView: View {
                 ForEach(model.attachments) { attachment in
                     HStack(spacing: 4) {
                         AttachmentThumbnail(attachment: attachment)
-                        Text(attachment.displayName)
-                            .font(ClutchFont.micro)
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                            Text(attachment.displayName)
+                                .font(ClutchFont.micro)
+                                .lineLimit(1)
+                            if let note = AttachmentPreview.presentation(for: attachment).note {
+                                Text(note)
+                                    .font(ClutchFont.micro)
+                                    .foregroundStyle(ClutchColor.warning)
+                            }
+                        }
                         Button {
                             model.attachments.removeAll { $0.id == attachment.id }
                         } label: {

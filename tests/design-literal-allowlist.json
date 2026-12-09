@@ -65,7 +65,6 @@
   },
   "ios/Mac/MacChatInputBar.swift": {
     ".system(size: 10)": 1,
-    ".system(size: 11)": 2,
     ".system(size: 15)": 3,
     ".system(size: 20)": 1,
     ".system(size: 24)": 2,
