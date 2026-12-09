@@ -246,6 +246,55 @@ final class MessageActionTests: XCTestCase {
         )
     }
 
+    func testARetryTheHostWillNotTakeKeepsItsWords() async throws {
+        // A retry the host will not take must not lose the words:  here
+        // an image on a model that does not take images, so the retry is
+        // refused before it reaches the sidecar.  The words go back to
+        // the composer, so the owner can shrink the message and send it
+        // again.
+        let fixture = MessageActionFixture()
+        defer { fixture.cleanUp() }
+        let model = fixture.model
+
+        model.modelId = "fixture-model"
+        model.attachments = [ChatAttachment(mimeType: "image/png", data: "aGVsbG8=", name: "shot.png")]
+        model.draft = "Ship the fix"
+        model.send()
+        try await fixture.waitUntil { fixture.requests.count == 1 }
+        fixture.requests[0].events.yield(.failed("The host refused the turn."))
+        fixture.requests[0].events.finish()
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.images.count, 1, "the failed turn carries its image")
+
+        // The catalog now says the model does not take images, so the
+        // retry is refused before it leaves the phone.
+        model.catalog = EngineCatalog(engines: [
+            EngineDescriptor(
+                id: model.engine,
+                label: "Fixture",
+                available: true,
+                models: [
+                    EngineModel(
+                        id: "fixture-model",
+                        label: "Fixture",
+                        value: "fixture-model",
+                        images: false
+                    )
+                ],
+                effortLevels: [],
+                effortConfigId: "effort",
+                modelConfigId: "model"
+            )
+        ])
+
+        model.retryFailedTurn()
+
+        XCTAssertEqual(fixture.requests.count, 1, "the refused retry never reached the sidecar")
+        XCTAssertEqual(model.pendingRestore, "Ship the fix", "the retry's words went back to the composer")
+    }
+
     func testCopyPutsTheMessageOnThePasteboard() {
         MessageClipboard.copy("Copied message")
         #if os(iOS)
