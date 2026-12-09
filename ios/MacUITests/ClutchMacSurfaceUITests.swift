@@ -72,7 +72,7 @@ final class ClutchMacSurfaceUITests: XCTestCase {
         // ships a Baselines folder for the comparison, and the comparison
         // starts working the day a baseline is recorded; until then the
         // capture is still asserted.
-        assertCapture(
+        assertSnapshot(
             "mac-workspace-threads",
             of: app.windows.firstMatch,
             expects: ["Threads", "Fix The Login Redirect"]
