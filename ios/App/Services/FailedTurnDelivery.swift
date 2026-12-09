@@ -47,10 +47,11 @@ public enum TurnFailureDelivery {
     ///
     /// The failures that leave the outcome unknown are a timeout, a lost
     /// connection, a cancelled request, an answer that is not an HTTP
-    /// response, and a response that could not be read.  Every other
-    /// failure is read as one that happened before the request was
-    /// delivered, because an error the client does not know comes from
-    /// the code that built the request rather than from the sidecar.
+    /// response, a response that could not be read, and any error the
+    /// client does not recognise.  Every other failure is read as one
+    /// that happened before the request was delivered:  no host, no
+    /// route, no network and no TLS all fail before the request is
+    /// sent, and a refusal the host names never reached the model.
     public static func delivery(for error: Error) -> FailedTurnDelivery {
         if let clientError = error as? ChatClientError {
             switch clientError {
@@ -85,9 +86,11 @@ public enum TurnFailureDelivery {
                 return .certain
             }
         }
-        // An error the client does not know comes from the code that
-        // built the request rather than from the sidecar.
-        return .certain
+        // An error the client does not recognise may have come from the
+        // sidecar rather than from the code that built the request, so
+        // nothing says the turn never ran.  The owner is sent to the
+        // thread instead of being handed a second send.
+        return .uncertain
     }
 }
 

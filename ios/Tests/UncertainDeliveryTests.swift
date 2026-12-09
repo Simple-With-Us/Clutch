@@ -119,7 +119,6 @@ final class UncertainDeliveryTests: XCTestCase {
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cannotConnectToHost)), .certain)
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.notConnectedToInternet)), .certain)
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.secureConnectionFailed)), .certain)
-        XCTAssertEqual(TurnFailureDelivery.delivery(for: UnknownFailure()), .certain)
 
         // A failure that leaves the outcome unknown.
         XCTAssertEqual(TurnFailureDelivery.delivery(for: ChatClientError.http(500)), .uncertain)
@@ -130,6 +129,9 @@ final class UncertainDeliveryTests: XCTestCase {
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cancelled)), .uncertain)
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cannotParseResponse)), .uncertain)
         XCTAssertEqual(TurnFailureDelivery.delivery(for: URLError(.cannotDecodeContentData)), .uncertain)
+        // An error the client does not recognise says nothing about whether
+        // the turn ran, so it is not a rejection before dispatch either.
+        XCTAssertEqual(TurnFailureDelivery.delivery(for: UnknownFailure()), .uncertain)
     }
     @MainActor
     func testAStreamThatYieldsNoEventsAndEndsIsUncertain() async throws {
