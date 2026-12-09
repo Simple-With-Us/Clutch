@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// A separate store per window keeps a host picked in this window from changing the
-/// host another window shows.  The store does not write the active host to the
-/// preferences (`persistsActiveHost: false`), so picking a host here never
-/// overwrites the main window's choice either.  The window starts on the host its
-/// request names, and the host switcher in the window changes what it shows.
+/// The window keeps its own choice of the active host:  a host picked here changes
+/// what this window shows and nothing else.  The store does not write the active
+/// host to the preferences (`persistsActiveHost: false`), so picking a host here
+/// never overwrites the main window's choice either.  The hosts themselves are the
+/// shared list, so a pairing made in another window shows up here as well.  The
+/// window starts on the host its request names, and the host switcher in the
+/// window changes what it shows.
 struct MacThreadWindow: View {
     @Binding var request: MacThreadWindowRequest?
     @State private var store = HostStore(persistsActiveHost: false)

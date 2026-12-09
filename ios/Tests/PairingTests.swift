@@ -169,6 +169,47 @@ final class HostProbeTests: XCTestCase {
     }
 }
 
+/// A gate that lets a test hold a probe open while it changes the pairing
+/// the probe is about.
+private actor ProbeGate {
+    private var hasArrived = false
+    private var released = false
+    private var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// The probe is running now.
+    func arrived() {
+        hasArrived = true
+        let waiters = arrivalWaiters
+        arrivalWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// Waits until the probe is running.
+    func waitForArrival() async {
+        if hasArrived { return }
+        await withCheckedContinuation { continuation in
+            arrivalWaiters.append(continuation)
+        }
+    }
+
+    /// Lets the probe finish.
+    func release() {
+        released = true
+        let waiters = releaseWaiters
+        releaseWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// Waits until the probe is let go.
+    func waitForRelease() async {
+        if released { return }
+        await withCheckedContinuation { continuation in
+            releaseWaiters.append(continuation)
+        }
+    }
+}
+
 @MainActor
 final class HostStoreTests: XCTestCase {
     private func freshDefaults() -> UserDefaults {
@@ -273,9 +314,23 @@ final class HostStoreTests: XCTestCase {
         store.setStatus(.online, for: host.id)
         let window = HostStore(defaults: defaults, persistsActiveHost: false)
 
+        // The probe starts against the pairing the window saw and comes back
+        // after the repair, so its answer is about the pairing that was
+        // replaced and must not mark the repaired one online.
+        let gate = ProbeGate()
+        let refresh = Task { @MainActor in
+            await window.refreshStatuses(using: { _ in
+                await gate.arrived()
+                await gate.waitForRelease()
+                return .online
+            })
+        }
+        await gate.waitForArrival()
         pairing.chatPort = 4382
         let repaired = store.pair(pairing)
-        await window.refreshStatuses(using: { _ in .online })
+        await gate.release()
+        await refresh.value
+
         let reloaded = try XCTUnwrap(HostStore(defaults: defaults).activeHost)
         XCTAssertEqual(reloaded.id, repaired.id)
         XCTAssertEqual(reloaded.chatPort, 4382)
