@@ -576,6 +576,7 @@ public struct SessionsView: View {
                 } label: {
                     Image(systemName: "gearshape")
                 }
+                .clutchTapTarget()
                 .accessibilityLabel("Hosts And Settings")
             }
             ToolbarItem(placement: .primaryAction) {
@@ -586,6 +587,7 @@ public struct SessionsView: View {
                 } label: {
                     Image(systemName: "folder")
                 }
+                .clutchTapTarget()
                 .accessibilityLabel("Files")
             }
             ToolbarItem(placement: .primaryAction) {
@@ -599,6 +601,7 @@ public struct SessionsView: View {
                 } label: {
                     Image(systemName: "square.and.pencil")
                 }
+                .clutchTapTarget()
                 .accessibilityLabel("New Thread")
             }
             ToolbarItem(placement: .primaryAction) {
@@ -607,6 +610,7 @@ public struct SessionsView: View {
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
+                .clutchTapTarget()
                 .accessibilityLabel("Refresh Threads")
             }
         }
@@ -1218,7 +1222,7 @@ public struct SessionsView: View {
                         Text(engineLabel)
                             .font(.system(size: 12, weight: .semibold))
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .bold))
+                            .font(ClutchFont.sectionLabel)
                     }
                     .foregroundStyle(.primary)
                 }
@@ -1260,6 +1264,7 @@ public struct SessionsView: View {
                     .font(ClutchFont.captionStrong)
                     .foregroundStyle(.primary)
             }
+            .clutchTapTarget()
             .accessibilityLabel("List Options")
         }
         .padding(.horizontal, 12)
@@ -1589,6 +1594,7 @@ struct NewThreadSheet: View {
                             .font(.title3)
                             .foregroundStyle(Color.secondary)
                     }
+                    .clutchTapTarget()
                     .disabled(model.isSending)
                     .accessibilityLabel("Attach Image Or File")
                     TextField("Message", text: $model.draft, axis: .vertical)
@@ -1978,7 +1984,7 @@ struct NewThreadSheet: View {
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(ClutchFont.sectionLabel)
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 12)
@@ -2022,7 +2028,7 @@ struct NewThreadSheet: View {
                 ForEach(model.attachments) { attachment in
                     HStack(spacing: 4) {
                         Image(systemName: "photo")
-                            .font(.system(size: 10))
+                            .font(ClutchFont.micro)
                         Text(attachment.displayName)
                             .font(.system(size: 11))
                             .lineLimit(1)
@@ -2030,11 +2036,12 @@ struct NewThreadSheet: View {
                             model.attachments.removeAll { $0.id == attachment.id }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
+                                .font(ClutchFont.micro)
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
                         .clutchFocusRing()
+                        .clutchTapTarget()
                         .accessibilityLabel("Remove \(attachment.displayName)")
                     }
                     .padding(.horizontal, 8)
