@@ -2234,6 +2234,7 @@ struct ThreadBubbleRow: View {
                 .font(.caption)
         }
         .buttonStyle(.plain)
+        .clutchFocusRing()
         .accessibilityLabel(copied ? "Copied" : "Copy Message")
         .help(copied ? "Copied" : "Copy Message")
     }
@@ -2247,6 +2248,7 @@ struct ThreadBubbleRow: View {
                 .font(.caption)
         }
         .buttonStyle(.plain)
+        .clutchFocusRing()
         .foregroundStyle(ClutchColor.danger)
         .accessibilityLabel("Retry Message")
         .help("Retry This Message")
