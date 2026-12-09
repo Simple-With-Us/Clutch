@@ -373,6 +373,13 @@ final class SessionThreadModel {
         let client = turnClient(choice: requested, images: sentImages)
         guard fitsRequest(prompt, client: client) else {
             if queued != nil { queuePaused = true }
+            // A retry the host will not take keeps its words:  the turn
+            // goes back to the composer, so the owner can shrink it and
+            // send it again instead of losing it.  The reason is already
+            // on screen, because fitsRequest named it.
+            if let retryText {
+                restoreToComposer(retryText)
+            }
             return
         }
         if queued == nil { draft = "" }
