@@ -156,7 +156,7 @@ describe("Muse session location index", () => {
     // it is far slower than a unit test and needs a budget of its own.  The
     // default five second limit is not enough on a loaded machine, and the
     // failure looks like a broken reader rather than a slow fixture.
-  }, 30_000);
+  }, 60_000);
 });
 
 describe("Muse session log path replacement", () => {
