@@ -127,9 +127,17 @@ Verification gate before every PR: `npm run typecheck && npm test`.  Pure-docs 
 
 UI changes must be covered by automated visual verification where feasible: Playwright screenshot assertions for web surfaces, `xcrun simctl io booted screenshot` for iOS simulator.  The owner never takes manual screenshots and does not run local UI preview sessions.  Native Mac app UI is verified through code review and CI.
 
+## Internal Work Does Not Wait For The Owner (owner preference — ALL platforms)
+
+**Landing and shipping Clutch work is the seat's own job.**  A seat commits, pushes, opens the PR, arms auto-merge, merges on green CI, dispatches the release, and reports what shipped — without waiting for the owner to ask, approve, or be online.  The owner hears about it afterwards, in the same place as every other status.
+
+What still needs the owner is **external contact**: opening a PR, filing an issue, commenting, or posting to a third-party repository, organization, or service on the owner's behalf, and anything destructive or irreversible.  Those stay gated — see § No external contact without owner approval and `docs/decisions/0003-no-external-contact-and-no-forks.md`.
+
+A seat that finds a rule here, in a script, or in a workflow it drives that makes ordinary work wait for the owner is expected to amend that rule in a PR of its own rather than route around it quietly, and to say in that PR what it changed and why so the owner can veto it instead of having to ask for it.  Canonical: `FLEET-PROTOCOL.md` § Always commit + land finished work, and § Never idle-watch a PR.
+
 ## Hosted iOS And Mac Ships (GitHub Actions)
 
-iOS TestFlight and the Dock `Clutch.app` bundle are built on GitHub-hosted `xcode-27` runners (stable Xcode 27.0 via `DEVELOPER_DIR`, never a beta).  Workflows: `.github/workflows/ios-ship.yml` (TestFlight on `main` when `ios/**` changes; internal testers only) and `.github/workflows/mac-app-build.yml` (commit-keyed GitHub release `mac-<sha>` with `Clutch-mac-arm64.zip` + `clutch-mac-build.json`).  Signing secrets (`APPLE_API_*`, `IOS_CERT_*`, optional `MAC_CERT_*`) come from Infisical org-wide GitHub sync or runtime fetch through `.github/actions/infisical-secrets` — do not add a per-repo Infisical sync.  The Mac auto-updater (`scripts/auto-update-mac.sh`) and `scripts/update-mac-app.sh` install the CI-built app when a matching release exists, then fall back to `scripts/install-dock-app.sh`.  Do not dispatch a TestFlight upload from a cloud seat unless the owner asks; land workflow changes and let `main` ship.
+iOS TestFlight and the Dock `Clutch.app` bundle are built on GitHub-hosted `xcode-27` runners (stable Xcode 27.0 via `DEVELOPER_DIR`, never a beta).  Workflows: `.github/workflows/ios-ship.yml` (TestFlight on `main` when `ios/**` changes; internal testers only) and `.github/workflows/mac-app-build.yml` (commit-keyed GitHub release `mac-<sha>` with `Clutch-mac-arm64.zip` + `clutch-mac-build.json`).  Signing secrets (`APPLE_API_*`, `IOS_CERT_*`, optional `MAC_CERT_*`) come from Infisical org-wide GitHub sync or runtime fetch through `.github/actions/infisical-secrets` — do not add a per-repo Infisical sync.  The Mac auto-updater (`scripts/auto-update-mac.sh`) and `scripts/update-mac-app.sh` install the CI-built app when a matching release exists, then fall back to `scripts/install-dock-app.sh`.  A seat dispatches the TestFlight upload itself when the change is green and ready to ship — the owner does not have to ask for it — and the upload stays on the internal tester list; a signing failure is reported rather than waited on.  Land workflow changes and let `main` ship as well.
 
 ## Mac Local Processes (binding)
 

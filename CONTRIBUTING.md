@@ -39,7 +39,12 @@ repo.  Read both before opening a PR.
 The "Operating Rules" section in `AGENTS.md` is binding for AI agents
 and applies to human contributors too in spirit:
 
-- **No external contact without owner approval.**  Don't file upstream
+- **Internal work does not wait for the owner.**  Committing, opening a PR, merging on
+  green CI, and shipping a release are the contributor's own job, and the owner hears about
+  it afterwards.  Only external contact — a PR, an issue, or a post to a third-party
+  repository, organization, or service on the owner's behalf — and anything destructive or
+  irreversible need the owner's approval first.
+- **No external contact without owner approval.**   Don't file upstream
   PRs, post upstream issues, comment on upstream discussions, or contact
   third-party maintainers on the owner's behalf.  Pin upstream packages
   and credit via `NOTICE` / README; do not reach out.
