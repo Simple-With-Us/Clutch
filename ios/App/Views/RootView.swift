@@ -13,6 +13,10 @@ struct RootView: View {
     /// the owner left rather than on the workspace.  A host that no longer
     /// offers the tab takes the selection back to the workspace, which the
     /// clamp below does.
+    ///
+    /// The scene is the only place the tab is kept:  the Mac has one window
+    /// per thread, so a tab kept for the app as a whole would move every
+    /// window's tab when one window changed it.
     @SceneStorage("clutch.root.selectedTab") private var selectedTab: Int = 0
     /// How the active host stands with this device.
     ///
