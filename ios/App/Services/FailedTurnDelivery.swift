@@ -1,0 +1,73 @@
+import Foundation
+
+/// Whether a failed turn certainly never reached the sidecar, or may have.
+///
+/// The transcript offers a retry on the turn that failed.  A failure
+/// that certainly happened before the request was delivered can be
+/// sent again, because the sidecar never took the turn.  A failure
+/// that leaves the outcome unknown cannot: the sidecar may have taken
+/// the turn and be running it now, and a second send would run the
+/// same prompt twice.
+public enum FailedTurnDelivery: Equatable {
+    /// The host refused the turn, or the prompt certainly never left the
+    /// device: a retry sends it for the first time.
+    case certain
+    /// The host may have taken the turn and be running it now: a retry
+    /// would send the same prompt twice.
+    case uncertain
+}
+
+/// Classifies a transport error by what it says about delivery.
+///
+/// The taxonomy is the one SteerFailure already uses for a steer, so
+/// the two agree about what a failure means.  A turn differs from a
+/// steer in one place: a turn the host refused outright never reached
+/// the sidecar, so a retry of it is safe.
+public enum TurnFailureDelivery {
+    /// Classifies a transport error by what it says about delivery.
+    ///
+    /// The failures that leave the outcome unknown are a timeout, a lost
+    /// connection, a cancelled request, an answer that is not an HTTP
+    /// response, and a response that could not be read.  Every other
+    /// failure is read as one that happened before the request was
+    /// delivered, because an error the client does not know comes from
+    /// the code that built the request rather than from the sidecar.
+    public static func delivery(for error: Error) -> FailedTurnDelivery {
+        if let clientError = error as? ChatClientError {
+            switch clientError {
+            case .missingToken, .badHost:
+                // The request never left the device: there is no host
+                // to send it to, or no token to send it with.
+                return .certain
+            case .http(let code):
+                // The host answered and refused the turn, so it never
+                // took it: a retry sends the prompt for the first time.
+                // Any other status leaves the outcome unknown, because
+                // nothing says what the sidecar did with the request.
+                return code == 409 ? .certain : .uncertain
+            case .steerRejected:
+                // The refusal names a steering request and not this
+                // turn, so it says nothing about what the sidecar did
+                // with this turn.
+                return .uncertain
+            }
+        }
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut, .networkConnectionLost, .cancelled:
+                // The request may have reached the sidecar.
+                return .uncertain
+            case .cannotParseResponse, .cannotDecodeContentData:
+                // The sidecar answered, so it may have taken the turn.
+                return .uncertain
+            default:
+                // Every other URL failure happened before the request was
+                // delivered: no host, no route, no network, no TLS.
+                return .certain
+            }
+        }
+        // An error the client does not know comes from the code that
+        // built the request rather than from the sidecar.
+        return .certain
+    }
+}

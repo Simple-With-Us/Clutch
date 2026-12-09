@@ -147,8 +147,23 @@ final class SessionThreadModel {
         let images: [ChatAttachment]
         let modelId: String?
         let effort: String?
+        /// What the failure said about delivery:  a certain failure never
+        /// reached the sidecar, an uncertain one may have.
+        let delivery: FailedTurnDelivery
     }
     private(set) var failedTurn: FailedTurn?
+    /// Whether the failed turn can be sent again.  A turn whose delivery
+    /// is uncertain cannot:  the sidecar may have taken it and be running
+    /// it now, and a second send would run the same prompt twice.
+    var canRetryFailedTurn: Bool {
+        failedTurn?.delivery == .certain
+    }
+    /// The delivery of the turn that failed on this bubble, or nil when
+    /// this bubble is not the turn that failed.
+    func failedTurnDelivery(for bubbleId: String) -> FailedTurnDelivery? {
+        guard let failed = failedTurn, failed.bubbleId == bubbleId else { return nil }
+        return failed.delivery
+    }
     /// The words a retry is carrying, so a retry that certainly never
     /// reached the sidecar can hand them back the way a failed steer does.
     private var retryingTurnText: String?
@@ -533,7 +548,8 @@ final class SessionThreadModel {
                                 text: prompt,
                                 images: sentImages,
                                 modelId: requested.modelId,
-                                effort: requested.effort
+                                effort: requested.effort,
+                                delivery: .certain
                             )
                         }
                     case .turnMetrics(let metrics):
@@ -566,7 +582,8 @@ final class SessionThreadModel {
                             text: prompt,
                             images: sentImages,
                             modelId: requested.modelId,
-                            effort: requested.effort
+                            effort: requested.effort,
+                            delivery: .certain
                         )
                         ErrorReporting.turnFailed(engine: engine, message: message)
                         pendingPermissions.clearAll()
@@ -593,7 +610,13 @@ final class SessionThreadModel {
                 case .badHost, .missingToken, .http(409): definitelyRejected = true
                 default: break
                 }
-                sendError = error.localizedDescription
+                // A failure that leaves the outcome unknown may have
+                // reached the sidecar, so the owner is sent to the
+                // thread instead of being handed a second send.
+                let delivery = TurnFailureDelivery.delivery(for: error)
+                sendError = delivery == .uncertain
+                    ? "This turn may still be running on the host, so its delivery is uncertain.\u{00A0} Check the thread before sending it again."
+                    : error.localizedDescription
                 // A queued turn's bubble only reaches the
                 // transcript when the bridge accepts it, and a
                 // failure never gets accepted: put the bubble in
@@ -614,12 +637,13 @@ final class SessionThreadModel {
                     text: prompt,
                     images: sentImages,
                     modelId: requested.modelId,
-                    effort: requested.effort
+                    effort: requested.effort,
+                    delivery: delivery
                 )
                 ErrorReporting.turnTransportFailed(engine: engine, error: error)
                 // A retry that certainly never reached the sidecar gives
                 // the words back, the way a failed steer does.
-                if let retryText, SteerFailure.failedBeforeSend(error) {
+                if let retryText, delivery == .certain {
                     restoreToComposer(retryText)
                 }
                 TurnActivity.shared.runEnded(hostId: host.id, engine: engine, sessionId: session.sessionId)
@@ -734,6 +758,10 @@ final class SessionThreadModel {
     /// first attempt.
     func retryFailedTurn() {
         guard let failed = failedTurn, !isSending, phase == .ready else { return }
+        // A turn whose delivery is uncertain must not be sent again:  the
+        // sidecar may have taken it and be running it now, and a second
+        // send would run the same prompt twice.
+        guard failed.delivery == .certain else { return }
         // The retry goes out as the failed turn went out - the same words,
         // the same images, the same model and effort - and the thread's own
         // draft and picker are left where the owner put them.
@@ -1645,8 +1673,9 @@ public struct SessionThreadView: View {
                                     isSelectedMatch: selectedMatch == bubble.id,
                                     depth: model.toolDepth(of: bubble, parents: parents),
                                     isStreamingTail: model.isSending && bubble.id == model.activeReplyId,
-                                    isFailedTurn: model.failedTurn?.bubbleId == bubble.id,
-                                    onRetry: { model.retryFailedTurn() }
+                                    failedTurnDelivery: model.failedTurnDelivery(for: bubble.id),
+                                    onRetry: { model.retryFailedTurn() },
+                                    onCheckThread: { Task { await model.reload() } }
                                 )
                                     .id(bubble.id)
                                 if let metrics = model.turnMetrics[bubble.id] {
@@ -2182,11 +2211,17 @@ struct ThreadBubbleRow: View {
     /// re-parses at most four times a second instead of per chunk, which
     /// would make a long reply quadratic; the settled text parses fully.
     var isStreamingTail: Bool = false
-    /// Whether this bubble is the turn that failed, so the row offers a
-    /// retry on the message that failed and on no other.
-    var isFailedTurn: Bool = false
+    /// The delivery of the turn that failed on this bubble, or nil when
+    /// this bubble is not the turn that failed.  A failure that
+    /// certainly never reached the sidecar can be sent again; one that
+    /// may have reached it cannot, and the row offers a check of the
+    /// thread instead.
+    var failedTurnDelivery: FailedTurnDelivery?
     /// Puts the failed turn back out, through the model's own send path.
     var onRetry: () -> Void = {}
+    /// Reloads the thread, so the owner can see whether the sidecar took
+    /// the turn that failed.
+    var onCheckThread: () -> Void = {}
     @State private var renderedText: String?
     @State private var pendingText: String?
     @State private var renderTask: Task<Void, Never>?
@@ -2295,7 +2330,7 @@ struct ThreadBubbleRow: View {
                     .environment(\.timeZone, TimeZone(identifier: "America/Chicago") ?? .current)
             }
             copyButton
-            if isFailedTurn { retryButton }
+            failedTurnAction
         }
         .foregroundStyle(.secondary)
     }
@@ -2312,6 +2347,37 @@ struct ThreadBubbleRow: View {
         .clutchFocusRing()
         .accessibilityLabel(copied ? "Copied" : "Copy Message")
         .help(copied ? "Copied" : "Copy Message")
+    }
+
+    /// The action the turn that failed carries:  a retry when the
+    /// failure certainly never reached the sidecar, and a check of the
+    /// thread when it may have been taken and be running now.
+    @ViewBuilder
+    private var failedTurnAction: some View {
+        if let delivery = failedTurnDelivery {
+            if delivery == .uncertain {
+                checkThreadButton
+            } else {
+                retryButton
+            }
+        }
+    }
+
+    /// The action a turn of uncertain delivery carries:  the owner is
+    /// sent to the thread, because the sidecar may have taken the turn
+    /// and be running it now.
+    private var checkThreadButton: some View {
+        Button {
+            onCheckThread()
+        } label: {
+            Image(systemName: "list.bullet.rectangle")
+                .font(.caption)
+        }
+        .buttonStyle(.plain)
+        .clutchFocusRing()
+        .foregroundStyle(ClutchColor.warning)
+        .accessibilityLabel("Check Thread")
+        .help("Check The Thread")
     }
 
     /// The retry action the turn that failed carries.
