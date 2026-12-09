@@ -8,12 +8,6 @@
     "cornerRadius: 14": 1,
     ".system(size: 36, weight: .regular)": 1
   },
-  "ios/App/Views/Components/ReasoningBlockView.swift": {
-    "cornerRadius: 8": 2
-  },
-  "ios/App/Views/Components/ToolCallCard.swift": {
-    "cornerRadius: 8": 2
-  },
   "ios/App/Views/FleetRecallView.swift": {
     ".system(size: 24)": 1,
     ".system(size: 15, weight: .bold)": 1,

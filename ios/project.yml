@@ -205,7 +205,6 @@ targets:
           - Views/ChatView.swift
           - Views/AgentMessagesVC.swift
           - Views/PairingScannerSheet.swift
-          - Views/Components
       - path: Mac
       - path: Shared
       - path: Resources
