@@ -1140,6 +1140,7 @@ public struct ChatView: View {
             }
             .buttonStyle(.plain)
             .clutchFocusRing()
+            .clutchTapTarget()
             .accessibilityLabel("Discard Queued Message")
         }
         .padding(.horizontal, 12)
@@ -1308,11 +1309,12 @@ struct ChatInputBar: View {
                             attachments.removeAll { $0.id == attachment.id }
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
+                                .font(ClutchFont.micro)
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
                         .clutchFocusRing()
+                        .clutchTapTarget()
                         .accessibilityLabel("Remove \(attachment.displayName)")
                     }
                     .padding(.horizontal, 8)

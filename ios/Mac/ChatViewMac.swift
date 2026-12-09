@@ -1465,7 +1465,7 @@ public struct ChatView: View {
     private var cwdBar: some View {
         HStack(spacing: 6) {
             Image(systemName: "folder")
-                .font(.system(size: 10))
+                .font(ClutchFont.micro)
                 .foregroundStyle(.secondary)
             Text(displayCwd)
                 .font(.system(size: 11, design: .monospaced))
@@ -4256,7 +4256,7 @@ struct MacChatRow: View {
             }
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                .font(.system(size: 10))
+                .font(ClutchFont.micro)
                 .foregroundStyle(copied ? Color.green : Color.secondary)
                 .frame(width: 20, height: 20)
         }
