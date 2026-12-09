@@ -814,10 +814,16 @@ public struct SessionsView: View {
             isLoading: false,
             isDisabled: false,
             onSelect: { _ in },
+            // The thread the owner has open is not one they have not
+            // seen:  a turn running in it moves the row's own update
+            // time past the seen stamp, so the dot would light for the
+            // turn the owner is watching.  The selection is already
+            // computed here, so the row knows.
             isUnread: UnreadThreadStore.isUnread(
                 threadID: UnreadThreadStore.threadID(engine: engine, sessionId: session.sessionId),
                 updatedAt: session.updated,
-                seenDates: seenDates
+                seenDates: seenDates,
+                isSelected: isSelected
             ),
             isListSelectable: true
         )

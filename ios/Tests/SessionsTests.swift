@@ -1277,6 +1277,18 @@ final class UnreadThreadStoreTests: XCTestCase {
         ))
     }
 
+    func testTheThreadTheOwnerHasOpenIsNotUnread() {
+        // A turn running in the open thread moves that row's own update
+        // time past the seen stamp, so the dot would light for the turn
+        // the owner is watching.  The open thread is not unread.
+        XCTAssertFalse(UnreadThreadStore.isUnread(
+            threadID: "mcode|s-1",
+            updatedAt: Date(timeIntervalSince1970: 2_000),
+            seenDates: ["mcode|s-1": Date(timeIntervalSince1970: 1_000)],
+            isSelected: true
+        ))
+    }
+
     func testAThreadTheEngineHasNotWrittenToSinceIsNotUnread() {
         XCTAssertFalse(UnreadThreadStore.isUnread(
             threadID: "mcode|s-1",

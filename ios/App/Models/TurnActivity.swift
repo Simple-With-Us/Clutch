@@ -295,6 +295,22 @@ public enum UnreadThreadStore {
         return updatedAt > seen
     }
 
+    /// True when the engine wrote to the thread after the owner last had
+    /// it open, and the thread is not the one the owner has open now.
+    ///
+    /// The thread the owner is watching is not one they have not seen:  a
+    /// turn running in it moves the row's own update time past the seen
+    /// stamp, so the dot would light for the turn being watched.
+    public static func isUnread(
+        threadID: String,
+        updatedAt: Date?,
+        seenDates: [String: Date],
+        isSelected: Bool
+    ) -> Bool {
+        guard !isSelected else { return false }
+        return isUnread(threadID: threadID, updatedAt: updatedAt, seenDates: seenDates)
+    }
+
     private static func seenIntervals(preferencesJSON: String?) -> [String: Double] {
         guard let preferencesJSON,
               let data = preferencesJSON.data(using: .utf8),
