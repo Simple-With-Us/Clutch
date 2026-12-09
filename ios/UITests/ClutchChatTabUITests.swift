@@ -60,7 +60,11 @@ final class ClutchChatTabUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["Chat Unavailable"].waitForExistence(timeout: 30))
         snap("ios-chat-unavailable")
-        try assertSnapshot("ios-chat-unavailable", of: app.windows.firstMatch)
+        assertSnapshot(
+            "ios-chat-unavailable",
+            of: app.windows.firstMatch,
+            expects: ["Chat Unavailable"]
+        )
     }
 
     func testASidecarThatIsNotThereShowsTheGateCard() throws {
@@ -82,7 +86,11 @@ final class ClutchChatTabUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["host-gate-retry"].waitForExistence(timeout: 30))
         snap("ios-cannot-reach")
-        try assertSnapshot("ios-cannot-reach", of: app.windows.firstMatch)
+        assertSnapshot(
+            "ios-cannot-reach",
+            of: app.windows.firstMatch,
+            expects: ["Cannot Reach"]
+        )
     }
 
     func testOfflineHostShowsItsLastOnlineConfirmationAfterRelaunch() throws {
