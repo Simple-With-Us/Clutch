@@ -188,6 +188,9 @@
 		BE77738D1465DE74C35AC2EE /* ClutchActivityWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB1E8CCD63FC770188DD2B3 /* ClutchActivityWork.swift */; };
 		BF36ABFC1EBDE5C64942F0E7 /* ThreadProjectStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97542D0DA90E797E6ED4ADF /* ThreadProjectStoreTests.swift */; };
 		C2B3EB590F01E7322FEAC4FB /* ClutchTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E916FA19E4055DD59D74CC /* ClutchTheme.swift */; };
+		C7A41D0E5B92F3861AD0C4E2 /* ClutchHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A41D0E5B92F3861AD0C4E1 /* ClutchHaptics.swift */; };
+		C7A41D0E5B92F3861AD0C4E3 /* ClutchHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A41D0E5B92F3861AD0C4E1 /* ClutchHaptics.swift */; };
+		C7A41D0E5B92F3861AD0C4E5 /* HapticsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A41D0E5B92F3861AD0C4E4 /* HapticsTests.swift */; };
 		C98833B27EF97136742BC786 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F81457A11AE35E90469E20EF /* ChatView.swift */; };
 		CB3C3A4EEC481FE1E4AF7AAB /* SessionsClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45C52DEAAF7A31217501C449 /* SessionsClient.swift */; };
 		CC4B8B53426FC7953BEF792C /* EngineCatalogClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2CE776C209986B86CD7C869 /* EngineCatalogClient.swift */; };
@@ -418,6 +421,8 @@
 		C5BA161828495CFF9A25F45B /* PermissionNotificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionNotificationTests.swift; sourceTree = "<group>"; };
 		C6D670092B1DAE4B24B657A3 /* HostGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostGate.swift; sourceTree = "<group>"; };
 		C751E4317B2017C34E8463DA /* DshHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DshHostView.swift; sourceTree = "<group>"; };
+		C7A41D0E5B92F3861AD0C4E1 /* ClutchHaptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchHaptics.swift; sourceTree = "<group>"; };
+		C7A41D0E5B92F3861AD0C4E4 /* HapticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HapticsTests.swift; sourceTree = "<group>"; };
 		C7EF59AB68F9B027982A988F /* ClutchMacUITests.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ClutchMacUITests.entitlements; sourceTree = "<group>"; };
 		C9318D86AFF42C2423A1B2CA /* ClutchShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchShared.swift; sourceTree = "<group>"; };
 		C96587F1B8A078F678168650 /* ReadableWidthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadableWidthTests.swift; sourceTree = "<group>"; };
@@ -527,6 +532,7 @@
 				135C3F6B7CC34C00DEF47ED4 /* ErrorReportingTests.swift */,
 				54131BB89133F9E0A911D218 /* FilesClientTests.swift */,
 				7F222C5FD52094175AB7B778 /* FleetRecallClientTests.swift */,
+				C7A41D0E5B92F3861AD0C4E4 /* HapticsTests.swift */,
 				D576B68016976DB1C7228170 /* HostGateTests.swift */,
 				55707D728DC9BBD3763C78DC /* HostTabsTests.swift */,
 				5373EBD82D9CEC11A1C04F4D /* KeychainStoreTests.swift */,
@@ -599,6 +605,7 @@
 				9346B55294FF01D6E7D02D73 /* ChatSessionClient.swift */,
 				A0DF821A380B5C95FDA2B3E4 /* ClutchActivityController.swift */,
 				9EB1E8CCD63FC770188DD2B3 /* ClutchActivityWork.swift */,
+				C7A41D0E5B92F3861AD0C4E1 /* ClutchHaptics.swift */,
 				44DC68CC228399ED833AC42E /* ClutchLog.swift */,
 				C182639A35D271331937928A /* CometChatManager.swift */,
 				14F95C2CF5C00F334F1B87D3 /* DebugLaunch.swift */,
@@ -1039,6 +1046,7 @@
 				7EEFC08F22A07EA8F05DFCF4 /* ClutchActivityController.swift in Sources */,
 				ECC5E23C72532310D3204406 /* ClutchActivityWork.swift in Sources */,
 				218A167CAF93CB70A5F65247 /* ClutchApp.swift in Sources */,
+				C7A41D0E5B92F3861AD0C4E2 /* ClutchHaptics.swift in Sources */,
 				85FE6D6A9B15CBBE47D30D40 /* ClutchHost.swift in Sources */,
 				5A5BEFABAF055F609FF6000F /* ClutchLog.swift in Sources */,
 				DBA7A7F34F173990BDC8EA1C /* ClutchMarkdownText.swift in Sources */,
@@ -1143,6 +1151,7 @@
 				04B670D98D7050AFAE86A516 /* ClutchActivityController.swift in Sources */,
 				BE77738D1465DE74C35AC2EE /* ClutchActivityWork.swift in Sources */,
 				B2B00BC850F55C4E250BA2CE /* ClutchApp.swift in Sources */,
+				C7A41D0E5B92F3861AD0C4E3 /* ClutchHaptics.swift in Sources */,
 				8F2E011FE99CABF8C774B69D /* ClutchHost.swift in Sources */,
 				34DD08B00F06F4348D4FACA0 /* ClutchLog.swift in Sources */,
 				9492196DA90F87F8E27E865D /* ClutchMarkdownText.swift in Sources */,
@@ -1246,6 +1255,7 @@
 				370FBEA63878C948DC0E9C77 /* ErrorReportingTests.swift in Sources */,
 				BB0BE97CF949D0F463F80087 /* FilesClientTests.swift in Sources */,
 				A3EC07AC552CF5719B378649 /* FleetRecallClientTests.swift in Sources */,
+				C7A41D0E5B92F3861AD0C4E5 /* HapticsTests.swift in Sources */,
 				084DA2FDF05F28F7ECBF141A /* HostGateTests.swift in Sources */,
 				E697BD817A01BF8278C3D20F /* HostTabsTests.swift in Sources */,
 				D9194FDF0DD99F8E5C60E935 /* KeychainStoreTests.swift in Sources */,
