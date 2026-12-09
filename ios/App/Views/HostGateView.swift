@@ -10,7 +10,7 @@ import SwiftUI
 struct HostGateView: View {
     let host: ClutchHost
     let store: HostStore
-    let state: HostGateState
+    let state: HostGateCardState
     let onRetry: () -> Void
     let onSwitchHost: () -> Void
     let onPaired: (PairingPayload) -> Void
@@ -45,7 +45,6 @@ struct HostGateView: View {
 
     private var symbol: String {
         switch state {
-        case .ready: return "checkmark.circle"
         case .needsPairing: return "key.horizontal"
         case .unreachable: return "wifi.exclamationmark"
         }
@@ -53,7 +52,6 @@ struct HostGateView: View {
 
     private var title: String {
         switch state {
-        case .ready: return host.name
         case .needsPairing: return "Pair This Device"
         case .unreachable: return "Cannot Reach \(host.name)"
         }
@@ -61,8 +59,6 @@ struct HostGateView: View {
 
     private var message: String {
         switch state {
-        case .ready:
-            return ""
         case .needsPairing:
             return Copy.gap(
                 "\(host.name) needs a fresh pairing code.",
@@ -80,8 +76,6 @@ struct HostGateView: View {
     private var actions: some View {
         VStack(spacing: 12) {
             switch state {
-            case .ready:
-                EmptyView()
             case .needsPairing:
                 PairingActions { payload in
                     onPaired(payload)
@@ -144,5 +138,47 @@ struct StateCard<Actions: View>: View {
             .frame(maxWidth: .infinity)
         }
         .background(Color.clutchBackground)
+    }
+}
+
+
+/// The in-place notice for a host that did not answer in time.
+///
+/// A timeout is not a host that is gone, so it does not get the card: the
+/// card covers the surface, and covering the surface is what took the open
+/// thread and its draft away from the owner.  This strip sits under the
+/// surface instead, so the thread stays where it was, the draft stays in
+/// the composer, and the owner is told what is wrong in one line.
+struct HostGateDegradedView: View {
+    /// What the gate said happened, in the gate's own words.
+    let reason: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            // The mark and the word together, so the notice still reads on a
+            // grayscale screen and VoiceOver still says it out loud.
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(ClutchFont.captionStrong)
+                .foregroundStyle(ClutchColor.warning)
+                .accessibilityHidden(true)
+            Text(Copy.gap(
+                reason,
+                "Make sure Tailscale is connected on this device and clutch is running on the Mac.",
+                "Anything you were writing is still here; the host will answer when it wakes."
+            ))
+                .font(ClutchFont.caption)
+                .foregroundStyle(ClutchColor.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Try Again", action: onRetry)
+                .font(ClutchFont.captionStrong)
+                .accessibilityIdentifier("host-gate-degraded-retry")
+        }
+        .padding(.horizontal, ClutchSpacing.gutter)
+        .padding(.vertical, ClutchSpacing.base)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ClutchColor.surface)
+        .accessibilityIdentifier("host-gate-degraded")
     }
 }

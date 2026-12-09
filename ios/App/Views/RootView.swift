@@ -27,6 +27,13 @@ struct RootView: View {
     @State private var gate: HostGateState = .ready
     @State private var gateTarget: WorkspaceHostIdentity?
     @State private var gateRequest = 0
+    /// The health probe that is running right now.
+    ///
+    /// The host that just failed to answer is the one the owner taps "Try
+    /// Again" on, and every tap used to open a fresh 10-second connection
+    /// to it.  The probe keeps the one that is running and hands it back,
+    /// so a second tap waits for that probe instead of adding another.
+    @State private var gateProbe = HostGateProbe()
     @State private var unavailableThreadLink = false
     #if os(iOS)
     @State private var permissionReview = PermissionReviewPresentation()
@@ -288,17 +295,39 @@ struct RootView: View {
     /// the exact moment a sleeping Mac makes that likely.  The surface stays
     /// mounted underneath, and the card covers it fully, so nothing behind
     /// it can be tapped while the host is down.
+    ///
+    /// A host that merely did not answer in time is not down, and the card
+    /// is not the answer for it.  The card covers the surface, and covering
+    /// the surface is what took the open thread and its draft away from the
+    /// owner.  So a timeout gets a strip under the surface instead: the
+    /// thread stays where it was, the draft stays in the composer, and the
+    /// owner is told what happened in one line.  Only the states that really
+    /// stop the surface — a host that needs pairing, a host that cannot be
+    /// reached — put the card over it.
     @MainActor
     private func gated<Content: View>(_ content: Content, host: ClutchHost) -> some View {
-        ZStack {
+        let identity = WorkspaceHostIdentity(host)
+        let isTarget = gateTarget == identity
+        return ZStack {
             content
-                .allowsHitTesting(gateTarget != WorkspaceHostIdentity(host) || gate.isReady)
-                .accessibilityHidden(gateTarget == WorkspaceHostIdentity(host) && !gate.isReady)
-            if gateTarget == WorkspaceHostIdentity(host), !gate.isReady {
+                .allowsHitTesting(!isTarget || !gate.blocksSurface)
+                .accessibilityHidden(isTarget && gate.blocksSurface)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    // The notice rides under the surface rather than over it,
+                    // so nothing on screen is covered and the draft in the
+                    // composer is still there to be sent.
+                    if isTarget, gate.isDegraded {
+                        HostGateDegradedView(
+                            reason: gate.degradedReason ?? "",
+                            onRetry: { Task { await checkGate(host) } }
+                        )
+                    }
+                }
+            if isTarget, let card = gate.card {
                 HostGateView(
                     host: host,
                     store: store,
-                    state: gate,
+                    state: card,
                     onRetry: { Task { await checkGate(host) } },
                     onSwitchHost: { isShowingHosts = true },
                     onPaired: { payload in store.pair(payload) }
@@ -333,9 +362,14 @@ struct RootView: View {
     private func checkGate(_ host: ClutchHost) async {
         let target = WorkspaceHostIdentity(host)
         guard store.activeHost.map(WorkspaceHostIdentity.init) == target else { return }
+        // A probe against this host is already running: it is the answer
+        // for this host, so the tap waits for that one rather than opening
+        // a second connection to a host that just failed to answer.
+        let running = gateProbe.probe(for: host, target: target)
         gateRequest += 1
         let request = gateRequest
-        let state = await HostGate.check(host: host)
+        let state = await running.task.value
+        gateProbe.forget(id: running.id, target: target)
         // A check that was cancelled, or that belongs to a host the owner has
         // since left, must not answer for the host on screen.
         guard !Task.isCancelled, request == gateRequest,

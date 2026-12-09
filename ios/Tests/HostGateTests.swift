@@ -2,6 +2,45 @@ import XCTest
 import UIKit
 @testable import Clutch
 
+/// A transport that fails the way the host it stands for would, so the
+/// gate can be handed a slow host and a refused one without a host on the
+/// far end of it.
+///
+/// The slow host fails with the error URLSession itself reports when a
+/// request runs out of time: the NSURLErrorDomain with the code
+/// NSURLErrorTimedOut.  That is the exact error a real 10-second health
+/// check produces against a sleeping Mac, so the gate is given the same
+/// thing here that it meets in the field.
+final class StubbedHostURLProtocol: URLProtocol {
+    /// The failure each stubbed host hands back.
+    static let failures: [String: Error] = [
+        "slow.example": URLError(.timedOut),
+        "refused.example": URLError(.cannotConnectToHost),
+    ]
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let host = request.url?.host,
+              let failure = Self.failures[host] else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        client?.urlProtocol(self, didFailWithError: failure)
+    }
+
+    override func stopLoading() {}
+}
+
+/// A session whose traffic never leaves the test process.
+func makeStubbedHostSession() -> URLSession {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [StubbedHostURLProtocol.self]
+    return URLSession(configuration: configuration)
+}
+
 /// The gate that decides whether the native app can talk to the active host.
 ///
 /// The web canvas used to draw this state from the web origin's auth wall.
@@ -72,6 +111,99 @@ final class HostGateTests: XCTestCase {
         }
     }
 }
+
+/// The gate that degrades in place.
+///
+/// C4: a 10-second health timeout must not replace the open thread and
+/// destroy its draft.  A timeout therefore reads as its own state, that
+/// state carries no card, and it blocks nothing: the surface stays mounted,
+/// visible, and usable, and the owner is told what happened in a line of
+/// copy instead.
+final class HostGateDegradationTests: XCTestCase {
+    func testATimedOutProbeDegradesInPlaceInsteadOfReplacingTheSurface() async {
+        // The host took too long to answer, which is what a sleeping or busy
+        // Mac looks like from here.
+        let host = ClutchHost(
+            name: "Mac",
+            origin: URL(string: "http://slow.example:3181")!,
+            chatToken: "chat-one"
+        )
+        let state = await HostGate.check(host: host, timeout: 10, session: makeStubbedHostSession())
+        guard case .timedOut(let reason) = state else {
+            return XCTFail("expected a timeout to read as degraded, got \(state)")
+        }
+        XCTAssertTrue(reason.contains("10"))
+        XCTAssertTrue(state.isDegraded)
+        // The surface is what the owner was working in, so a timeout leaves
+        // it alone: no card over it and nothing disabled under it.
+        XCTAssertFalse(state.blocksSurface)
+        XCTAssertNil(state.card)
+    }
+
+    func testARefusedConnectionStillReplacesTheSurface() async {
+        // A host that is not there is a different thing from a host that is
+        // slow, and it still gets the card.
+        let host = ClutchHost(
+            name: "Mac",
+            origin: URL(string: "http://refused.example:3181")!,
+            chatToken: "chat-one"
+        )
+        let state = await HostGate.check(host: host, timeout: 10, session: makeStubbedHostSession())
+        guard case .unreachable = state else {
+            return XCTFail("expected a refused host to read as unreachable, got \(state)")
+        }
+        XCTAssertTrue(state.blocksSurface)
+        XCTAssertNotNil(state.card)
+    }
+
+    func testTheDegradedStateCarriesNoCardAndBlocksNothing() {
+        // The states that stop a surface still stop it, and the one that
+        // only costs time does not.
+        XCTAssertTrue(HostGateState.needsPairing.blocksSurface)
+        XCTAssertTrue(HostGateState.unreachable("no route to host").blocksSurface)
+        XCTAssertFalse(HostGateState.ready.blocksSurface)
+        XCTAssertFalse(HostGateState.timedOut("no answer").blocksSurface)
+        XCTAssertNil(HostGateState.timedOut("no answer").card)
+        XCTAssertNil(HostGateState.ready.card)
+        XCTAssertEqual(HostGateState.needsPairing.card, .needsPairing)
+        XCTAssertEqual(HostGateState.unreachable("no route to host").card, .unreachable("no route to host"))
+    }
+
+    func testTheDegradedStateSaysWhyAndWhatKeptWorking() {
+        // The notice names what happened and says the thread is still there,
+        // so the owner is not left guessing whether the draft survived.
+        let reason = HostGateState.timedOut("The host did not answer within 10 seconds.").degradedReason
+        XCTAssertEqual(reason, "The host did not answer within 10 seconds.")
+        XCTAssertNil(HostGateState.ready.degradedReason)
+        XCTAssertNil(HostGateState.unreachable("no route to host").degradedReason)
+    }
+
+    func testTheTimeoutReasonAgreesWithTheNumberItPrints() {
+        // The unit follows the number that is printed, so a fractional
+        // timeout reads "0.5 seconds" and never "0.5 second".
+        XCTAssertEqual(
+            HostGate.classify(error: URLError(.timedOut), timeout: 0.5)?.degradedReason,
+            "The host did not answer within 0.5 seconds."
+        )
+        XCTAssertEqual(
+            HostGate.classify(error: URLError(.timedOut), timeout: 1)?.degradedReason,
+            "The host did not answer within 1 second."
+        )
+        XCTAssertEqual(
+            HostGate.classify(error: URLError(.timedOut), timeout: 10)?.degradedReason,
+            "The host did not answer within 10 seconds."
+        )
+    }
+
+    func testOnlyATimeoutReadsAsDegraded() {
+        // Every other transport failure is a host that cannot be reached,
+        // and the card is still the right answer for it.
+        XCTAssertNil(HostGate.classify(error: URLError(.cannotConnectToHost), timeout: 10))
+        XCTAssertNil(HostGate.classify(error: URLError(.networkConnectionLost), timeout: 10))
+        XCTAssertNotNil(HostGate.classify(error: URLError(.timedOut), timeout: 10))
+    }
+}
+
 
 /// The host status vocabulary.
 ///
@@ -201,5 +333,99 @@ final class FocusRingTests: XCTestCase {
             }
         }
         return files
+    }
+}
+
+
+/// The probe that is running, so one press means one probe.
+///
+/// C4: the "Try Again" button on the degraded notice started a fresh
+/// 10-second health check on every tap, so repeated taps piled up
+/// concurrent probes against the one host that had just failed to answer.
+/// The probe keeps the one that is running and hands it back, so a second
+/// tap waits for that probe instead of opening another.
+final class HostGateProbeTests: XCTestCase {
+    func testASecondTapWaitsForTheProbeThatIsRunning() async {
+        // The counter counts the probes that were really started.
+        let counter = ProbeCounter()
+        let probe = HostGateProbe { _ in
+            counter.bump()
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            return .timedOut("The host did not answer within 10 seconds.")
+        }
+        let host = ClutchHost(
+            name: "Mac",
+            origin: URL(string: "http://slow.example:3181")!,
+            chatToken: "chat-one"
+        )
+        let target = WorkspaceHostIdentity(host)
+        let first = probe.probe(for: host, target: target)
+        let second = probe.probe(for: host, target: target)
+        XCTAssertEqual(first.id, second.id, "a second tap started a second probe")
+        _ = await first.task.value
+        XCTAssertEqual(counter.count, 1, "the host was probed more than once")
+    }
+
+    func testAnotherHostGetsItsOwnProbe() async {
+        let counter = ProbeCounter()
+        let probe = HostGateProbe { _ in
+            counter.bump()
+            return .ready
+        }
+        let mac = ClutchHost(
+            name: "Mac",
+            origin: URL(string: "http://mac.example:3181")!,
+            chatToken: "chat-one"
+        )
+        let other = ClutchHost(
+            name: "Other",
+            origin: URL(string: "http://other.example:3181")!,
+            chatToken: "chat-two"
+        )
+        let first = probe.probe(for: mac, target: WorkspaceHostIdentity(mac))
+        let second = probe.probe(for: other, target: WorkspaceHostIdentity(other))
+        XCTAssertNotEqual(first.id, second.id, "another host reused the running probe")
+        _ = await first.task.value
+        _ = await second.task.value
+        XCTAssertEqual(counter.count, 2)
+    }
+
+    func testATapAfterTheProbeAnsweredStartsAFreshOne() async {
+        let counter = ProbeCounter()
+        let probe = HostGateProbe { _ in
+            counter.bump()
+            return .ready
+        }
+        let host = ClutchHost(
+            name: "Mac",
+            origin: URL(string: "http://slow.example:3181")!,
+            chatToken: "chat-one"
+        )
+        let target = WorkspaceHostIdentity(host)
+        let first = probe.probe(for: host, target: target)
+        _ = await first.task.value
+        probe.forget(id: first.id, target: target)
+        let second = probe.probe(for: host, target: target)
+        XCTAssertNotEqual(first.id, second.id, "a tap after the probe answered reused the old one")
+        _ = await second.task.value
+        XCTAssertEqual(counter.count, 2)
+    }
+}
+
+/// Counts the probes a test really started.
+final class ProbeCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func bump() {
+        lock.lock()
+        value += 1
+        lock.unlock()
+    }
+
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
     }
 }
