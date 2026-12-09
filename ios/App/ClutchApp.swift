@@ -47,12 +47,18 @@ struct ClutchApp: App {
                 #endif
         }
         #if os(macOS)
+        // The window opens at the size the rail, the transcript and the
+        // inspector fit into.  macOS puts back the frame of a window it has
+        // seen before, so this is only the size of a first run.
+        .defaultSize(width: MacWindowPreferences.defaultSize.width, height: MacWindowPreferences.defaultSize.height)
+        #endif
+        #if os(macOS)
         WindowGroup("Thread", for: MacThreadWindowRequest.self) { $request in
             MacThreadWindow(request: $request)
                 .preferredColorScheme(colorScheme)
                 .environment(commands)
         }
-        .defaultSize(width: 1040, height: 760)
+        .defaultSize(width: MacWindowPreferences.defaultSize.width, height: MacWindowPreferences.defaultSize.height)
         .commands { macCommands }
         Settings {
             MacSettingsView()

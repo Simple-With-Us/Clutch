@@ -7,7 +7,16 @@ struct RootView: View {
     #else
     @State private var store = HostStore.shared
     #endif
-    @State private var selectedTab: Int = 0
+    #if os(macOS)
+    /// The tab the window opens on.
+    ///
+    /// The window comes back on the tab it was left on.  The choice is kept
+    /// on the Mac alone:  a phone's tabs are not the Mac's tabs, so a tab
+    /// chosen on one would be clamped away on the other.
+    @State private var selectedTab: Int = MacWindowPreferences.selectedTab()
+    #else
+    @State private var selectedTab: Int = HostTabs.workspace
+    #endif
     /// How the active host stands with this device.
     ///
     /// The native apps ask the sidecar, not the web origin, so this is the
@@ -254,6 +263,10 @@ struct RootView: View {
         .tint(.accentColor)
         #if os(macOS)
         .frame(minWidth: 760, minHeight: 560)
+        .onChange(of: selectedTab) { _, tab in
+            // The window comes back on the tab it was left on.
+            MacWindowPreferences.saveSelectedTab(tab)
+        }
         .toolbar {
             // The workspace supplies its own Projects button and uses its
             // sheet to open threads in independent Mac windows.
