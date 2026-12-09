@@ -238,6 +238,12 @@ enum HomeSelection: Hashable {
     /// a Muse approval opens Muse while the sidebar stays on MiniMax Code.
     /// A row tapped in the list names none and follows the sidebar's engine.
     case thread(String, engine: String?)
+    /// The thread that is still running, named by the chat it runs in.
+    ///
+    /// A new thread has no engine session id until its first turn ends, so
+    /// the running thread is named by the chat the sidecar gave it, and the
+    /// thread view takes over as soon as the id arrives.
+    case live(String, engine: String?)
     /// The conversation without a project.
     case quickChat
     /// The approvals waiting on this host.
@@ -266,6 +272,8 @@ extension HomeSelection {
             return ""
         case .thread(let id, let engine):
             return "\(hostId.uuidString)\(sceneSeparator)thread\(sceneSeparator)\(engine ?? "")\(sceneSeparator)\(id)"
+        case .live(let id, let engine):
+            return "\(hostId.uuidString)\(sceneSeparator)live\(sceneSeparator)\(engine ?? "")\(sceneSeparator)\(id)"
         case .quickChat:
             return "\(hostId.uuidString)\(sceneSeparator)quickChat"
         case .approvals:
@@ -300,6 +308,9 @@ extension HomeSelection {
         case "thread":
             guard let (engine, id) = split(payload) else { return .none }
             return .thread(id, engine: engine.isEmpty ? nil : engine)
+        case "live":
+            guard let (engine, id) = split(payload) else { return .none }
+            return .live(id, engine: engine.isEmpty ? nil : engine)
         case "quickChat":
             return .quickChat
         case "approvals":
@@ -400,6 +411,14 @@ public struct SessionsView: View {
     @State private var approvalsLinkRouter = ApprovalsLinkRouter.shared
     @State private var isStartingThread = false
     @State private var newThreadFolder: String = ""
+    /// The new thread that has not started yet.
+    ///
+    /// The model belongs to this surface and not to the sheet:  the sheet
+    /// goes away as soon as the thread exists, and the turn keeps running
+    /// after it.
+    @State private var startingModel: NewThreadModel?
+    /// The threads that are running, by the chat they run in.
+    @State private var liveThreads: [String: NewThreadModel] = [:]
     @State private var isShowingFiles = false
     @State private var isShowingHosts = false
     @State private var searchText = ""
@@ -573,6 +592,9 @@ public struct SessionsView: View {
                 Button {
                     newThreadFolder = ""
                     selection = .none
+                    // The model is the surface's, so the turn it starts
+                    // outlives the sheet it was started in.
+                    startingModel = NewThreadModel(host: host, engine: engine)
                     isStartingThread = true
                 } label: {
                     Image(systemName: "square.and.pencil")
@@ -589,13 +611,33 @@ public struct SessionsView: View {
             }
         }
         .sheet(isPresented: $isStartingThread) {
-            NewThreadSheet(host: host, engine: engine, initialFolder: newThreadFolder, seedFolders: model.sessions.compactMap(\.cwd)) { created in
-                isStartingThread = false
-                Task {
-                    await model.refresh()
-                    selection = .thread(created.sessionId, engine: engine)
+            NewThreadSheet(
+                host: host,
+                engine: engine,
+                initialFolder: newThreadFolder,
+                seedFolders: model.sessions.compactMap(\.cwd),
+                model: startingModel,
+                onCreated: { created in
+                    isStartingThread = false
+                    Task {
+                        await model.refresh()
+                        selection = .thread(created.sessionId, engine: engine)
+                        self.forgetLiveThread(created.sessionId)
+                    }
+                },
+                onStarted: { chatId in
+                    // The sidecar has the thread, so the sheet goes and the
+                    // thread takes the screen while the first turn runs.
+                    if let starting = startingModel {
+                        var threads = liveThreads
+                        threads[chatId] = starting
+                        liveThreads = threads
+                    }
+                    startingModel = nil
+                    isStartingThread = false
+                    selection = .live(chatId, engine: engine)
                 }
-            }
+            )
         }
         .sheet(isPresented: $isShowingFiles) {
             FilesView(host: host, root: filesRoot)
@@ -701,7 +743,9 @@ public struct SessionsView: View {
                             Spacer(minLength: 0)
                         }
                         .frame(minHeight: 44)
-                        .tag(HomeSelection.thread(run.sessionId, engine: run.engine))
+                        .tag(liveThreads[run.sessionId] != nil
+                             ? HomeSelection.live(run.sessionId, engine: run.engine)
+                             : HomeSelection.thread(run.sessionId, engine: run.engine))
                         .accessibilityLabel("Running: \(run.title)")
                     }
                 }
@@ -730,6 +774,7 @@ public struct SessionsView: View {
                     Button {
                         newThreadFolder = folder.path
                         selection = .none
+                        startingModel = NewThreadModel(host: host, engine: engine)
                         isStartingThread = true
                     } label: {
                         Label(
@@ -885,6 +930,16 @@ public struct SessionsView: View {
             sessionId: id
         )
         seenDates = UnreadThreadStore.seenDates(forHost: host.id)
+    }
+
+    /// Drops the running copy of a thread that now has an engine session id.
+    ///
+    /// The engine's session id is what names a thread once it exists, so the
+    /// running copy goes when the real thread takes its place.
+    private func forgetLiveThread(_ sessionId: String) {
+        var threads = liveThreads
+        threads = threads.filter { $0.value.remoteSessionId != sessionId }
+        liveThreads = threads
     }
 
     /// One thread row with its context menu, shared by the pinned and folder
@@ -1312,6 +1367,23 @@ public struct SessionsView: View {
     @ViewBuilder
     private var detail: some View {
         switch selection {
+        case .live(let id, let selectionEngine):
+            // The thread is running:  its engine session id does not exist
+            // yet, so the running thread stands in for the thread view
+            // until the turn ends and the id arrives.
+            let threadEngine = selectionEngine ?? engine
+            if let live = liveThreads[id] {
+                LiveThreadView(host: host, engine: threadEngine, model: live)
+                    .id("live|\(threadEngine)|\(id)")
+            } else {
+                // The turn is over and the thread has moved on, so the
+                // scene still names a chat that is not running any more.
+                ContentUnavailableView(
+                    "This Thread Is Not Running",
+                    systemImage: "text.bubble",
+                    description: Text("Pick a thread from the list, or start one.")
+                )
+            }
         case .thread(let id, let selectionEngine):
             // Each thread gets its own view, so switching threads starts the
             // new one clean: the transcript, the plan and the pending
@@ -1332,9 +1404,16 @@ public struct SessionsView: View {
             let listed = threadEngine == engine
                 ? model.sessions.first { $0.sessionId == id }
                 : nil
-            let session = listed ?? AcpSessionInfo(sessionId: id)
-            SessionThreadView(host: host, session: session, engine: threadEngine)
-                .id("\(threadEngine)|\(id)")
+            if let live = liveThreads[id] {
+                // A thread that is still running is named by its chat, so
+                // the running thread answers before the thread view does.
+                LiveThreadView(host: host, engine: threadEngine, model: live)
+                    .id("live|\(threadEngine)|\(id)")
+            } else {
+                let session = listed ?? AcpSessionInfo(sessionId: id)
+                SessionThreadView(host: host, session: session, engine: threadEngine)
+                    .id("\(threadEngine)|\(id)")
+            }
         case .quickChat:
             #if os(iOS)
             ChatView(activeHost: host, store: HostStore.shared)
@@ -1427,16 +1506,28 @@ struct NewThreadSheet: View {
         initialFolder: String = "",
         initialDraft: String = "",
         seedFolders: [String] = [],
-        onCreated: @escaping (AcpSessionInfo) -> Void
+        model: NewThreadModel? = nil,
+        onCreated: @escaping (AcpSessionInfo) -> Void,
+        onStarted: ((String) -> Void)? = nil
     ) {
         self.host = host
         self.engine = engine
         self.initialFolder = initialFolder
         self.seedFolders = seedFolders
-        let model = NewThreadModel(host: host, engine: engine)
-        model.draft = initialDraft
-        model.onCreated = onCreated
-        _model = State(initialValue: model)
+        // The caller may hand in the model it already owns, so the turn
+        // keeps running when the sheet goes away.  A model this sheet
+        // builds is its own, and only that one starts with a draft.
+        let threadModel: NewThreadModel
+        if let model {
+            threadModel = model
+        } else {
+            let fresh = NewThreadModel(host: host, engine: engine)
+            fresh.draft = initialDraft
+            threadModel = fresh
+        }
+        threadModel.onCreated = onCreated
+        threadModel.onStarted = onStarted
+        _model = State(initialValue: threadModel)
     }
 
     var body: some View {
@@ -1636,8 +1727,9 @@ struct NewThreadSheet: View {
             .onDisappear {
                 // A sheet that goes away mid-turn leaves the engine running
                 // with nobody on screen to stop it, so the turn is stopped
-                // with the sheet.
-                model.stop()
+                // with the sheet — unless the thread took the turn with it,
+                // which is what the optimistic dismissal does.
+                if !model.handedOff { model.stop() }
             }
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -2126,11 +2218,17 @@ struct ClutchThreadHandoffSheet: View {
                 if destinationID == nil { destinationID = sourceHost.id }
             }
             .sheet(item: $draft) { selected in
-                NewThreadSheet(host: selected.host, engine: selected.engine, initialFolder: selected.folder, initialDraft: selected.text) { session in
-                    draft = nil
-                    dismiss()
-                    onCreated(selected.host, selected.engine, session)
-                }
+                NewThreadSheet(
+                    host: selected.host,
+                    engine: selected.engine,
+                    initialFolder: selected.folder,
+                    initialDraft: selected.text,
+                    onCreated: { session in
+                        draft = nil
+                        dismiss()
+                        onCreated(selected.host, selected.engine, session)
+                    }
+                )
             }
         }
         #if os(macOS)
@@ -2212,20 +2310,48 @@ enum ClutchHandoffMode: String, Identifiable {
     var id: String { rawValue }
 }
 
+/// One turn of a thread:  the owner's words and the engine's answer.
+///
+/// The answer arrives a piece at a time, so the turn changes while the
+/// owner watches it.
+struct NewThreadTurn: Identifiable, Equatable {
+    let id: UUID
+    /// The owner's words.
+    let prompt: String
+    /// The engine's answer, as it arrived.
+    var reply: String = ""
+    /// True while the turn is still running.
+    var isRunning: Bool = true
+
+    init(id: UUID = UUID(), prompt: String) {
+        self.id = id
+        self.prompt = prompt
+    }
+}
+
 @MainActor
 @Observable
 final class NewThreadModel {
     private let host: ClutchHost
     /// The engine the new thread runs on.
     private let engine: String
+    /// How a turn is streamed, so a test can drive the events.
+    private let streamTurn: (ChatSessionClient, String) -> AsyncThrowingStream<ChatStreamEvent, Error>
+
+    /// Called when the sidecar has the thread, with the chat it runs in.
+    ///
+    /// The thread exists from that moment on, so the sheet can go and the
+    /// thread can take the screen while the first turn is still running.
+    var onStarted: ((String) -> Void)?
+    /// Called when the engine's own session id is known, which is the
+    /// moment the thread can be opened as a thread.
     var onCreated: ((AcpSessionInfo) -> Void)?
 
     var draft = ""
-    var reply: String?
     var errorText: String?
     var isSending = false
     /// The working folder the first turn runs in; empty means the sidecar's
-    /// `$HOME` default, which the ACP bridge then pins the thread to.
+    /// home-directory default, which the ACP bridge then pins the thread to.
     var workingFolder: String = ""
     /// The model the owner picked for the first turn; nil sends the
     /// sidecar's default, the way an untouched thread keeps its own.
@@ -2260,10 +2386,49 @@ final class NewThreadModel {
     var pendingPermission: AcpPermissionRequest? { pendingPermissions.first }
     /// The engine's execution plan, as it last reported it.
     var plan: [AcpPlanEntry] = []
+    /// The turn that is running now.
+    var runningTurn: NewThreadTurn?
+    /// The turns that are done, oldest first.
+    var finishedTurns: [NewThreadTurn] = []
+    /// The engine's own session id, once the sidecar reports it.
+    ///
+    /// It only exists once a turn ends:  the sidecar names the chat a turn
+    /// runs in from the start and the engine's session id at the end.
+    private(set) var remoteSessionId: String?
+    /// True once the thread was handed to the thread surface.
+    ///
+    /// A handed-off turn belongs to the thread, so the sheet's teardown
+    /// leaves it running instead of stopping it with the sheet.
+    var handedOff = false
+    /// The message the owner typed while a turn was running.
+    ///
+    /// The engine takes one turn at a time, so the message waits here and
+    /// goes out on the same chat as soon as the running turn ends.
+    var queuedPrompt: String?
+    /// True once the owner stopped the running turn.
+    var wasStopped = false
 
-    init(host: ClutchHost, engine: String = "mcode") {
+    /// Every turn of the thread, oldest first.
+    var turns: [NewThreadTurn] {
+        finishedTurns + (runningTurn.map { [$0] } ?? [])
+    }
+
+    /// The answer of the turn on screen, if it has said anything yet.
+    var reply: String? {
+        let text = runningTurn?.reply ?? finishedTurns.last?.reply ?? ""
+        return text.isEmpty ? nil : text
+    }
+
+    init(
+        host: ClutchHost,
+        engine: String = "mcode",
+        streamTurn: @escaping (ChatSessionClient, String) -> AsyncThrowingStream<ChatStreamEvent, Error> = {
+            $0.stream(prompt: $1)
+        }
+    ) {
         self.host = host
         self.engine = engine
+        self.streamTurn = streamTurn
     }
 
     /// Answer the permission request the engine is waiting on.
@@ -2301,47 +2466,113 @@ final class NewThreadModel {
         }
     }
 
+    /// Sends the first turn, which is the one that creates the thread.
     func send(preset: RolePresetResolution? = nil) {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, !isSending, preset?.canSend != false else { return }
-        draft = ""
         errorText = nil
-        reply = nil
+        wasStopped = false
         chatId = nil
         isSending = true
-        let id = UUID()
-        sendID = id
+        sendID = UUID()
+        // The words are in the turn now, so the composer is free;  a turn
+        // that never starts gives them back.
+        draft = ""
+        let images = attachments
+        attachments = []
+        runTurn(
+            prompt: prompt,
+            chat: nil,
+            model: (preset.map(\.modelId) ?? modelId) ?? "",
+            effort: preset.map(\.effort) ?? effort,
+            cwd: workingFolder.isEmpty ? nil : workingFolder,
+            images: images
+        )
+    }
 
+    /// Runs the next turn of this thread, on the chat the first one created.
+    ///
+    /// The chat id is what keeps the engine on the same thread:  a new chat
+    /// would start a new conversation.
+    func continueTurn(prompt: String) {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !isSending, let chatId else { return }
+        errorText = nil
+        wasStopped = false
+        isSending = true
+        sendID = UUID()
+        runTurn(
+            prompt: text,
+            chat: chatId,
+            model: modelId ?? "",
+            effort: effort,
+            cwd: workingFolder.isEmpty ? nil : workingFolder,
+            images: []
+        )
+    }
+
+    /// Holds a message the owner typed while a turn was running.
+    ///
+    /// The engine takes one turn at a time, so the message waits here and
+    /// goes out on the same chat as soon as the running turn ends.
+    func queue(_ prompt: String) {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        queuedPrompt = text
+    }
+
+    /// Runs one turn of this thread.
+    ///
+    /// The first turn creates the thread, so it goes out without a chat id;
+    /// a later turn rides the chat the first one created, which is what
+    /// keeps the engine on the same thread.
+    private func runTurn(
+        prompt: String,
+        chat: String?,
+        model: String,
+        effort: String?,
+        cwd: String?,
+        images: [ChatAttachment]
+    ) {
         let client = ChatSessionClient(
             host: host,
-            model: (preset.map(\.modelId) ?? modelId) ?? "",
-            sessionId: nil,
+            model: model,
+            sessionId: chat,
             relayReceiverUid: "",
             engine: engine,
-            // The chosen folder rides on the first turn: without it the
-            // sidecar defaults to $HOME and the thread is stuck there.
-            cwd: workingFolder.isEmpty ? nil : workingFolder,
-            effort: preset.map(\.effort) ?? effort,
+            // The chosen folder rides on the turn: without it the sidecar
+            // defaults to the home directory and the thread is stuck there.
+            cwd: cwd,
+            effort: effort,
             museOptions: engine == "muse" ? MuseLaunchPreferences.options(for: host) : nil,
             contextPolicy: engine == "muse" ? MuseContextPreferences.policy(for: host) : nil,
-            images: attachments
+            images: images
         )
-        attachments = []
+        let id = sendID
+        let turn = NewThreadTurn(prompt: prompt)
+        let turnID = turn.id
+        runningTurn = turn
         sendTask = Task {
-            var text = ""
-            var remoteSessionId: String?
+            var remote: String?
             var metrics: AcpTurnMetrics?
+            var didStart = false
             do {
-                for try await event in client.stream(prompt: prompt) {
+                for try await event in self.streamTurn(client, prompt) {
                     guard !Task.isCancelled, sendID == id else { return }
                     switch event {
                     case .capabilities:
                         break
-                    case .started(let id, _):
-                        chatId = id
+                    case .started(let startedId, _):
+                        didStart = true
+                        self.chatId = startedId
+                        // The thread exists now, so the sheet can go and the
+                        // thread takes the screen.  The turn belongs to the
+                        // thread from here on, and the sheet's teardown must
+                        // leave it running.
+                        self.handedOff = self.onStarted != nil
+                        self.onStarted?(startedId)
                     case .message(let chunk):
-                        text += chunk
-                        reply = text
+                        self.appendReply(chunk)
                     case .thought, .tool:
                         break
                     case .permission(let request):
@@ -2368,10 +2599,10 @@ final class NewThreadModel {
                         plan = entries
                     case .turnMetrics(let report):
                         metrics = report
-                    case .done(let stop, _, let remote):
+                    case .done(let stop, _, let remoteSession):
                         let completed = stop == "endTurn" || stop == "end_turn"
                         if !completed { metrics = nil }
-                        if let remote { remoteSessionId = remote }
+                        if let remoteSession { remote = remoteSession }
                         if stop != "cancelled" {
                             TurnNotifier.turnFinished(
                                 threadTitle: "New Thread", failed: !completed,
@@ -2402,31 +2633,73 @@ final class NewThreadModel {
             guard !Task.isCancelled, sendID == id else { return }
             sendTask = nil
             isSending = false
+            self.finishRunningTurn()
+            if let remote { self.remoteSessionId = remote }
+            guard didStart else {
+                // The host refused the thread, so the owner's words go back
+                // to the composer:  a refused turn must not eat the message
+                // it refused.
+                draft = prompt
+                finishedTurns.removeAll { $0.id == turnID }
+                return
+            }
+            if let remoteSessionId, let metrics {
+                // The turn is a finished turn this device watched, so it
+                // belongs in the usage ledger too.
+                TurnUsageLedger.record(TurnUsageRecord(
+                    hostKey: host.id.uuidString,
+                    engine: engine,
+                    sessionId: remoteSessionId,
+                    promptId: turnID.uuidString,
+                    recordedAt: Date(),
+                    metrics: metrics
+                ))
+            }
+            // A message the owner typed while the turn ran goes out now, on
+            // the same chat, so the thread keeps going instead of waiting
+            // for the thread view to open.
+            if let queued = queuedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines), !queued.isEmpty {
+                queuedPrompt = nil
+                self.continueTurn(prompt: queued)
+                return
+            }
             // Only adopt once the engine has actually minted an id, otherwise
             // the sidebar would select a row that does not exist.
             if let remoteSessionId {
-                if let metrics {
-                    // The first turn is a finished turn this device
-                    // watched, so it belongs in the usage ledger too.
-                    TurnUsageLedger.record(TurnUsageRecord(
-                        hostKey: host.id.uuidString,
-                        engine: engine,
-                        sessionId: remoteSessionId,
-                        promptId: id.uuidString,
-                        recordedAt: Date(),
-                        metrics: metrics
-                    ))
-                }
-                onCreated?(AcpSessionInfo(
+                self.onCreated?(AcpSessionInfo(
                     sessionId: remoteSessionId,
                     cwd: workingFolder.isEmpty ? nil : workingFolder,
                     initialTurnMetrics: metrics
                 ))
+            } else if errorText == nil, !wasStopped {
+                // The turn started but the engine never minted a session id,
+                // so this thread can never be opened as a persisted engine
+                // session.  The words are still on screen in the live
+                // transcript, and the owner is told why, so the prompt is
+                // never silently lost.  A turn the engine named a reason for
+                // keeps that reason, and a turn the owner stopped is not a
+                // failure at all.
+                errorText = "The turn ended without a session ID.\u{00A0} Your prompt is still here; send another message to carry it into the thread."
             }
         }
     }
 
-    /// Cancels the first turn: the sidecar is told first, then the local
+    /// Adds a piece of the answer to the running turn.
+    private func appendReply(_ chunk: String) {
+        guard var turn = runningTurn else { return }
+        turn.reply += chunk
+        runningTurn = turn
+    }
+
+    /// Files the running turn away, so the thread reads as one
+    /// conversation from the first word.
+    private func finishRunningTurn() {
+        guard let turn = runningTurn else { return }
+        finishedTurns.append(turn)
+        runningTurn = nil
+    }
+
+    /// Cancels the running turn: the sidecar is told first, then the local
     /// stream is dropped, so a sheet that is dismissed mid-turn stops the
     /// engine instead of abandoning it.
     func stop() {
@@ -2435,10 +2708,150 @@ final class NewThreadModel {
             let host = self.host
             Task { await ChatSessionClient.cancel(host: host, sessionId: chatId) }
         }
+        wasStopped = true
         sendID = UUID()
         sendTask?.cancel()
         sendTask = nil
         pendingPermissions.clearAll()
         isSending = false
+        queuedPrompt = nil
+        // The turn is over, so it is filed away with the answer it got.
+        finishRunningTurn()
+    }
+}
+
+/// The thread a new turn is running in.
+///
+/// The engine's own session id only exists once a turn ends, so this
+/// surface stands in for the thread view until then:  the answer arrives
+/// here, the engine's questions are answered here, and a message typed
+/// while the turn runs goes out as soon as it ends.
+struct LiveThreadView: View {
+    let host: ClutchHost
+    /// The engine the thread runs on.
+    let engine: String
+    /// The thread's model, held by the caller so the turn outlives this
+    /// view.
+    let model: NewThreadModel
+
+    @State private var draft = ""
+    @State private var showMuseSignIn = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            transcript
+            composer
+        }
+        .navigationTitle("New Thread")
+        .sheet(isPresented: $showMuseSignIn) {
+            EngineSignInView(host: host) { model.errorText = nil }
+        }
+    }
+
+    /// The conversation so far, with the answer as it arrives.
+    private var transcript: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if !model.plan.isEmpty {
+                    PlanPanel(entries: model.plan)
+                }
+                ForEach(model.turns) { turn in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(turn.prompt)
+                            .font(.callout.weight(.semibold))
+                        if !turn.reply.isEmpty {
+                            Text(turn.reply)
+                                .font(.callout)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let request = model.pendingPermission {
+                    // The engine is blocked on this request until the answer
+                    // goes back, so the card is answered here.
+                    PermissionCard(
+                        request: request,
+                        queuedCount: max(model.pendingPermissions.count - 1, 0),
+                        canAnswer: model.canAnswerPermissions,
+                        answerFailures: model.permissionAnswerFailures,
+                        staleAnswers: model.permissionStaleAnswers
+                    ) { answer in
+                        model.answerPermission(answer)
+                    }
+                }
+                if let error = model.errorText {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(ClutchColor.danger)
+                    if engine == "muse", EngineAuthenticationAttempt.isRequired(error) {
+                        Button("Sign In To Muse") { showMuseSignIn = true }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+                if model.wasStopped {
+                    Text("The turn was stopped.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    /// The composer, which belongs to the thread from the moment it opens.
+    private var composer: some View {
+        VStack(spacing: 8) {
+            if let queued = model.queuedPrompt {
+                Text("Queued: \(queued)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField("Message", text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...6)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(Color.clutchSecondaryBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: ClutchRadius.composer))
+                Button {
+                    send()
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title2)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("Send Message")
+                if model.isSending {
+                    Button {
+                        model.stop()
+                    } label: {
+                        Image(systemName: "stop.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(ClutchColor.danger)
+                    }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("Stop")
+                }
+            }
+        }
+        .padding(16)
+    }
+
+    /// Sends the message, or holds it until the running turn ends.
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        draft = ""
+        if model.isSending {
+            // The engine takes one turn at a time, so the message waits for
+            // the running turn and goes out on the same chat.
+            model.queue(text)
+        } else {
+            model.continueTurn(prompt: text)
+        }
     }
 }
