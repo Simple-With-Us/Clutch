@@ -9,13 +9,164 @@ import WebKit
 /// the device backup, so the tokens live in the keychain (`KeychainStore`)
 /// and only the host records sit in the preferences.
 ///
-/// The launch token is kept for the life of the pairing, not dropped: the dsh
+/// The launch token is kept for the life of the pairing, not dropped:  the dsh
 /// host client exchanges it for a signed cookie on every connect, and that
 /// cookie does not survive an app restart.
+///
+/// The hosts live in one catalog (`HostCatalog`) that every store reads, so a
+/// pairing made in one window shows up in all of them.  The host a window
+/// shows is the window's own choice:  the app keeps one active host, and a
+/// thread window keeps its own so that a switch there stays in that window.
 @MainActor
 @Observable
 public final class HostStore {
     public static let shared = HostStore()
+
+    /// The hosts, in the order they were paired.
+    ///
+    /// The list belongs to the catalog, so every window reads the same hosts
+    /// and sees a change made in one of them as soon as it is made.
+    public var hosts: [ClutchHost] { catalog.hosts }
+
+    /// The host this window shows.
+    ///
+    /// The app keeps one active host in the preferences;  a thread window
+    /// keeps its own, so that a switch there stays in that window.
+    public private(set) var activeHostID: UUID?
+
+    /// The one list of hosts every window shares.
+    @ObservationIgnored private let catalog: HostCatalog
+    /// The preferences the app keeps its hosts in.
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var statusRequest = 0
+    /// Whether this store writes the active host to the preferences.
+    ///
+    /// The preferences hold one active host for the whole app.  A thread window
+    /// builds a store of its own so that picking a host there stays in that window;
+    /// if that store also wrote the active host, it would overwrite the choice the
+    /// main window made (and the host a new window starts on).
+    @ObservationIgnored private let persistsActiveHost: Bool
+
+    /// Creates a host store over the preferences it was given.
+    ///
+    /// A store that was not given preferences takes the same ones the shared
+    /// store takes, so a view that builds its own store honours the suite a
+    /// UI test asked for.  A store that was built over the owner's own
+    /// defaults while a test asked for an isolated suite would reset and
+    /// re-pair the owner's hosts, which is exactly what the suite is there
+    /// to prevent.
+    public init(defaults: UserDefaults? = nil, persistsActiveHost: Bool = true) {
+        let resolved = defaults ?? Self.resolveDefaults()
+        self.defaults = resolved
+        self.persistsActiveHost = persistsActiveHost
+        #if DEBUG
+        // A UI test starts from first run.  The reset happens here rather
+        // than in the app's initializer, so it always runs before the
+        // hosts are loaded and no stale host can survive it.
+        Self.resetForFirstRun(defaults: resolved)
+        #endif
+        let catalog = HostCatalog.forPreferences(resolved)
+        self.catalog = catalog
+        if let adopted = catalog.takeAdoptedHost() {
+            // The load paired a host:  a first run on the Mac adopts the
+            // sidecar that runs on this machine, and a UI test pairs its
+            // stub.  The window starts on it, and the app remembers it.
+            activeHostID = adopted.id
+            persistActiveHost()
+        } else if let persisted = Self.persistedActiveHost(in: resolved, hosts: catalog.hosts) {
+            activeHostID = persisted
+        } else {
+            activeHostID = catalog.hosts.first?.id
+        }
+    }
+
+    public var activeHost: ClutchHost? {
+        guard let id = activeHostID else { return hosts.first }
+        return hosts.first(where: { $0.id == id }) ?? hosts.first
+    }
+
+    // MARK: - Mutations
+
+    /// Adds a host from a pairing link, or refreshes the token of an already
+    /// paired host on the same origin, and makes it the active host.
+    @discardableResult
+    public func pair(_ payload: PairingPayload) -> ClutchHost {
+        let host = catalog.pair(payload)
+        activeHostID = host.id
+        persistActiveHost()
+        return host
+    }
+
+    public func activate(_ host: ClutchHost) {
+        guard catalog.hosts.contains(where: { $0.id == host.id }) else { return }
+        activeHostID = host.id
+        persistActiveHost()
+    }
+
+    public func rename(_ host: ClutchHost, to name: String) {
+        catalog.rename(host, to: name)
+    }
+
+    /// Forgets a host and signs this device out of it (drops its cookies).
+    public func remove(_ host: ClutchHost) {
+        let wasActive = activeHostID == host.id
+        catalog.remove(host)
+        guard wasActive else { return }
+        activeHostID = catalog.hosts.first?.id
+        persistActiveHost()
+    }
+
+    public func setStatus(_ status: HostStatus, for hostID: UUID) {
+        guard let host = catalog.hosts.first(where: { $0.id == hostID }) else { return }
+        catalog.applyProbeResults([(host, status, Date())])
+    }
+
+    /// Probes every host at once and persists the answers together.
+    ///
+    /// The probes used to run one after another, each re-encoding the whole
+    /// archive (and touching the keychain) on its way through, so a
+    /// many-host setup paid serial network latency plus a save per host on
+    /// every foreground.  Now the wait is the slowest single probe and the
+    /// archive is written once.
+    public func refreshStatuses() async {
+        await refreshStatuses(using: { await HostProbe.probe($0) })
+    }
+
+    func refreshStatuses(using probe: @escaping @Sendable (ClutchHost) async -> HostStatus) async {
+        let current = catalog.hosts
+        guard !current.isEmpty else { return }
+        statusRequest += 1
+        let request = statusRequest
+        let answers = await withTaskGroup(of: (ClutchHost, HostStatus, Date).self) { group in
+            for host in current {
+                group.addTask {
+                    let status = await probe(host)
+                    return (host, status, Date())
+                }
+            }
+            var collected: [(ClutchHost, HostStatus, Date)] = []
+            for await answer in group { collected.append(answer) }
+            return collected
+        }
+        guard !Task.isCancelled, statusRequest == request else { return }
+        catalog.applyProbeResults(answers)
+    }
+
+    /// Writes the host this window shows to the preferences.
+    ///
+    /// A thread window keeps its choice to itself:  the preferences hold one
+    /// active host for the whole app, and a window that switched hosts must
+    /// not take that choice away from the main window.
+    private func persistActiveHost() {
+        guard persistsActiveHost else { return }
+        defaults.set(activeHostID?.uuidString, forKey: Self.activeKey)
+    }
+
+    /// The host the preferences name, when it is still paired.
+    private static func persistedActiveHost(in defaults: UserDefaults, hosts: [ClutchHost]) -> UUID? {
+        guard let raw = defaults.string(forKey: activeKey), let id = UUID(uuidString: raw) else { return nil }
+        return hosts.contains(where: { $0.id == id }) ? id : nil
+    }
 
     /// The preferences the app keeps its hosts in.
     ///
@@ -56,62 +207,128 @@ public final class HostStore {
     /// first run.
     private static var clearedPreferences: Set<String> = []
 
-    /// What a set of preferences is called, for the reset that happens once.
+    /// What a set of preferences is called, for the reset that happens once
+    /// and for the catalog that keeps the hosts.
     ///
     /// The key is the suite's name and not the identity of the object,
     /// because two calls to `UserDefaults(suiteName:)` make two objects
     /// over one suite, and both of them belong to the same first run.
-    private static func resetKey(for defaults: UserDefaults) -> String {
+    static func preferencesKey(for defaults: UserDefaults) -> String {
         if defaults === UserDefaults.standard { return "standard" }
         if let suite = DebugLaunch.defaultsSuite, !suite.isEmpty { return suite }
         return "preferences-\(ObjectIdentifier(defaults).hashValue)"
     }
 
-    public private(set) var hosts: [ClutchHost] = []
-    public private(set) var activeHostID: UUID?
-
-    @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var statusRequest = 0
-    /// Whether this store writes the active host to the preferences.
+    #if DEBUG
+    /// UI tests start from first run.  Must run before `shared` is created.
+    /// Clears the hosts of a set of preferences once, when a run asked for
+    /// a first-run start.
     ///
-    /// The preferences hold one active host for the whole app.  A thread window
-    /// builds a store of its own so that picking a host there stays in that window;
-    /// if that store also wrote the active host, it would overwrite the choice the
-    /// main window made (and the host a new window starts on).
-    @ObservationIgnored private let persistsActiveHost: Bool
-
-    /// Creates a host store over the preferences it was given.
+    /// The reset happens once for each set of preferences:  the Mac app
+    /// builds more than one store, and a second store over the same suite
+    /// would clear the hosts the first one paired, while a store over a
+    /// different suite still has to get its own first run.
     ///
-    /// A store that was not given preferences takes the same ones the shared
-    /// store takes, so a view that builds its own store honours the suite a
-    /// UI test asked for.  A store that was built over the owner's own
-    /// defaults while a test asked for an isolated suite would reset and
-    /// re-pair the owner's hosts, which is exactly what the suite is there
-    /// to prevent.
-    public init(defaults: UserDefaults? = nil, persistsActiveHost: Bool = true) {
-        let resolved = defaults ?? Self.resolveDefaults()
-        self.defaults = resolved
-        self.persistsActiveHost = persistsActiveHost
-        #if DEBUG
-        // A UI test starts from first run.  The reset happens here rather
-        // than in the app's initializer, so it always runs before the
-        // hosts are loaded and no stale host can survive it.
-        Self.resetForFirstRun(defaults: resolved)
-        #endif
-        load()
+    /// It is a function of its own so the behaviour can be tested without
+    /// a launch argument.
+    static func resetForFirstRun(
+        defaults: UserDefaults,
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) {
+        guard arguments.contains("-ClutchResetHosts") else { return }
+        guard clearedPreferences.insert(preferencesKey(for: defaults)).inserted else { return }
+        resetPersistedHosts(defaults: defaults)
     }
 
-    public var activeHost: ClutchHost? {
-        guard let id = activeHostID else { return hosts.first }
-        return hosts.first(where: { $0.id == id }) ?? hosts.first
+    static func resetPersistedHosts(defaults: UserDefaults = .standard) {
+        if let data = defaults.data(forKey: storageKey),
+           let decoded = try? JSONDecoder().decode([ClutchHost].self, from: data) {
+            for host in decoded {
+                KeychainStore.delete(chatAccount(for: host.id))
+                KeychainStore.delete(launchAccount(for: host.id))
+            }
+        }
+        defaults.removeObject(forKey: storageKey)
+        defaults.removeObject(forKey: activeKey)
+        // The list in memory goes with the preferences it was kept in, so
+        // the next store reads the empty preferences instead of the hosts
+        // the reset just cleared.
+        HostCatalog.forget(defaults)
+    }
+    #endif
+
+    /// The keychain account a host's chat token sits under.
+    static func chatAccount(for id: UUID) -> String { "host.\(id.uuidString).chat" }
+
+    /// The keychain account a host's launch token sits under.
+    static func launchAccount(for id: UUID) -> String { "host.\(id.uuidString).launch" }
+}
+
+/// The one list of hosts every window shares.
+///
+/// The catalog is the only writer of the preferences:  the hosts live here,
+/// and every store reads them from here, so a pairing made in one window
+/// shows up in all of them without anybody reloading anything.
+///
+/// A store built over the same preferences reads the same catalog.  A store
+/// built over another set of preferences (a test's own suite) keeps its own.
+@MainActor
+@Observable
+final class HostCatalog {
+    /// The hosts, in the order they were paired.
+    private(set) var hosts: [ClutchHost] = []
+
+    /// The preferences the list is kept in.
+    @ObservationIgnored private let defaults: UserDefaults
+
+    /// The host the load paired, when it paired one.
+    ///
+    /// A first run on the Mac adopts the sidecar that runs on this machine,
+    /// and a UI test pairs the app with its stub.  The window that opened
+    /// the catalog takes it;  the windows that open later start on the host
+    /// the preferences name.
+    private var adoptedHost: ClutchHost?
+
+    /// The catalogs that are alive, keyed by the preferences they keep.
+    private static var catalogs: [String: HostCatalog] = [:]
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    /// The catalog for a set of preferences.
+    static func forPreferences(_ defaults: UserDefaults) -> HostCatalog {
+        let key = HostStore.preferencesKey(for: defaults)
+        if let existing = catalogs[key] { return existing }
+        let catalog = HostCatalog(defaults: defaults)
+        catalogs[key] = catalog
+        catalog.load()
+        return catalog
+    }
+
+    /// Drops the catalog of a set of preferences.
+    ///
+    /// The first-run reset clears the preferences, so the list in memory has
+    /// to go with them.
+    static func forget(_ defaults: UserDefaults) {
+        catalogs.removeValue(forKey: HostStore.preferencesKey(for: defaults))
+    }
+
+    /// The host the load paired, once.
+    ///
+    /// The window that opened the catalog takes it;  the windows that open
+    /// later start on the host the preferences name.
+    func takeAdoptedHost() -> ClutchHost? {
+        defer { adoptedHost = nil }
+        return adoptedHost
     }
 
     // MARK: - Mutations
 
     /// Adds a host from a pairing link, or refreshes the token of an already
-    /// paired host on the same origin, and makes it the active host.
+    /// paired host on the same origin.
     @discardableResult
-    public func pair(_ payload: PairingPayload) -> ClutchHost {
+    func pair(_ payload: PairingPayload) -> ClutchHost {
         if let index = hosts.firstIndex(where: { $0.isSameOrigin(payload.origin) }) {
             let previous = hosts[index]
             if let launchToken = payload.launchToken { hosts[index].pendingLaunchToken = launchToken }
@@ -126,24 +343,16 @@ public final class HostStore {
             if !Self.matchesReachabilityTarget(hosts[index], previous) {
                 hosts[index].lastConfirmedOnlineAt = nil
             }
-            activeHostID = hosts[index].id
             save(resettingCheckFor: resetsCheck ? hosts[index].id : nil)
             return hosts[index]
         }
         let host = ClutchHost(pairing: payload)
         hosts.append(host)
-        activeHostID = host.id
         save()
         return host
     }
 
-    public func activate(_ host: ClutchHost) {
-        guard hosts.contains(where: { $0.id == host.id }) else { return }
-        activeHostID = host.id
-        save()
-    }
-
-    public func rename(_ host: ClutchHost, to name: String) {
+    func rename(_ host: ClutchHost, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let index = hosts.firstIndex(where: { $0.id == host.id }) else { return }
         hosts[index].name = trimmed
@@ -151,56 +360,21 @@ public final class HostStore {
     }
 
     /// Forgets a host and signs this device out of it (drops its cookies).
-    public func remove(_ host: ClutchHost) {
+    func remove(_ host: ClutchHost) {
         hosts.removeAll(where: { $0.id == host.id })
-        if activeHostID == host.id { activeHostID = hosts.first?.id }
         // The credentials go with the host: a forgotten host must not leave a
         // token behind in the keychain.
-        KeychainStore.delete(Self.chatAccount(for: host.id))
-        KeychainStore.delete(Self.launchAccount(for: host.id))
+        KeychainStore.delete(HostStore.chatAccount(for: host.id))
+        KeychainStore.delete(HostStore.launchAccount(for: host.id))
         save()
-        Self.clearWebsiteData(for: host)
+        clearWebsiteData(for: host)
     }
 
-    public func setStatus(_ status: HostStatus, for hostID: UUID) {
-        guard let host = hosts.first(where: { $0.id == hostID }) else { return }
-        applyProbeResults([(host, status, Date())])
-    }
-
-    /// Probes every host at once and persists the answers together.
+    /// Writes the answers a probe brought back into the list.
     ///
-    /// The probes used to run one after another, each re-encoding the whole
-    /// archive (and touching the keychain) on its way through, so a
-    /// many-host setup paid serial network latency plus a save per host on
-    /// every foreground.  Now the wait is the slowest single probe and the
-    /// archive is written once.
-    public func refreshStatuses() async {
-        await refreshStatuses(using: { await HostProbe.probe($0) })
-    }
-
-    func refreshStatuses(using probe: @escaping @Sendable (ClutchHost) async -> HostStatus) async {
-        let current = hosts
-        guard !current.isEmpty else { return }
-        statusRequest += 1
-        let request = statusRequest
-        let answers = await withTaskGroup(of: (ClutchHost, HostStatus, Date).self) { group in
-            for host in current {
-                group.addTask {
-                    let status = await probe(host)
-                    return (host, status, Date())
-                }
-            }
-            var collected: [(ClutchHost, HostStatus, Date)] = []
-            for await answer in group { collected.append(answer) }
-            return collected
-        }
-        guard !Task.isCancelled, statusRequest == request else { return }
-        applyProbeResults(answers)
-    }
-
-    private func applyProbeResults(_ answers: [(ClutchHost, HostStatus, Date)]) {
-        // Another window can re-pair or remove a host while a probe is running.
-        // A probe only updates reachability fields on the latest saved pairing.
+    /// Another window can re-pair or remove a host while a probe is running.
+    /// A probe only updates reachability fields on the latest saved pairing.
+    func applyProbeResults(_ answers: [(ClutchHost, HostStatus, Date)]) {
         guard var stored = archivedHosts() else { return }
         var changed = false
         for (probed, status, checkedAt) in answers {
@@ -228,60 +402,20 @@ public final class HostStore {
         if changed { archive(stored) }
     }
 
-    private static func matchesProbeTarget(_ current: ClutchHost, _ probed: ClutchHost) -> Bool {
+    static func matchesProbeTarget(_ current: ClutchHost, _ probed: ClutchHost) -> Bool {
         current.pairingKey == probed.pairingKey && current.origin == probed.origin
             && current.chatPort == probed.chatPort && current.kind == probed.kind
     }
 
-    private static func matchesReachabilityTarget(_ current: ClutchHost, _ previous: ClutchHost) -> Bool {
+    static func matchesReachabilityTarget(_ current: ClutchHost, _ previous: ClutchHost) -> Bool {
         current.origin == previous.origin && current.kind == previous.kind
             && (!current.isMiniMaxCodeOnly || current.chatPort == previous.chatPort)
     }
 
     // MARK: - Persistence
 
-    #if DEBUG
-    /// UI tests start from first run.  Must run before `shared` is created.
-    /// Clears the hosts of a set of preferences once, when a run asked for
-    /// a first-run start.
-    ///
-    /// The reset happens once for each set of preferences:  the Mac app
-    /// builds more than one store, and a second store over the same suite
-    /// would clear the hosts the first one paired, while a store over a
-    /// different suite still has to get its own first run.
-    ///
-    /// It is a function of its own so the behaviour can be tested without
-    /// a launch argument.
-    static func resetForFirstRun(
-        defaults: UserDefaults,
-        arguments: [String] = ProcessInfo.processInfo.arguments
-    ) {
-        guard arguments.contains("-ClutchResetHosts") else { return }
-        guard clearedPreferences.insert(resetKey(for: defaults)).inserted else { return }
-        resetPersistedHosts(defaults: defaults)
-    }
-
-    static func resetPersistedHosts(defaults: UserDefaults = .standard) {
-        if let data = defaults.data(forKey: storageKey),
-           let decoded = try? JSONDecoder().decode([ClutchHost].self, from: data) {
-            for host in decoded {
-                KeychainStore.delete(chatAccount(for: host.id))
-                KeychainStore.delete(launchAccount(for: host.id))
-            }
-        }
-        defaults.removeObject(forKey: storageKey)
-        defaults.removeObject(forKey: activeKey)
-    }
-    #endif
-
     private func load() {
         hosts = archivedHosts() ?? []
-        if let raw = defaults.string(forKey: Self.activeKey), let id = UUID(uuidString: raw),
-           hosts.contains(where: { $0.id == id }) {
-            activeHostID = id
-        } else {
-            activeHostID = hosts.first?.id
-        }
         attachCredentials()
         #if os(macOS)
         // A UI test pairs the app with its stub from a launch argument, and
@@ -304,7 +438,7 @@ public final class HostStore {
         guard let raw = DebugLaunch.pairingLink,
               case .success(var payload) = PairingLink.parse(raw) else { return false }
         if payload.chatToken == nil { payload.chatToken = localChatToken() }
-        _ = pair(payload)
+        adoptedHost = pair(payload)
         return true
     }
     #endif
@@ -322,7 +456,7 @@ public final class HostStore {
     /// mode, so this is established behavior, not a new privilege.
     private func localChatToken() -> String? {
         let path = (localClutchHome() as NSString).appendingPathComponent("chat-token")
-        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        guard let raw = try? String(contentsOf: path, encoding: .utf8) else { return nil }
         let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return token.isEmpty ? nil : token
     }
@@ -335,10 +469,10 @@ public final class HostStore {
     private func adoptLocalLaunchURL() {
         let path = (localClutchHome() as NSString).appendingPathComponent("web-launch-url")
         guard hosts.isEmpty else { return }
-        guard let raw = try? String(contentsOfFile: path, encoding: .utf8),
+        guard let raw = try? String(contentsOf: path, encoding: .utf8),
               case .success(var payload) = PairingLink.parse(raw) else { return }
         if payload.chatToken == nil { payload.chatToken = localChatToken() }
-        _ = pair(payload)
+        adoptedHost = pair(payload)
     }
 
     /// Installs paired before the token file was read: attach it to loopback
@@ -356,13 +490,13 @@ public final class HostStore {
     #endif
 
     private func archivedHosts() -> [ClutchHost]? {
-        defaults.data(forKey: Self.storageKey)
+        defaults.data(forKey: HostStore.storageKey)
             .flatMap { try? JSONDecoder().decode([ClutchHost].self, from: $0) }
     }
 
     private func archive(_ hosts: [ClutchHost]) {
         if let data = try? JSONEncoder().encode(hosts) {
-            defaults.set(data, forKey: Self.storageKey)
+            defaults.set(data, forKey: HostStore.storageKey)
         }
     }
 
@@ -392,23 +526,20 @@ public final class HostStore {
             let launch = stored[index].pendingLaunchToken
             stored[index].chatToken = nil
             stored[index].pendingLaunchToken = nil
-            if let chat, KeychainStore.read(Self.chatAccount(for: stored[index].id)) != chat {
+            if let chat, KeychainStore.read(HostStore.chatAccount(for: stored[index].id)) != chat {
                 // A keychain that will not take the token does not get to
                 // lose it: the archive keeps a copy.
-                if !KeychainStore.write(chat, account: Self.chatAccount(for: stored[index].id)) {
+                if !KeychainStore.write(chat, account: HostStore.chatAccount(for: stored[index].id)) {
                     stored[index].chatToken = chat
                 }
             }
-            if let launch, KeychainStore.read(Self.launchAccount(for: stored[index].id)) != launch {
-                if !KeychainStore.write(launch, account: Self.launchAccount(for: stored[index].id)) {
+            if let launch, KeychainStore.read(HostStore.launchAccount(for: stored[index].id)) != launch {
+                if !KeychainStore.write(launch, account: HostStore.launchAccount(for: stored[index].id)) {
                     stored[index].pendingLaunchToken = launch
                 }
             }
         }
         archive(stored)
-        if persistsActiveHost {
-            defaults.set(activeHostID?.uuidString, forKey: Self.activeKey)
-        }
     }
 
     /// Puts the credentials back on the hosts.
@@ -420,15 +551,15 @@ public final class HostStore {
         var moved = false
         for index in hosts.indices {
             if let chat = hosts[index].chatToken {
-                KeychainStore.write(chat, account: Self.chatAccount(for: hosts[index].id))
+                KeychainStore.write(chat, account: HostStore.chatAccount(for: hosts[index].id))
                 moved = true
-            } else if let chat = KeychainStore.read(Self.chatAccount(for: hosts[index].id)) {
+            } else if let chat = KeychainStore.read(HostStore.chatAccount(for: hosts[index].id)) {
                 hosts[index].chatToken = chat
             }
             if let launch = hosts[index].pendingLaunchToken {
-                KeychainStore.write(launch, account: Self.launchAccount(for: hosts[index].id))
+                KeychainStore.write(launch, account: HostStore.launchAccount(for: hosts[index].id))
                 moved = true
-            } else if let launch = KeychainStore.read(Self.launchAccount(for: hosts[index].id)) {
+            } else if let launch = KeychainStore.read(HostStore.launchAccount(for: hosts[index].id)) {
                 hosts[index].pendingLaunchToken = launch
             }
         }
@@ -436,13 +567,7 @@ public final class HostStore {
         if moved { save() }
     }
 
-    /// The keychain account a host's chat token sits under.
-    static func chatAccount(for id: UUID) -> String { "host.\(id.uuidString).chat" }
-
-    /// The keychain account a host's launch token sits under.
-    static func launchAccount(for id: UUID) -> String { "host.\(id.uuidString).launch" }
-
-    private static func clearWebsiteData(for host: ClutchHost) {
+    private func clearWebsiteData(for host: ClutchHost) {
         guard let hostname = host.origin.host?.lowercased() else { return }
         let store = WKWebsiteDataStore.default()
         let types = WKWebsiteDataStore.allWebsiteDataTypes()
@@ -453,3 +578,4 @@ public final class HostStore {
         }
     }
 }
+

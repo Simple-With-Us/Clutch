@@ -1,11 +1,14 @@
 import SwiftUI
 
 struct RootView: View {
-    #if os(macOS)
-    @State private var store = HostStore()
-    @Environment(\.openWindow) private var openWindow
-    #else
+    /// The store the app keeps its hosts in.
+    ///
+    /// It is the shared one on every platform:  the hosts live in one list,
+    /// so a pairing made in the phone or in one Mac window shows up in every
+    /// other window without anybody reloading anything.
     @State private var store = HostStore.shared
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
     #endif
     /// The tab the owner is on, kept in the scene.
     ///
