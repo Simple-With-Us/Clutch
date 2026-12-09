@@ -122,6 +122,8 @@ public enum ThreadCheckOutcome: Equatable {
     case hostNeverTookTheTurn
     /// The history cannot hold every turn, so it cannot say.
     case historyTooShortToTell
+    /// The history never arrived, so the check has nothing to read.
+    case historyUnavailable
 }
 
 /// Reads what a check of the thread found.
@@ -131,9 +133,20 @@ public enum ThreadCheckOutcome: Equatable {
 /// never took it, unless the history is too short to hold every turn:  a
 /// truncated history cannot prove a negative, so the turn stays uncertain
 /// and the owner is sent to the host.
+///
+/// A check that never got the history has nothing to read.  The
+/// transcript still on screen is the one that holds the words of the turn
+/// that failed, so it cannot be read as the host's truth in either
+/// direction:  it would claim the host took a turn it never saw, or offer
+/// a second copy of words the host already has.
 public enum ThreadCheck {
     /// The outcome of a check.
-    public static func outcome(hostHasThePrompt: Bool, historyMayBeTruncated: Bool) -> ThreadCheckOutcome {
+    public static func outcome(
+        hostHasThePrompt: Bool,
+        historyMayBeTruncated: Bool,
+        historyLoaded: Bool
+    ) -> ThreadCheckOutcome {
+        if !historyLoaded { return .historyUnavailable }
         if hostHasThePrompt { return .hostTookTheTurn }
         if historyMayBeTruncated { return .historyTooShortToTell }
         return .hostNeverTookTheTurn
