@@ -2671,6 +2671,15 @@ final class NewThreadModel {
                     cwd: workingFolder.isEmpty ? nil : workingFolder,
                     initialTurnMetrics: metrics
                 ))
+            } else if errorText == nil, !wasStopped {
+                // The turn started but the engine never minted a session id,
+                // so this thread can never be opened as a persisted engine
+                // session.  The words are still on screen in the live
+                // transcript, and the owner is told why, so the prompt is
+                // never silently lost.  A turn the engine named a reason for
+                // keeps that reason, and a turn the owner stopped is not a
+                // failure at all.
+                errorText = "The turn ended without a session ID.\u{00A0} Your prompt is still here; send another message to carry it into the thread."
             }
         }
     }

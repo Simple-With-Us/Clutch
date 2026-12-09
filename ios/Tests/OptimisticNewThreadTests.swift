@@ -83,6 +83,26 @@ final class OptimisticNewThreadTests: XCTestCase {
         XCTAssertTrue(model.turns.isEmpty)
     }
 
+    func testATurnThatNeverReportsASessionIDKeepsItsWordsAndSaysSo() async {
+        // The sidecar starts the thread and then ends the turn without
+        // minting a session id, so there is no thread to adopt.  The words
+        // must still be on screen and the owner must be told why.
+        let model = NewThreadModel(host: host, engine: "mcode", streamTurn: { _, _ in
+            AsyncThrowingStream { continuation in
+                continuation.yield(.started(sessionId: "chat-1", engine: "mcode"))
+                continuation.finish()
+            }
+        })
+        model.draft = "keep this"
+        model.send()
+        await waitFor { model.errorText != nil }
+        XCTAssertTrue(model.errorText?.contains("session ID") == true)
+        // The prompt is still on the live transcript, not lost with the
+        // thread that was never created.
+        XCTAssertEqual(model.turns.first?.prompt, "keep this")
+        XCTAssertNil(model.remoteSessionId)
+    }
+
     func testAMessageTypedWhileTheTurnRunsGoesOutAfterIt() async {
         let gate = Gate()
         var prompts: [String] = []
