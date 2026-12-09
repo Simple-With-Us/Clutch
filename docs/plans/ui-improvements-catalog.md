@@ -63,10 +63,10 @@ Each item carries an ID, the improvement, why it matters, the evidence, and a st
 
 ## F.  Sessions and thread management
 
-- **F1 — Thread management on the phone** (Partial, #296 rebuilt the list surface).  Open: swipe Pin/Rename/Archive and the long-press menu mirroring the Mac (`SessionsView.swift:354-364` vs `ThreadSidebar.swift:624-691`).
-- **F2 — Persisted engine choice** (Partial, #304 made the picker readable — primary styling so the picked engine reads as the subject).  Open: remembering the choice per host; three hardcoded defaults remain (`SessionsView.swift:88`, `ChatView.swift:37`, `ChatViewMac.swift:164`).
+- **F1 — Thread management on the phone** (Landed, #391).  The row swipes Pin and Rename on the leading edge and keeps Archive on the trailing one, and the long-press menu mirrors the Mac's menu in wording and actions:  Preview Thread, Pin Thread, Copy Session ID, Copy Working Directory, Rename Thread…, Assign To Project and Archive.  Three of the Mac's items are left out on purpose:  Show Thread Details has no phone surface to show it in, and Open In New Window and Reveal Working Folder In Finder are macOS only.
+- **F2 — Persisted engine choice** (Landed, #391).  The picked engine is remembered per host and per surface (`EngineChoicePreferences`), so every surface reopens on the engine the owner last used on that server.
 - **F3 — List pagination** (Landed, #329).  The silent cap is now a stepped limit of 100, 300 and 1000 (`SessionListLimit` in `SessionsClient.swift:192`).
-- **F4 — Recency and running indicators** (Partial, #296 — Needs You and Running sections).  Open: unread dots on completed rows.
+- **F4 — Recency and running indicators** (Landed, #391).  A thread the engine wrote to after the owner last had it open carries an unread dot on its row.
 - **F5 — Rail refresh on activation** (Landed, [#389](https://github.com/Simple-With-Us/Clutch/pull/389)).  The Mac rail never updated itself (`ChatViewMac.swift:606`, `:2062`), so a thread started or finished in another window left the list stale until the owner pressed Refresh by hand.  It is now read again when the app becomes active and when a command window becomes key, and two reads inside a two-second window count as one, because the host has not had time to change in between.
 - **F6 — One host store** (Open).  Two stores over one defaults key desync windows (`RootView.swift:5`, `MacThreadWindow.swift:7`).
 - **F7 — Forget Host confirmation** (Landed, #296).  The destructive action asks first: a confirmation dialog names the host and offers Forget or Cancel (`HostsSheet.swift:73-91`).
