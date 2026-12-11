@@ -269,41 +269,41 @@ final class UncertainDeliveryTests: XCTestCase {
     }
 
     func testTheCheckReadsWhatTheThreadFound() {
-        // The words are in the history:  the host took the turn, so the
-        // failure is over.
+        // The host showed a prompt that arrived after the attempt:  the
+        // host took the turn, so the failure is over.
         XCTAssertEqual(
             ThreadCheck.outcome(
-                hostHasThePrompt: true,
+                attemptWasAccepted: true,
                 historyMayBeTruncated: false,
                 historyLoaded: true
             ),
             .hostTookTheTurn
         )
-        // The words are not in the history and the history holds every
-        // turn:  the host never took it, so the turn can be sent again.
+        // The history arrived and shows no prompt of this attempt:
+        // nothing says the host refused the turn, so it may still be
+        // running and the turn stays uncertain.
         XCTAssertEqual(
             ThreadCheck.outcome(
-                hostHasThePrompt: false,
+                attemptWasAccepted: false,
                 historyMayBeTruncated: false,
                 historyLoaded: true
             ),
-            .hostNeverTookTheTurn
+            .hostHasNotShownTheTurn
         )
-        // A history too short to hold every turn cannot prove that the
-        // host never took the turn.
+        // A history too short to hold every turn cannot say anything.
         XCTAssertEqual(
             ThreadCheck.outcome(
-                hostHasThePrompt: false,
+                attemptWasAccepted: false,
                 historyMayBeTruncated: true,
                 historyLoaded: true
             ),
             .historyTooShortToTell
         )
-        // A truncated history that holds the words still says the host
+        // A truncated history that shows the attempt still says the host
         // took the turn.
         XCTAssertEqual(
             ThreadCheck.outcome(
-                hostHasThePrompt: true,
+                attemptWasAccepted: true,
                 historyMayBeTruncated: true,
                 historyLoaded: true
             ),
@@ -311,25 +311,49 @@ final class UncertainDeliveryTests: XCTestCase {
         )
     }
 
+    /// The host's history carries no prompt id, so what tells one
+    /// attempt from another is how many prompts with those words the
+    /// host shows.
+    func testTheCountTellsOnePromptFromAnother() {
+        XCTAssertEqual(
+            ThreadCheck.matchingPromptCount(in: ["Run the tests", "Ship the fix"], text: "Run the tests"),
+            1
+        )
+        // The same words sent twice are two prompts.
+        XCTAssertEqual(
+            ThreadCheck.matchingPromptCount(in: ["Run the tests", "Run the tests"], text: "Run the tests"),
+            2
+        )
+        // The words are compared the way the transcript compares them.
+        XCTAssertEqual(
+            ThreadCheck.matchingPromptCount(in: ["  Run the tests  "], text: "Run the tests"),
+            1
+        )
+        XCTAssertEqual(
+            ThreadCheck.matchingPromptCount(in: ["Ship the fix"], text: "Run the tests"),
+            0
+        )
+    }
+
     /// A check that never got the history has nothing to read.  The
     /// transcript still on screen holds the failed turn's own words, so
     /// it cannot be read as the host's truth in either direction.
     func testTheCheckSaysNothingWhenTheHistoryNeverArrived() {
-        // The history never loaded and the words are not on screen.
+        // The history never loaded and the attempt was not accepted.
         XCTAssertEqual(
             ThreadCheck.outcome(
-                hostHasThePrompt: false,
+                attemptWasAccepted: false,
                 historyMayBeTruncated: false,
                 historyLoaded: false
             ),
             .historyUnavailable
         )
-        // The words are on screen, but only because the transcript still
-        // holds the failed turn's own bubble.  The host never said it
-        // took the turn, so the check may not say it either.
+        // The attempt looks accepted, but only because the transcript
+        // still holds the failed turn's own bubble.  The host never said
+        // it took the turn, so the check may not say it either.
         XCTAssertEqual(
             ThreadCheck.outcome(
-                hostHasThePrompt: true,
+                attemptWasAccepted: true,
                 historyMayBeTruncated: false,
                 historyLoaded: false
             ),
@@ -340,7 +364,7 @@ final class UncertainDeliveryTests: XCTestCase {
         // one says nothing at all.
         XCTAssertEqual(
             ThreadCheck.outcome(
-                hostHasThePrompt: false,
+                attemptWasAccepted: false,
                 historyMayBeTruncated: true,
                 historyLoaded: false
             ),
@@ -380,6 +404,121 @@ final class UncertainDeliveryTests: XCTestCase {
         XCTAssertTrue(model.bubbles.contains { $0.text == "Ship the fix" })
         // And the owner is told the check could not be made.
         XCTAssertTrue(model.sendError?.contains("not available") == true)
+    }
+
+    /// The host's history carries no prompt id, so a prompt with the
+    /// turn's words proves nothing:  the same words may have been sent
+    /// before.  A check that finds only the older prompt has not seen
+    /// this attempt, so the turn stays uncertain:  no resend, and no
+    /// claim that the host took it.
+    @MainActor
+    func testACheckThatFindsOnlyAnOlderIdenticalPromptKeepsTheTurnUncertain() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        // The thread already carries the same words from an earlier turn,
+        // and the host still shows only that one after the attempt.
+        fixture.snapshots = [
+            fixture.snapshot(prompts: ["Run the tests"]),
+            fixture.snapshot(prompts: ["Run the tests"])
+        ]
+        await model.reload()
+        XCTAssertEqual(model.bubbles.filter { $0.role == .user }.count, 1)
+
+        model.draft = "Run the tests"
+        model.send()
+        try await fixture.waitForRequests(1)
+        fixture.requests[0].events.finish(throwing: URLError(.networkConnectionLost))
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.delivery, .uncertain)
+
+        await model.checkFailedTurnAgainstThread()
+
+        // The turn is still uncertain:  the host has not shown this
+        // attempt, and it may still be running it.
+        XCTAssertEqual(model.failedTurn?.delivery, .uncertain)
+        XCTAssertFalse(model.canRetryFailedTurn)
+        // The check does not claim the host took the turn.
+        XCTAssertFalse(model.sendError?.contains("took this turn") == true)
+        // The words are still in the transcript.
+        XCTAssertTrue(model.bubbles.contains { $0.text == "Run the tests" })
+        // And nothing was sent a second time.
+        model.retryFailedTurn()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fixture.requests.count, 1)
+    }
+
+    /// A check that finds no prompt of this attempt cannot say the host
+    /// refused it:  the host may have taken the turn and not shown it
+    /// yet.  So the turn stays uncertain and the retry that would send
+    /// the words a second time is not offered.
+    @MainActor
+    func testACheckWithNoMatchDoesNotOfferASafeRetry() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        // The host's history holds another turn and nothing of this one.
+        fixture.snapshots = [
+            fixture.snapshot(prompts: ["Ship the fix"]),
+            fixture.snapshot(prompts: ["Ship the fix"])
+        ]
+        await model.reload()
+
+        model.draft = "Run the tests"
+        model.send()
+        try await fixture.waitForRequests(1)
+        fixture.requests[0].events.finish(throwing: URLError(.networkConnectionLost))
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.delivery, .uncertain)
+
+        await model.checkFailedTurnAgainstThread()
+
+        // The turn is still uncertain:  the host has not shown it, and
+        // nothing says it refused it.
+        XCTAssertEqual(model.failedTurn?.delivery, .uncertain)
+        XCTAssertFalse(model.canRetryFailedTurn)
+        // The words are still in the transcript.
+        XCTAssertTrue(model.bubbles.contains { $0.text == "Run the tests" })
+        // And the retry that would run the prompt twice is not taken.
+        model.retryFailedTurn()
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fixture.requests.count, 1)
+    }
+
+    /// A prompt that arrived after the attempt is this attempt:  the
+    /// host took the turn, and the failure is over.
+    @MainActor
+    func testACheckThatShowsTheAttemptEndsTheFailure() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        // The host showed the older prompt before the attempt and both
+        // prompts after it.
+        fixture.snapshots = [
+            fixture.snapshot(prompts: ["Run the tests"]),
+            fixture.snapshot(prompts: ["Run the tests", "Run the tests"])
+        ]
+        await model.reload()
+
+        model.draft = "Run the tests"
+        model.send()
+        try await fixture.waitForRequests(1)
+        fixture.requests[0].events.finish(throwing: URLError(.networkConnectionLost))
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.delivery, .uncertain)
+
+        await model.checkFailedTurnAgainstThread()
+
+        // The host took the turn, so there is nothing to send again.
+        XCTAssertNil(model.failedTurn)
+        XCTAssertFalse(model.canRetryFailedTurn)
+        XCTAssertTrue(model.sendError?.contains("took this turn") == true)
     }
 
     @MainActor
@@ -439,6 +578,11 @@ private final class DeliveryFixture {
 
     private let drafts = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private(set) var requests: [Request] = []
+    /// The history the stub serves, one snapshot per load:  the first
+    /// load is the thread as the host had it, and the later ones are
+    /// what the host shows after the attempt.
+    var snapshots: [SessionsClient.LoadedSession] = []
+    private var loads = 0
     lazy var model: SessionThreadModel = {
         let model = SessionThreadModel(
             host: ClutchHost(name: "Fixture", origin: URL(string: "https://fixture.example")!),
@@ -448,10 +592,33 @@ private final class DeliveryFixture {
             let (stream, events) = AsyncThrowingStream<ChatStreamEvent, Error>.makeStream()
             self?.requests.append(Request(client: client, prompt: prompt, events: events))
             return stream
+        } loadHistory: { [weak self] _, _, _, _ in
+            guard let self else { throw DeliveryFixture.NoHistory() }
+            defer { self.loads += 1 }
+            guard !self.snapshots.isEmpty else { return DeliveryFixture.emptySnapshot }
+            return self.snapshots[min(self.loads, self.snapshots.count - 1)]
         }
         model.phase = .ready
         return model
     }()
+
+    /// A history the stub serves:  one prompt per entry, in order.
+    func snapshot(prompts: [String]) -> SessionsClient.LoadedSession {
+        SessionsClient.LoadedSession(
+            chatId: "fixture-chat",
+            remoteSessionId: "fixture-thread",
+            cwd: nil,
+            history: prompts.map { text in
+                AcpHistoryEntry(sessionId: "fixture-thread", kind: "user", text: text)
+            }
+        )
+    }
+
+    static let emptySnapshot = SessionsClient.LoadedSession(
+        chatId: "fixture-chat", remoteSessionId: "fixture-thread", cwd: nil, history: []
+    )
+
+    struct NoHistory: Error {}
 
     func waitForRequests(_ count: Int) async throws {
         try await waitUntil { requests.count >= count }

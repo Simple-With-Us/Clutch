@@ -114,12 +114,16 @@ public enum TurnFailureOutcome: Equatable {
 /// What a check of the thread found about a turn whose delivery was
 /// uncertain.
 public enum ThreadCheckOutcome: Equatable {
-    /// The host took the turn:  its words are in the history, so the
-    /// failure is over.
+    /// The host's history shows this attempt:  a prompt with the
+    /// attempt's own words arrived after the attempt was made, so the
+    /// host took the turn and the failure is over.
     case hostTookTheTurn
-    /// The host never took the turn:  it certainly never landed, so the
-    /// words can be sent again.
-    case hostNeverTookTheTurn
+    /// The host's history arrived and does not show this attempt:  the
+    /// words are not there, or they were already there before the
+    /// attempt was made.  Neither says the host refused the turn, and
+    /// the host may have taken it and not shown it yet, so the turn
+    /// stays uncertain.
+    case hostHasNotShownTheTurn
     /// The history cannot hold every turn, so it cannot say.
     case historyTooShortToTell
     /// The history never arrived, so the check has nothing to read.
@@ -128,27 +132,50 @@ public enum ThreadCheckOutcome: Equatable {
 
 /// Reads what a check of the thread found.
 ///
-/// The check reloads the transcript from the host.  The words of the turn
-/// in that history mean the host took it.  Their absence means the host
-/// never took it, unless the history is too short to hold every turn:  a
-/// truncated history cannot prove a negative, so the turn stays uncertain
-/// and the owner is sent to the host.
+/// The check reloads the transcript from the host.  The host's history
+/// carries no prompt id, so a prompt with the turn's words proves
+/// nothing on its own:  the same words may have been sent before, and a
+/// turn that was never taken would then be read as a turn that was.
+/// What tells one attempt from another is a prompt that arrived after
+/// this attempt was made, so the check counts the prompts with those
+/// words before the attempt and after it.
 ///
-/// A check that never got the history has nothing to read.  The
+/// The count tells the host took the turn.  It cannot tell the host
+/// never took it:  a turn the host accepted may not be in its history
+/// yet, so a check that finds no new prompt says the host has not shown
+/// the turn and nothing more.  The turn stays uncertain and the owner is
+/// sent to the host.
+///
+/// A history too short to hold every turn cannot say anything either
+/// way.  A check that never got the history has nothing to read:  the
 /// transcript still on screen is the one that holds the words of the turn
 /// that failed, so it cannot be read as the host's truth in either
 /// direction:  it would claim the host took a turn it never saw, or offer
 /// a second copy of words the host already has.
 public enum ThreadCheck {
     /// The outcome of a check.
+    ///
+    /// The attempt's own answer is given, not a guess:  the caller
+    /// counts the prompts with the attempt's words before the attempt
+    /// and after it, and says whether the host showed one more.
     public static func outcome(
-        hostHasThePrompt: Bool,
+        attemptWasAccepted: Bool,
         historyMayBeTruncated: Bool,
         historyLoaded: Bool
     ) -> ThreadCheckOutcome {
         if !historyLoaded { return .historyUnavailable }
-        if hostHasThePrompt { return .hostTookTheTurn }
+        if attemptWasAccepted { return .hostTookTheTurn }
         if historyMayBeTruncated { return .historyTooShortToTell }
-        return .hostNeverTookTheTurn
+        return .hostHasNotShownTheTurn
+    }
+
+    /// Counts the prompts that carry the attempt's words.
+    ///
+    /// The words are compared the way the transcript compares them, with
+    /// the spaces at the ends taken off, so a prompt that was sent with
+    /// a trailing space counts as the same words.
+    public static func matchingPromptCount(in prompts: [String], text: String) -> Int {
+        let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return prompts.filter { $0.trimmingCharacters(in: .whitespacesAndNewlines) == wanted }.count
     }
 }
