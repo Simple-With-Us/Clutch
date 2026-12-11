@@ -4275,7 +4275,10 @@ struct MacChatSetupCard: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(ClutchFont.display)
+                // The size stays fixed on purpose:  the glyph is a
+                // graphic, not text, and a glyph that scaled with
+                // Dynamic Type would break the card layout.
+                .font(.system(size: 36, weight: .regular))
                 .foregroundStyle(.tint)
             Text(title)
                 .font(.headline)

@@ -26,7 +26,12 @@
     "cornerRadius: 6": 2,
     "cornerRadius: 7": 1
   },
+  "ios/Mac/ChatViewMac.swift": {
+    ".system(size: 36, weight: .regular)": 1
+  },
   "ios/Mac/MacChatInputBar.swift": {
+    ".system(size: 20)": 1,
+    ".system(size: 24)": 2,
     "cornerRadius: 10": 1
   }
 }

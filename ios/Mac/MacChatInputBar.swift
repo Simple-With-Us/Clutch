@@ -114,7 +114,10 @@ struct MacChatInputBar: View {
                         .help(steerHelp)
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .font(ClutchFont.title)
+                            // The size stays fixed on purpose:  the glyph is a
+                            // graphic, not text, and a glyph that scaled with
+                            // Dynamic Type would break the button row.
+                            .font(.system(size: 20))
                     }
                     .menuStyle(.borderlessButton)
                     .accessibilityLabel("Choose How To Send")
@@ -122,7 +125,10 @@ struct MacChatInputBar: View {
 
                     Button(action: onStop) {
                         Image(systemName: "stop.circle.fill")
-                            .font(ClutchFont.title)
+                            // The size stays fixed on purpose:  the glyph is a
+                            // graphic, not text, and a glyph that scaled with
+                            // Dynamic Type would break the button row.
+                            .font(.system(size: 24))
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.plain)
@@ -132,7 +138,10 @@ struct MacChatInputBar: View {
                 } else {
                     Button(action: onSend) {
                         Image(systemName: "arrow.up.circle.fill")
-                            .font(ClutchFont.title)
+                            // The size stays fixed on purpose:  the glyph is a
+                            // graphic, not text, and a glyph that scaled with
+                            // Dynamic Type would break the button row.
+                            .font(.system(size: 24))
                     }
                     .buttonStyle(.plain)
                     .clutchFocusRing()
