@@ -45,6 +45,12 @@ struct RootView: View {
     @State private var isShowingProjects = false
     @State private var initialProject: UUID?
     @Environment(\.scenePhase) private var scenePhase
+    /// Whether the owner asked for less motion.
+    ///
+    /// The gate card fades in over the surface it covers, and a fade is
+    /// motion, so Reduce Motion takes the transition away rather than
+    /// shortening it.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -339,7 +345,7 @@ struct RootView: View {
                     // A sleeping active host must not hide projects on other hosts.
                     projectsButton.padding(12)
                 }
-                .transition(.opacity)
+                .transition(reduceMotion ? .identity : .opacity)
             }
         }
     }

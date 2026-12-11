@@ -183,6 +183,7 @@
 		AFD00A47245835D2EB7A3609 /* HostTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 61A078BF9CBD60933350833E /* HostTabs.swift */; };
 		B0E404301C8D8C4631D2E39F /* ThreadSidebarGroupingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A73F19B8B52E83EA26EB0EE5 /* ThreadSidebarGroupingTests.swift */; };
 		B1E7B8E6BAB1CEDC193B4FA3 /* ReadableWidthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C96587F1B8A078F678168650 /* ReadableWidthTests.swift */; };
+		A17E3B0C9D4F5A6B7C8D9E01 /* ReduceMotionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A17E3B0C9D4F5A6B7C8D9E02 /* ReduceMotionTests.swift */; };
 		E51A082C6D7F8B1DF4C9EB05 /* DictationAffordanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D409F71B5C6E7A0CE3B8DAF4 /* DictationAffordanceTests.swift */; };
 		B2989E9F74325E0ABAA67F9B /* MacBusySendMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1562029EE9639C83A604CF0 /* MacBusySendMode.swift */; };
 		B2B00BC850F55C4E250BA2CE /* ClutchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8350E05ABC320489DC29C0A9 /* ClutchApp.swift */; };
@@ -364,6 +365,7 @@
 		44DC68CC228399ED833AC42E /* ClutchLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchLog.swift; sourceTree = "<group>"; };
 		45C52DEAAF7A31217501C449 /* SessionsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionsClient.swift; sourceTree = "<group>"; };
 		46351DF1F1C44D83B56FBB2B /* TapTargetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapTargetTests.swift; sourceTree = "<group>"; };
+		A17E3B0C9D4F5A6B7C8D9E02 /* ReduceMotionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReduceMotionTests.swift; sourceTree = "<group>"; };
 		47157EED16C92CC4990C03F8 /* AttachmentPaste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentPaste.swift; sourceTree = "<group>"; };
 		487B167888DA469E9827B2FF /* ClutchChatTabUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchChatTabUITests.swift; sourceTree = "<group>"; };
 		4C325C08C6F8A642FCFBB20B /* EngineSignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineSignInView.swift; sourceTree = "<group>"; };
@@ -573,6 +575,7 @@
 				C15309992AC78E4D5B956FF9 /* PairingTests.swift */,
 				C5BA161828495CFF9A25F45B /* PermissionNotificationTests.swift */,
 				C96587F1B8A078F678168650 /* ReadableWidthTests.swift */,
+				A17E3B0C9D4F5A6B7C8D9E02 /* ReduceMotionTests.swift */,
 				E67485D1AED41A54FC819999 /* RolePresetTests.swift */,
 				9488AC65A2FCDB1104B7E7C4 /* SceneRestorationTests.swift */,
 				CB35F8724EDB3F045CBD8812 /* SessionsTests.swift */,
@@ -1314,6 +1317,7 @@
 				8179F099BDB60A0737FBF8CC /* PairingTests.swift in Sources */,
 				7105FF8A8E9981B158E4EC5A /* PermissionNotificationTests.swift in Sources */,
 				B1E7B8E6BAB1CEDC193B4FA3 /* ReadableWidthTests.swift in Sources */,
+				A17E3B0C9D4F5A6B7C8D9E01 /* ReduceMotionTests.swift in Sources */,
 				E51A082C6D7F8B1DF4C9EB05 /* DictationAffordanceTests.swift in Sources */,
 				97C1FE19666BA85A3893981B /* RolePresetTests.swift in Sources */,
 				E8294413703275CBFF23C32A /* SceneRestorationTests.swift in Sources */,
