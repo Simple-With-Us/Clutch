@@ -1163,6 +1163,11 @@ final class SessionThreadModel {
     /// thread changes under it.
     func findIndex(needle: String) -> ThreadFindIndex {
         let trimmed = needle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            // Nothing to look for:  there is no index to keep and no
+            // thread to hash for one.
+            return ThreadFindIndex(rows: [], plan: [], needle: "")
+        }
         let fingerprint = findFingerprint
         if let cached = findIndexCache, cached.needle == trimmed, cached.fingerprint == fingerprint {
             return cached.index
@@ -1175,7 +1180,7 @@ final class SessionThreadModel {
     /// The index the thread is holding, and the needle and the thread it
     /// was built for.
     @ObservationIgnored
-    private var findIndexCache: (needle: String, fingerprint: String, index: ThreadFindIndex)?
+    private var findIndexCache: (needle: String, fingerprint: Int, index: ThreadFindIndex)?
 
     /// The transcript as the find bar sees it.
     private var findRows: [ThreadFindIndex.Row] {
@@ -1197,16 +1202,24 @@ final class SessionThreadModel {
     /// A fingerprint of what the find bar searches.
     ///
     /// The index is kept until the thread changes under it, and this is
-    /// what says whether it has.  It reads the last row and the plan,
-    /// which is where a live thread moves:  a reply grows at its end and
-    /// the engine replaces the plan whole.
-    private var findFingerprint: String {
-        let last = bubbles.last
-        let row = last.map {
-            "\($0.id)#\($0.text.hashValue)#\($0.toolInput?.hashValue ?? 0)#\($0.toolOutput?.hashValue ?? 0)"
-        } ?? ""
-        let steps = plan.map(\.id).joined(separator: "|")
-        return "\(bubbles.count)|\(row)|\(steps)"
+    /// what says whether it has.  Every row is read, because a live
+    /// thread moves in more than one place:  a reply grows at its end, a
+    /// tool card fills in behind it, and the engine replaces the plan
+    /// whole.  The words are hashed and not copied, so the cost is one
+    /// pass over the thread and not a second copy of it.
+    private var findFingerprint: Int {
+        var hasher = Hasher()
+        for bubble in bubbles {
+            hasher.combine(bubble.id)
+            hasher.combine(bubble.text)
+            hasher.combine(bubble.toolInput)
+            hasher.combine(bubble.toolOutput)
+        }
+        for entry in plan {
+            hasher.combine(entry.id)
+            hasher.combine(entry.content)
+        }
+        return hasher.finalize()
     }
 
     private var isFailed: Bool {
@@ -1355,7 +1368,11 @@ public struct SessionThreadView: View {
     @State private var showFind = DebugLaunch.showsFind
     @State private var findText = DebugLaunch.findText ?? ""
     /// Keep the selected result by identity while a turn streams.
-    @State private var selectedMatch: ThreadFindIndex.Hit?
+    ///
+    /// The words of a row change under the find bar, so the result is
+    /// held by the row or the plan entry it belongs to and not by the
+    /// range it happened to match.
+    @State private var findSelection = ThreadFindSelection()
     /// How many times the find bar asked the plan to open itself.
     @State private var planExpansionRequest = 0
     @FocusState private var findFocused: Bool
@@ -1588,10 +1605,10 @@ public struct SessionThreadView: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .onChange(of: selectedMatch) { _, selection in
+        .onChange(of: selectedPlanID) { _, planID in
             // A match in the plan is not a row, so the plan opens to show
             // it rather than the transcript scrolling to nothing.
-            guard let selection, case .plan = selection else { return }
+            guard planID != nil else { return }
             planExpansionRequest += 1
         }
     }
@@ -1797,7 +1814,7 @@ public struct SessionThreadView: View {
         findFocused = false
         showFind = false
         findText = ""
-        selectedMatch = nil
+        findSelection = findSelection.cleared()
     }
 
     @ViewBuilder
@@ -1824,7 +1841,7 @@ public struct SessionThreadView: View {
     private var findBar: some View {
         let index = findIndex
         let hits = index.hits
-        let position = selectedMatch.flatMap { hit in hits.firstIndex(of: hit) }
+        let position = findSelection.position(in: hits)
         return HStack(spacing: ClutchSpacing.tight) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
@@ -1869,16 +1886,21 @@ public struct SessionThreadView: View {
         }
         .padding(.horizontal, ClutchSpacing.base)
         .background(Color.clutchSecondaryBackground)
-        .onChange(of: findText) { _, _ in selectedMatch = findIndex.hits.first }
+        .onChange(of: findText) { _, _ in selectFirstMatch(in: findIndex.hits) }
     }
 
     private func selectMatch(by offset: Int, in hits: [ThreadFindIndex.Hit]) {
         guard !hits.isEmpty else { return }
-        guard let selectedMatch, let index = hits.firstIndex(of: selectedMatch) else {
-            self.selectedMatch = offset < 0 ? hits.last : hits.first
+        findSelection = findSelection.moved(by: offset, in: hits)
+    }
+
+    /// Puts the find bar on the first result, when there is one.
+    private func selectFirstMatch(in hits: [ThreadFindIndex.Hit]) {
+        guard let first = hits.first else {
+            findSelection = findSelection.cleared()
             return
         }
-        self.selectedMatch = hits[(index + offset + hits.count) % hits.count]
+        findSelection = findSelection.selecting(first, at: 0)
     }
 
     /// The matches for the words in the find bar.
@@ -1891,8 +1913,28 @@ public struct SessionThreadView: View {
 
     /// The plan entry the find bar is on, when it is on one.
     private var selectedPlanMatch: ThreadFindIndex.PlanMatch? {
-        guard let selectedMatch, case .plan(let match) = selectedMatch else { return nil }
+        guard case .plan(let match)? = selectedHit else { return nil }
         return match
+    }
+
+    /// The result the find bar is on, found again among the hits.
+    ///
+    /// It is found by identity, so a row whose words grew under the
+    /// find bar is still the row the owner chose.
+    private var selectedHit: ThreadFindIndex.Hit? {
+        findSelection.hit(in: findIndex.hits)
+    }
+
+    /// The plan entry the find bar is on, when it is on one.
+    private var selectedPlanID: String? {
+        guard case .plan(let match)? = selectedHit else { return nil }
+        return match.planID
+    }
+
+    /// The row the find bar is on, when it is on one.
+    private var selectedRowID: String? {
+        guard case .row(let match)? = selectedHit else { return nil }
+        return match.rowID
     }
 
     /// The words to mark inside a row, when the row's own text holds
@@ -1953,6 +1995,9 @@ public struct SessionThreadView: View {
             let parents = model.toolParents
             let index = findIndex
             let matched = Set(index.rowIDs)
+            // The chosen row is read once for the whole transcript and
+            // not once for every bubble in it.
+            let selectedRow = selectedRowID
             GeometryReader { outer in
                 // The reading measure: the column stops where a book
                 // would and centres in what the pane has left, so a line
@@ -1980,7 +2025,7 @@ public struct SessionThreadView: View {
                                 ThreadBubbleRow(
                                     bubble: bubble,
                                     isMatch: matched.contains(bubble.id),
-                                    isSelectedMatch: selectedMatch?.rowID == bubble.id,
+                                    isSelectedMatch: selectedRow == bubble.id,
                                     findNeedle: findNeedle(for: bubble, in: index),
                                     depth: model.toolDepth(of: bubble, parents: parents),
                                     isStreamingTail: model.isSending && bubble.id == model.activeReplyId,
@@ -2039,21 +2084,25 @@ public struct SessionThreadView: View {
                     .onAppear {
                         if showFind {
                             followLatest = false
-                            selectedMatch = findIndex.hits.first
+                            selectFirstMatch(in: findIndex.hits)
                         } else {
                             scheduleFollow(using: proxy)
                         }
                     }
                     .onChange(of: model.scrollKey) { _, _ in scheduleFollow(using: proxy) }
                     .onChange(of: findIndex.hits) { _, hits in
-                        guard showFind, selectedMatch == nil else { return }
-                        selectedMatch = hits.first
+                        guard showFind else { return }
+                        // The selection is kept by identity, so a row
+                        // whose words grew stays the result the owner
+                        // chose.  A result that is gone keeps the place
+                        // it held, so the walk carries on from there.
+                        findSelection = findSelection.reconciled(with: hits)
                     }
-                    .onChange(of: selectedMatch, initial: true) { _, selection in
+                    .onChange(of: selectedRowID, initial: true) { _, rowID in
                         // A match in the plan is not a row, so there is
                         // nothing in the transcript to scroll to:  the
                         // plan opens itself instead.
-                        guard showFind, let selection, let rowID = selection.rowID else { return }
+                        guard showFind, let rowID else { return }
                         proxy.scrollTo(rowID, anchor: .center)
                     }
                     .refreshable { await model.reload() }

@@ -187,6 +187,294 @@ final class ThreadFindIndexTests: XCTestCase {
         )
     }
 
+    // MARK: - The width the standard comparison reads
+
+    /// The words that hold the needle only when the comparison reads
+    /// the way a reader reads.
+    ///
+    /// A circled digit, a ligature, a micro sign, a fullwidth digit and
+    /// a letter with a ring are all the same word to the standard
+    /// comparison, and the find bar has always counted them.
+    private func widthInsensitiveRows() -> [ThreadFindIndex.Row] {
+        [
+            ThreadFindIndex.Row(id: "row-circled", text: "The ① plan"),
+            ThreadFindIndex.Row(id: "row-ligature", text: "ﬃ in the plan"),
+            ThreadFindIndex.Row(id: "row-micro", text: "µ"),
+            ThreadFindIndex.Row(id: "row-ring", text: "Å"),
+            ThreadFindIndex.Row(id: "row-ff", text: "ﬀ"),
+            ThreadFindIndex.Row(id: "row-fullwidth", text: "２")
+        ]
+    }
+
+    func testAWidthInsensitiveMatchIsStillCounted() {
+        // The standard comparison says these words hold the needle, so
+        // the row is a match and the count keeps it.
+        let expectations: [(needle: String, row: String)] = [
+            ("1", "row-circled"),
+            ("ffi", "row-ligature"),
+            ("μ", "row-micro"),
+            ("A", "row-ring"),
+            ("ff", "row-ff"),
+            ("2", "row-fullwidth")
+        ]
+        for expectation in expectations {
+            let index = ThreadFindIndex(rows: widthInsensitiveRows(), plan: [], needle: expectation.needle)
+            XCTAssertEqual(
+                index.rowIDs,
+                [expectation.row],
+                "the row holding the needle in another width was dropped from the matches"
+            )
+            XCTAssertEqual(index.matchCount, 1, "the row was dropped from the count")
+        }
+    }
+
+    func testAWidthInsensitiveMatchIsStillNavigable() {
+        // The result is walked by the find bar, so the hit has to be
+        // there to walk to.
+        let index = ThreadFindIndex(rows: widthInsensitiveRows(), plan: [], needle: "2")
+        XCTAssertEqual(index.hits.count, 1)
+        XCTAssertEqual(index.hits.first?.rowID, "row-fullwidth")
+        XCTAssertNotNil(index.match(forRow: "row-fullwidth"))
+    }
+
+    func testTheRangeIsFoundWhereverTheStandardComparisonFoundTheNeedle() {
+        // The comparison that says the words hold the needle and the
+        // search that finds the range must agree, or a row is counted
+        // on one and dropped on the other.
+        let pairs: [(words: String, needle: String)] = [
+            ("The ① plan", "1"),
+            ("ﬃ in the plan", "ffi"),
+            ("µ", "μ"),
+            ("Å", "A"),
+            ("ﬀ", "ff"),
+            ("２", "2"),
+            ("The plan", "plan"),
+            ("The plan", "PLAN")
+        ]
+        for pair in pairs {
+            XCTAssertTrue(
+                pair.words.localizedStandardContains(pair.needle),
+                "the fixture no longer holds: \(pair.words)"
+            )
+            let range = ThreadFindIndex.range(of: pair.needle, in: pair.words)
+            XCTAssertNotNil(
+                range,
+                "the words hold the needle but no range was found: \(pair.words)"
+            )
+        }
+    }
+
+    func testTheRangeLandsOnRealWords() {
+        // The mark lands on the words the owner reads, so the range
+        // covers the words of the row and runs no further.
+        let words = "The plan is written down"
+        let range = ThreadFindIndex.range(of: "plan", in: words)
+        XCTAssertEqual(range?.location, 4)
+        XCTAssertEqual(range?.length, 4)
+        XCTAssertNotNil(range)
+    }
+
+    func testTheRangeRunsNoFurtherThanTheWords() {
+        // A range that runs past the words marks nothing the owner can
+        // read, so it is not a mark at all.
+        let pairs: [(words: String, needle: String)] = [
+            ("The ① plan", "1"),
+            ("ﬃ in the plan", "ffi"),
+            ("µ", "μ"),
+            ("Å", "A"),
+            ("ﬀ", "ff"),
+            ("２", "2")
+        ]
+        for pair in pairs {
+            guard let range = ThreadFindIndex.range(of: pair.needle, in: pair.words) else {
+                XCTFail("no range was found: \(pair.words)")
+                continue
+            }
+            XCTAssertLessThanOrEqual(
+                range.location + range.length,
+                pair.words.utf16.count,
+                "the range runs past the words: \(pair.words)"
+            )
+        }
+    }
+
+    // MARK: - The index the thread is holding
+
+    @MainActor
+    func testAMidThreadChangeInvalidatesTheCachedIndex() {
+        // The index is kept until the thread changes under it, and a
+        // change in the middle of the thread is a change under it.
+        let model = SessionThreadModel(
+            host: ClutchHost(name: "Fixture", origin: URL(string: "https://fixture.example")!),
+            session: AcpSessionInfo(sessionId: "fixture-thread")
+        )
+        model.phase = .ready
+        model.bubbles = [
+            ThreadBubbleItem(id: "bubble-one", role: .assistant, text: "the needle is here"),
+            ThreadBubbleItem(id: "bubble-two", role: .assistant, text: "nothing to see"),
+            ThreadBubbleItem(id: "bubble-three", role: .assistant, text: "the tail")
+        ]
+        let before = model.findIndex(needle: "needle")
+        XCTAssertEqual(before.rowIDs, ["bubble-one"])
+
+        // The row that is not the last one changes:  a tool card behind
+        // the reply fills in while the turn runs.
+        model.bubbles[1].text = "now a needle is here too"
+        let after = model.findIndex(needle: "needle")
+        XCTAssertEqual(
+            after.rowIDs,
+            ["bubble-one", "bubble-two"],
+            "the index was kept across a change in the middle of the thread"
+        )
+    }
+
+    @MainActor
+    func testAToolOutputChangeInvalidatesTheCachedIndex() {
+        // The tool words are searched too, so a tool card that fills in
+        // behind the reply is a change under the index.
+        let model = SessionThreadModel(
+            host: ClutchHost(name: "Fixture", origin: URL(string: "https://fixture.example")!),
+            session: AcpSessionInfo(sessionId: "fixture-thread")
+        )
+        model.phase = .ready
+        model.bubbles = [
+            ThreadBubbleItem(id: "bubble-one", role: .tool, text: "Grep", toolInput: "grep the tree"),
+            ThreadBubbleItem(id: "bubble-two", role: .assistant, text: "the tail")
+        ]
+        let before = model.findIndex(needle: "needle")
+        XCTAssertTrue(before.rowIDs.isEmpty)
+
+        model.bubbles[0].toolOutput = "the needle was found"
+        let after = model.findIndex(needle: "needle")
+        XCTAssertEqual(
+            after.rowIDs,
+            ["bubble-one"],
+            "the index was kept across a tool output that changed"
+        )
+    }
+
+    @MainActor
+    func testAPlanChangeInvalidatesTheCachedIndex() {
+        // The plan is drawn above the transcript, and the engine
+        // rewrites it whole, so a plan that changes is a change under
+        // the index.
+        let model = SessionThreadModel(
+            host: ClutchHost(name: "Fixture", origin: URL(string: "https://fixture.example")!),
+            session: AcpSessionInfo(sessionId: "fixture-thread")
+        )
+        model.phase = .ready
+        model.bubbles = [
+            ThreadBubbleItem(id: "bubble-one", role: .assistant, text: "the tail")
+        ]
+        let before = model.findIndex(needle: "needle")
+        XCTAssertEqual(before.planMatchCount, 0)
+
+        model.plan = [AcpPlanEntry(content: "search for the needle", priority: "medium", status: "pending")]
+        let after = model.findIndex(needle: "needle")
+        XCTAssertEqual(
+            after.planMatchCount,
+            1,
+            "the index was kept across a plan that changed"
+        )
+    }
+
+    // MARK: - The result the find bar is on
+
+    func testTheSelectionSurvivesATextChangeInTheMatchedRow() {
+        // The words of the matched row grow while a reply streams, and
+        // the result the owner chose is still that row.
+        let rows = [
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here"),
+            ThreadFindIndex.Row(id: "row-two", text: "nothing to see")
+        ]
+        let index = ThreadFindIndex(rows: rows, plan: [], needle: "needle")
+        var selection = ThreadFindSelection()
+        selection = selection.selecting(index.hits[0], at: 0)
+
+        let grown = ThreadFindIndex(rows: [
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here and it grew"),
+            ThreadFindIndex.Row(id: "row-two", text: "nothing to see")
+        ], plan: [], needle: "needle")
+        XCTAssertEqual(
+            selection.position(in: grown.hits),
+            0,
+            "the selection lost the row it was on when the words of that row grew"
+        )
+        XCTAssertEqual(selection.hit(in: grown.hits)?.rowID, "row-one")
+    }
+
+    func testTheSelectionKeepsItsPlaceWhenTheMatchMoves() {
+        // A row that starts matching ahead of the chosen one pushes the
+        // chosen one along, and it is still the chosen one.
+        let index = ThreadFindIndex(rows: [
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here"),
+            ThreadFindIndex.Row(id: "row-two", text: "nothing to see")
+        ], plan: [], needle: "needle")
+        var selection = ThreadFindSelection()
+        selection = selection.selecting(index.hits[0], at: 0)
+
+        let moved = ThreadFindIndex(rows: [
+            ThreadFindIndex.Row(id: "row-zero", text: "a needle ahead of it"),
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here")
+        ], plan: [], needle: "needle")
+        XCTAssertEqual(selection.position(in: moved.hits), 1)
+        XCTAssertEqual(selection.hit(in: moved.hits)?.rowID, "row-one")
+    }
+
+    func testTheWalkCarriesOnFromWhereTheSelectionWas() {
+        // A chosen result that is gone leaves the walk where it was,
+        // rather than starting again at the ends.
+        let index = ThreadFindIndex(rows: [
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here"),
+            ThreadFindIndex.Row(id: "row-two", text: "a needle here too"),
+            ThreadFindIndex.Row(id: "row-three", text: "and a needle here")
+        ], plan: [], needle: "needle")
+        var selection = ThreadFindSelection()
+        selection = selection.selecting(index.hits[1], at: 1)
+
+        // The chosen row is gone and another row has taken its place.
+        let gone = ThreadFindIndex(rows: [
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here"),
+            ThreadFindIndex.Row(id: "row-new", text: "a fresh needle here"),
+            ThreadFindIndex.Row(id: "row-three", text: "and a needle here")
+        ], plan: [], needle: "needle")
+        let moved = selection.moved(by: 1, in: gone.hits)
+        XCTAssertEqual(
+            moved.hit(in: gone.hits)?.rowID,
+            "row-three",
+            "the walk restarted at the ends instead of carrying on from where it was"
+        )
+    }
+
+    func testTheCounterKeepsThePlaceOfAGoneResult() {
+        // The counter shows the place the chosen result held, so it does
+        // not jump back to the first result either.
+        let index = ThreadFindIndex(rows: [
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here"),
+            ThreadFindIndex.Row(id: "row-two", text: "a needle here too"),
+            ThreadFindIndex.Row(id: "row-three", text: "and a needle here")
+        ], plan: [], needle: "needle")
+        var selection = ThreadFindSelection()
+        selection = selection.selecting(index.hits[1], at: 1)
+
+        let gone = ThreadFindIndex(rows: [
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here"),
+            ThreadFindIndex.Row(id: "row-new", text: "a fresh needle here"),
+            ThreadFindIndex.Row(id: "row-three", text: "and a needle here")
+        ], plan: [], needle: "needle")
+        XCTAssertEqual(selection.position(in: gone.hits), 1)
+    }
+
+    func testTheWalkStartsAtTheEndsWhenNothingIsChosen() {
+        let index = ThreadFindIndex(rows: [
+            ThreadFindIndex.Row(id: "row-one", text: "the needle is here"),
+            ThreadFindIndex.Row(id: "row-two", text: "a needle here too")
+        ], plan: [], needle: "needle")
+        let selection = ThreadFindSelection()
+        XCTAssertEqual(selection.moved(by: 1, in: index.hits).hit(in: index.hits)?.rowID, "row-one")
+        XCTAssertEqual(selection.moved(by: -1, in: index.hits).hit(in: index.hits)?.rowID, "row-two")
+    }
+
     /// The thread view's own source, so the test can read the file it
     /// checks.
     ///
