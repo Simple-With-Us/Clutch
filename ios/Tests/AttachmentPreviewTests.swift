@@ -188,8 +188,8 @@ final class AttachmentPreviewTests: XCTestCase {
         ChatAttachment(mimeType: "application/pdf", data: aPDF().base64EncodedString(), name: "notes.pdf")
     }
 
-    /// The preview directory the app owns.
-    private var previewDirectory: URL { AttachmentPreview.previewDirectoryURL }
+    /// The phone preview directory the app owns.
+    private var previewDirectory: URL { AttachmentPreview.phonePreviewDirectoryURL }
 
     /// Puts the app's own preview files away after a test, so one test
     /// never sees another's files.
@@ -207,6 +207,7 @@ final class AttachmentPreviewTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.url.path))
         XCTAssertTrue(AttachmentPreview.isOwnedPreviewFile(at: file.url))
         XCTAssertEqual(file.url.deletingLastPathComponent().path, previewDirectory.path)
+        XCTAssertNotEqual(file.url.deletingLastPathComponent().path, AttachmentPreview.previewDirectoryURL.path)
         XCTAssertEqual(file.title, "photo.png")
         session.close()
     }

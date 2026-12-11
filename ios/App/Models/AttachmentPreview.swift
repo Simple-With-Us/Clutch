@@ -103,10 +103,24 @@ public enum AttachmentPreview: Equatable, Sendable {
     /// The directory the previewable copies of attachments live in.
     public static let previewDirectoryName = "clutch-attachments"
 
+    /// The directory the phone preview copies live in, inside the preview
+    /// directory.
+    ///
+    /// The Mac app opens an attachment with Quick Look and keeps that file
+    /// open while it is on screen, so the phone's own preview files live in
+    /// a directory of their own:  a phone preview that sweeps up after an
+    /// interrupted exit can never take the file a Mac preview is showing.
+    public static let phonePreviewDirectoryName = "phone-preview"
+
     /// The directory the previewable copies of attachments live in.
     public static var previewDirectoryURL: URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent(previewDirectoryName, isDirectory: true)
+    }
+
+    /// The directory the phone preview copies of attachments live in.
+    public static var phonePreviewDirectoryURL: URL {
+        previewDirectoryURL.appendingPathComponent(phonePreviewDirectoryName, isDirectory: true)
     }
 
     /// The name of the temporary file an attachment's bytes are written to.
@@ -188,8 +202,8 @@ extension AttachmentPreview {
     /// can only land there.
     public static func writePreviewFile(for attachment: ChatAttachment) -> AttachmentPreviewFile? {
         guard let data = Data(base64Encoded: attachment.data) else { return nil }
-        let directory = previewDirectoryURL
-        let url = temporaryFileURL(for: attachment)
+        let directory = phonePreviewDirectoryURL
+        let url = directory.appendingPathComponent(temporaryFileName(for: attachment))
         guard url.deletingLastPathComponent().path == directory.path else { return nil }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -207,7 +221,7 @@ extension AttachmentPreview {
     /// that fails either test is not the app's, and the app never removes
     /// it.
     public static func isOwnedPreviewFile(at url: URL) -> Bool {
-        guard url.deletingLastPathComponent().path == previewDirectoryURL.path else { return false }
+        guard url.deletingLastPathComponent().path == phonePreviewDirectoryURL.path else { return false }
         let name = url.lastPathComponent
         guard let dot = name.lastIndex(of: ".") else { return false }
         let stem = String(name[name.startIndex..<dot])
@@ -237,7 +251,7 @@ extension AttachmentPreview {
     /// preview directory stays exactly where it is.
     @discardableResult
     public static func removeStalePreviewFiles() -> Int {
-        let directory = previewDirectoryURL
+        let directory = phonePreviewDirectoryURL
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return 0 }
         var removed = 0
         for name in names {
