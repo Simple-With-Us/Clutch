@@ -1310,6 +1310,8 @@ public struct SessionThreadView: View {
     /// layout pass per chunk.
     @State private var scrollTask: Task<Void, Never>?
     @StateObject private var dictation = DictationController()
+    /// The attachment the owner has open for preview.
+    @StateObject private var previewSession = AttachmentPreviewSession()
     @State private var draftBase = ""
     /// The words the composer holds, kept in the scene.
     ///
@@ -2327,6 +2329,9 @@ public struct SessionThreadView: View {
                                     .foregroundStyle(ClutchColor.warning)
                             }
                         }
+                        AttachmentOpenButton(attachment: attachment) {
+                            previewSession.open(attachment)
+                        }
                         Button {
                             model.attachments.removeAll { $0.id == attachment.id }
                         } label: {
@@ -2346,6 +2351,7 @@ public struct SessionThreadView: View {
             }
             .padding(.horizontal, 12)
         }
+        .attachmentPreview(previewSession)
     }
 
     /// Read a picked photo into an attachment.  A photo the engines cannot
