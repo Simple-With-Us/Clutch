@@ -1283,7 +1283,7 @@ public struct ChatView: View {
                 HStack(spacing: 8) {
                     if let occupancy = activeContextControls?.occupancyPercent {
                         Text("Context \(occupancy, specifier: "%.0f")%")
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(ClutchFont.monoMicro)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -1468,7 +1468,7 @@ public struct ChatView: View {
                 .font(ClutchFont.micro)
                 .foregroundStyle(.secondary)
             Text(displayCwd)
-                .font(.system(size: 11, design: .monospaced))
+                .font(ClutchFont.monoMicro)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.head)
@@ -1530,7 +1530,7 @@ public struct ChatView: View {
                         .font(ClutchFont.captionStrong)
                     TextField("Absolute Path", text: $cwdDraft)
                         .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(ClutchFont.mono)
                         .frame(width: 340)
                     Text(Copy.gap(
                         "Applies to the next new thread.",
@@ -1896,7 +1896,7 @@ public struct ChatView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             if model.id != model.displayLabel {
                                 Text(model.id)
-                                    .font(.system(size: 10, design: .monospaced))
+                                    .font(ClutchFont.monoMicro)
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
                             }
@@ -1968,7 +1968,7 @@ public struct ChatView: View {
             }
             if rateLabel == nil && occupancy == nil {
                 Text("Context and response rate not reported yet")
-                    .font(.system(size: 10))
+                    .font(ClutchFont.micro)
                     .foregroundStyle(.tertiary)
             }
         }
@@ -1998,7 +1998,7 @@ public struct ChatView: View {
                 .font(ClutchFont.micro)
                 .foregroundStyle(.tertiary)
             Text(value)
-                .font(.system(size: 10, design: .monospaced))
+                .font(ClutchFont.monoMicro)
                 .foregroundStyle(.secondary)
         }
         .help(value)
@@ -2185,7 +2185,7 @@ public struct ChatView: View {
                 VStack(spacing: 10) {
                     ProgressView("Loading Thread Preview…")
                     Text(previewLoadingId)
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(ClutchFont.monoMicro)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -2215,7 +2215,7 @@ public struct ChatView: View {
             case .loading:
                 Spacer()
                 ProgressView("Loading thread…")
-                    .font(.system(size: 13))
+                    .font(ClutchFont.callout)
                     .foregroundColor(.secondary)
                 Spacer()
             case .failed(let message):
@@ -2333,7 +2333,7 @@ public struct ChatView: View {
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(preview.title ?? "Untitled Session")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(ClutchFont.callout.weight(.semibold))
                         .lineLimit(1)
                     HStack(spacing: 8) {
                         if let cwd = preview.cwd, !cwd.isEmpty {
@@ -2350,7 +2350,7 @@ public struct ChatView: View {
                                 .help("This Clutch sidecar reports an active turn; other processes may not be visible.")
                         }
                     }
-                    .font(.system(size: 10))
+                    .font(ClutchFont.micro)
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -2360,7 +2360,7 @@ public struct ChatView: View {
             Divider()
             if preview.truncated {
                 Label("Showing The Most Recent Messages", systemImage: "info.circle")
-                    .font(.system(size: 10))
+                    .font(ClutchFont.micro)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
@@ -2485,10 +2485,10 @@ public struct ChatView: View {
     private var previewHint: some View {
         HStack(spacing: 8) {
             Label("Preview Only", systemImage: "eye")
-                .font(.system(size: 11, weight: .medium))
+                .font(ClutchFont.micro.weight(.medium))
                 .foregroundStyle(.secondary)
             Text("Resume to send messages in this thread.")
-                .font(.system(size: 10))
+                .font(ClutchFont.micro)
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -4275,7 +4275,7 @@ struct MacChatSetupCard: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 36, weight: .regular))
+                .font(ClutchFont.display)
                 .foregroundStyle(.tint)
             Text(title)
                 .font(.headline)

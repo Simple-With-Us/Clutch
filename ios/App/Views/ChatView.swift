@@ -156,7 +156,7 @@ public struct ChatView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(catalogMessages.indices, id: \.self) { index in
                                 Text(catalogMessages[index])
-                                    .font(.system(size: 11))
+                                    .font(ClutchFont.micro)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -191,7 +191,7 @@ public struct ChatView: View {
                     case .idle, .loadingConfig, .signingIn:
                         Spacer()
                         ProgressView("Connecting chat…")
-                            .font(.system(size: 13))
+                            .font(ClutchFont.footnote)
                             .foregroundColor(.secondary)
                         Spacer()
                     case .failed(let message):
@@ -226,7 +226,7 @@ public struct ChatView: View {
                                     ProgressView()
                                         .scaleEffect(0.7)
                                     Text(thought)
-                                        .font(.system(size: 12))
+                                        .font(ClutchFont.caption)
                                         .foregroundColor(.secondary)
                                         .lineLimit(2)
                                     Spacer()
@@ -275,7 +275,7 @@ public struct ChatView: View {
                         } else {
                             Spacer()
                             ProgressView("Loading agent…")
-                                .font(.system(size: 13))
+                                .font(ClutchFont.footnote)
                                 .foregroundColor(.secondary)
                             Spacer()
                         }
@@ -1123,10 +1123,10 @@ public struct ChatView: View {
     private func queuedPromptPill(_ queued: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "tray.and.arrow.down")
-                .font(.system(size: 11))
+                .font(ClutchFont.micro)
                 .foregroundStyle(.secondary)
             Text(queued)
-                .font(.system(size: 12))
+                .font(ClutchFont.caption)
                 .lineLimit(2)
             Spacer(minLength: 0)
             Button {
@@ -1295,7 +1295,7 @@ struct ChatInputBar: View {
                         AttachmentThumbnail(attachment: attachment)
                         VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
                             Text(attachment.displayName)
-                                .font(.system(size: 11))
+                                .font(ClutchFont.micro)
                                 .lineLimit(1)
                             if let note = AttachmentPreview.presentation(for: attachment).note {
                                 Text(note)
@@ -1386,6 +1386,9 @@ struct ChatSetupCard: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: symbol)
+                // The size stays fixed on purpose:  the glyph is a
+                // graphic, not text, and a glyph that scaled with
+                // Dynamic Type would break the card layout.
                 .font(.system(size: 36, weight: .regular))
                 .foregroundStyle(.tint)
             Text(title)

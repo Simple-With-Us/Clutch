@@ -721,7 +721,7 @@ public struct SessionsView: View {
                     ForEach(pendingApprovals) { approval in
                         HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 12))
+                                .font(ClutchFont.caption)
                                 .foregroundStyle(ClutchColor.warning)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(approval.title)
@@ -792,7 +792,7 @@ public struct SessionsView: View {
                             folder.path.isEmpty ? "New Thread In Home Directory" : "New Thread In \(folder.name)",
                             systemImage: "square.and.pencil"
                         )
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(ClutchFont.captionStrong)
                         .frame(minHeight: 36)
                     }
                     .buttonStyle(.plain)
@@ -861,14 +861,14 @@ public struct SessionsView: View {
         Section {
             HStack(spacing: 8) {
                 Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 13))
+                    .font(ClutchFont.footnote)
                     .foregroundStyle(Color.accentColor)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Quick Chat")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(ClutchFont.captionStrong)
                     Text("Without a Project")
-                        .font(.system(size: 10))
+                        .font(ClutchFont.micro)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
@@ -1225,9 +1225,9 @@ public struct SessionsView: View {
                     // subject, not a hint, and grey here reads as disabled.
                     HStack(spacing: 5) {
                         Image(systemName: "cpu")
-                            .font(.system(size: 11))
+                            .font(ClutchFont.micro)
                         Text(engineLabel)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(ClutchFont.captionStrong)
                         Image(systemName: "chevron.down")
                             .font(ClutchFont.sectionLabel)
                     }
@@ -1236,7 +1236,7 @@ public struct SessionsView: View {
                 .accessibilityLabel("Engine: \(engineLabel)")
             } else {
                 Text(engineLabel)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(ClutchFont.captionStrong)
             }
             Spacer(minLength: 0)
             // The server picker sits beside the engine picker: both answer
@@ -1983,12 +1983,12 @@ struct NewThreadSheet: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "folder")
-                    .font(.system(size: 12))
+                    .font(ClutchFont.caption)
                     .foregroundStyle(.secondary)
                 Text(workingFolder.isEmpty
                         ? "Working Folder: Default (Home Directory)"
                         : "Working In \((workingFolder as NSString).lastPathComponent)")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(ClutchFont.captionStrong)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(ClutchFont.sectionLabel)
@@ -2037,7 +2037,7 @@ struct NewThreadSheet: View {
                         AttachmentThumbnail(attachment: attachment)
                         VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
                             Text(attachment.displayName)
-                                .font(.system(size: 11))
+                                .font(ClutchFont.micro)
                                 .lineLimit(1)
                             if let note = AttachmentPreview.presentation(for: attachment).note {
                                 Text(note)

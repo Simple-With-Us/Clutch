@@ -52,7 +52,7 @@ struct MacChatInputBar: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Button(action: onMic) {
                     Image(systemName: isDictating ? "mic.fill" : "mic")
-                        .font(.system(size: 15))
+                        .font(ClutchFont.callout)
                         .foregroundStyle(isDictating ? Color.red : Color.secondary)
                 }
                 .buttonStyle(.plain)
@@ -62,7 +62,7 @@ struct MacChatInputBar: View {
 
                 Button(action: onAttach) {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 15))
+                        .font(ClutchFont.callout)
                         .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.plain)
@@ -72,7 +72,7 @@ struct MacChatInputBar: View {
 
                 Button(action: onPaste) {
                     Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 15))
+                        .font(ClutchFont.callout)
                         .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.plain)
@@ -114,7 +114,7 @@ struct MacChatInputBar: View {
                         .help(steerHelp)
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 20))
+                            .font(ClutchFont.title)
                     }
                     .menuStyle(.borderlessButton)
                     .accessibilityLabel("Choose How To Send")
@@ -122,7 +122,7 @@ struct MacChatInputBar: View {
 
                     Button(action: onStop) {
                         Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 24))
+                            .font(ClutchFont.title)
                             .foregroundStyle(.red)
                     }
                     .buttonStyle(.plain)
@@ -132,7 +132,7 @@ struct MacChatInputBar: View {
                 } else {
                     Button(action: onSend) {
                         Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 24))
+                            .font(ClutchFont.title)
                     }
                     .buttonStyle(.plain)
                     .clutchFocusRing()
@@ -145,12 +145,12 @@ struct MacChatInputBar: View {
 
             HStack(spacing: 8) {
                 Text(footerText)
-                    .font(.system(size: 10))
+                    .font(ClutchFont.micro)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
                 if draft.count >= 200 {
                     Text("\(draft.count)")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(ClutchFont.monoMicro)
                         .foregroundStyle(.tertiary)
                 }
             }
