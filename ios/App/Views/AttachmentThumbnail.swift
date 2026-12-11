@@ -6,12 +6,13 @@ import AppKit
 #endif
 import ImageIO
 
-/// The tiny image preview in a composer attachment chip.
+/// The tiny preview in a composer attachment chip.
 ///
 /// An attachment travels as base64 image data, so the chip shows the
-/// picture itself instead of a generic icon.  Anything that is not
-/// decodable image data falls back to the photo glyph: a chip that
-/// cannot preview still names and removes the attachment.
+/// picture itself instead of a generic icon.  A file that is not an
+/// image gets a document mark, and an image whose bytes cannot be
+/// decoded gets a warning mark: a chip that cannot preview says so, and
+/// it still names and removes the attachment.
 public struct AttachmentThumbnail: View {
     public var attachment: ChatAttachment
 
@@ -20,13 +21,31 @@ public struct AttachmentThumbnail: View {
     }
 
     public var body: some View {
+        switch AttachmentPreview.presentation(for: attachment) {
+        case .thumbnail:
+            thumbnail
+        case .document:
+            mark("doc")
+        case .unavailable:
+            mark("exclamationmark.triangle")
+        case .empty:
+            // Nothing attached, or nothing in it: no frame and no mark.
+            EmptyView()
+        }
+    }
+
+    /// The picture itself, downsampled to thumbnail size at decode time.
+    private var thumbnail: some View {
         Group {
             if let image = Self.image(for: attachment) {
                 image
                     .resizable()
                     .scaledToFill()
             } else {
-                Image(systemName: "photo")
+                // The bytes looked like an image and the platform still
+                // could not draw it, so the chip says so instead of
+                // showing an empty frame.
+                Image(systemName: "exclamationmark.triangle")
                     .font(ClutchFont.micro)
                     .foregroundStyle(.secondary)
             }
@@ -34,6 +53,15 @@ public struct AttachmentThumbnail: View {
         .frame(width: 28, height: 28)
         .clipShape(RoundedRectangle(cornerRadius: ClutchRadius.chip))
         .accessibilityHidden(true)
+    }
+
+    /// The mark for an attachment with no picture to show.
+    private func mark(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(ClutchFont.micro)
+            .foregroundStyle(.secondary)
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
     }
 
     /// Decoded thumbnails by attachment id, so a re-render never pays

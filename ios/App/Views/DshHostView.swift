@@ -58,9 +58,9 @@ struct DshHostView: View {
 
                 if let errorMessage {
                     Section("Error") {
-                        Text(errorMessage)
-                            .font(.body)
-                            .foregroundStyle(ClutchColor.danger)
+                        ClutchErrorBanner(
+                            state: ClutchErrorBannerState(severity: .error, message: errorMessage)
+                        )
                             .textSelection(.enabled)
                     }
                 }
