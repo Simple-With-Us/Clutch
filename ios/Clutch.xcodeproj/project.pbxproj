@@ -62,6 +62,7 @@
 		359FC2995B878E2CC138DF7C /* StubSidecar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 075F6C76C816463CB4A9C109 /* StubSidecar.swift */; };
 		36A804069A9A755E9F117D0F /* CronsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87126ECCBBE04230B81FBC16 /* CronsView.swift */; };
 		370FBEA63878C948DC0E9C77 /* ErrorReportingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 135C3F6B7CC34C00DEF47ED4 /* ErrorReportingTests.swift */; };
+A1D6F1012C7B4E5A9B3C8D01 /* ThreadFindIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D6F1002C7B4E5A9B3C8D01 /* ThreadFindIndex.swift */; };
 		3A2455E6F6EE4396F2AC763C /* ThreadRolePreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEEC65B4BCA6D16DBFA61C81 /* ThreadRolePreset.swift */; };
 		3ADE9E54A378CE4B84200073 /* MacThreadWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E39F98A0050BB314B11D0AC /* MacThreadWindowTests.swift */; };
 		3B2E76432DE5D9595DC73AB0 /* EngineAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4246BFDF91E2C7770FF2B310 /* EngineAuthentication.swift */; };
@@ -93,6 +94,7 @@
 		57189EC0EB9D91D66E2C50F8 /* ApprovalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65FB727540304DA0F8BF49CD /* ApprovalsView.swift */; };
 		5A3BEAC360DD3A5008E60C4B /* AcpSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBB42A9547AE68A2227C26B9 /* AcpSession.swift */; };
 		5A5BEFABAF055F609FF6000F /* ClutchLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44DC68CC228399ED833AC42E /* ClutchLog.swift */; };
+A1D6F1022C7B4E5A9B3C8D01 /* ThreadFindIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D6F1002C7B4E5A9B3C8D01 /* ThreadFindIndex.swift */; };
 		5BDAF5CF354667A63EA8F836 /* ThreadRolePreset.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEEC65B4BCA6D16DBFA61C81 /* ThreadRolePreset.swift */; };
 		5CFB2C1449A42FBEC108A620 /* DebugLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14F95C2CF5C00F334F1B87D3 /* DebugLaunch.swift */; };
 		5DC84478301A5D3D0A705569 /* Sentry in Frameworks */ = {isa = PBXBuildFile; productRef = 6843CF42DE160A325E0B4B29 /* Sentry */; };
@@ -199,6 +201,7 @@
 		BCF5B6E6848DA3059F9A713C /* ChatSessionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9346B55294FF01D6E7D02D73 /* ChatSessionClient.swift */; };
 		BDDE6D9B4BFB3B9F31D879EC /* MuseContextPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 285F711440ABD3B32DEC1547 /* MuseContextPolicy.swift */; };
 		BE77738D1465DE74C35AC2EE /* ClutchActivityWork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EB1E8CCD63FC770188DD2B3 /* ClutchActivityWork.swift */; };
+A1D6F1042C7B4E5A9B3C8D01 /* ThreadFindIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1D6F1032C7B4E5A9B3C8D01 /* ThreadFindIndexTests.swift */; };
 		BF36ABFC1EBDE5C64942F0E7 /* ThreadProjectStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A97542D0DA90E797E6ED4ADF /* ThreadProjectStoreTests.swift */; };
 		C2B3EB590F01E7322FEAC4FB /* ClutchTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E916FA19E4055DD59D74CC /* ClutchTheme.swift */; };
 		C7A41D0E5B92F3861AD0C4E2 /* ClutchHaptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A41D0E5B92F3861AD0C4E1 /* ClutchHaptics.swift */; };
@@ -426,6 +429,7 @@
 		A5ACD0A4967661CC0576D3C2 /* InfisicalSettingsClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InfisicalSettingsClient.swift; sourceTree = "<group>"; };
 		A73F19B8B52E83EA26EB0EE5 /* ThreadSidebarGroupingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadSidebarGroupingTests.swift; sourceTree = "<group>"; };
 		A876D2D27DB766F9708C5338 /* DshHostMuxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DshHostMuxTests.swift; sourceTree = "<group>"; };
+A1D6F1032C7B4E5A9B3C8D01 /* ThreadFindIndexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadFindIndexTests.swift; sourceTree = "<group>"; };
 		A97542D0DA90E797E6ED4ADF /* ThreadProjectStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadProjectStoreTests.swift; sourceTree = "<group>"; };
 		A9EA5CFA88FCCC9F98D9DB19 /* MacWindowPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWindowPreferences.swift; sourceTree = "<group>"; };
 		AD8D5DA5717C010FE84631A3 /* ClutchLiveUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchLiveUITests.swift; sourceTree = "<group>"; };
@@ -486,6 +490,7 @@
 		FCFC52CD4695F04BEDCB607E /* ChatViewMac.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViewMac.swift; sourceTree = "<group>"; };
 		FEA6B5EF3826D7ECD7E77BD8 /* TurnUsageLedgerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnUsageLedgerTests.swift; sourceTree = "<group>"; };
 		FED98C7FFAEA49E7BD86886F /* TurnNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TurnNotifier.swift; sourceTree = "<group>"; };
+A1D6F1002C7B4E5A9B3C8D01 /* ThreadFindIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadFindIndex.swift; sourceTree = "<group>"; };
 		FEEC65B4BCA6D16DBFA61C81 /* ThreadRolePreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadRolePreset.swift; sourceTree = "<group>"; };
 		FFD71A8EE9B150DC31436C55 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -578,6 +583,7 @@
 				CB35F8724EDB3F045CBD8812 /* SessionsTests.swift */,
 				E7A95E8F0A6509B0C8030883 /* SteerFailureTests.swift */,
 				46351DF1F1C44D83B56FBB2B /* TapTargetTests.swift */,
+A1D6F1032C7B4E5A9B3C8D01 /* ThreadFindIndexTests.swift */,
 				A97542D0DA90E797E6ED4ADF /* ThreadProjectStoreTests.swift */,
 				A73F19B8B52E83EA26EB0EE5 /* ThreadSidebarGroupingTests.swift */,
 				F5B2C76CDD0B285BB24CB178 /* ThreadSidebarMetricsTests.swift */,
@@ -689,6 +695,7 @@
 				1832A27C6035D0A5A449CDC5 /* MarkdownBlocks.swift */,
 				285F711440ABD3B32DEC1547 /* MuseContextPolicy.swift */,
 				9A12B9A826FDC8B5B82481FD /* RecentFolders.swift */,
+A1D6F1002C7B4E5A9B3C8D01 /* ThreadFindIndex.swift */,
 				FEEC65B4BCA6D16DBFA61C81 /* ThreadRolePreset.swift */,
 				55259B1D396B0F39A856CD66 /* TurnActivity.swift */,
 				408C4FEBF664E8A8EF6F3A89 /* TurnUsageLedger.swift */,
@@ -1146,6 +1153,7 @@
 				481411DA630496AB07ADDD2F /* ThreadPinStore.swift in Sources */,
 				E80F2C10B62224507629062A /* ThreadProjectStore.swift in Sources */,
 				FEED9DBBA916D967D1257648 /* ThreadProjectsView.swift in Sources */,
+A1D6F1012C7B4E5A9B3C8D01 /* ThreadFindIndex.swift in Sources */,
 				3A2455E6F6EE4396F2AC763C /* ThreadRolePreset.swift in Sources */,
 				3DA59F2857BF4C0D968BC685 /* ThreadSidebar.swift in Sources */,
 				19B7A8464C43E4F5EC900C8C /* ThreadToolCard.swift in Sources */,
@@ -1260,6 +1268,7 @@
 				ED78429D4F7ED0F8262BAD75 /* ThreadPinStore.swift in Sources */,
 				13956EDBBA2BD0F3C9B55211 /* ThreadProjectStore.swift in Sources */,
 				A2905DDAB164BC1B131FF9DE /* ThreadProjectsView.swift in Sources */,
+A1D6F1022C7B4E5A9B3C8D01 /* ThreadFindIndex.swift in Sources */,
 				5BDAF5CF354667A63EA8F836 /* ThreadRolePreset.swift in Sources */,
 				826F8FA2AA98AF63C81849C3 /* ThreadSidebar.swift in Sources */,
 				E2C318A98688B19746537054 /* ThreadToolCard.swift in Sources */,
@@ -1320,6 +1329,7 @@
 				9D8A3F2FC3641D362CE8A63A /* SessionsTests.swift in Sources */,
 				954425213A19F67209489125 /* SteerFailureTests.swift in Sources */,
 				4E6616AFA1DE4623B0251F21 /* TapTargetTests.swift in Sources */,
+A1D6F1042C7B4E5A9B3C8D01 /* ThreadFindIndexTests.swift in Sources */,
 				BF36ABFC1EBDE5C64942F0E7 /* ThreadProjectStoreTests.swift in Sources */,
 				B0E404301C8D8C4631D2E39F /* ThreadSidebarGroupingTests.swift in Sources */,
 				E50F2AD2CE2332FBA683320A /* ThreadSidebarMetricsTests.swift in Sources */,

@@ -69,17 +69,26 @@ public struct ClutchMarkdownText: View {
     /// Whether the text claims the full offered width (transcript rows)
     /// or hugs its contents (chat bubbles).
     public var expandsHorizontally: Bool
+    /// The words to mark inside the text, when the find bar is looking
+    /// for them.
+    ///
+    /// The markdown is parsed first and the mark is applied to the words
+    /// the parse produced, so the mark lands on what the owner reads and
+    /// not on the markup around it.
+    public var highlightNeedle: String?
 
     public init(
         text: String,
         font: Font = ClutchFont.footnote,
         color: Color = .primary,
-        expandsHorizontally: Bool = true
+        expandsHorizontally: Bool = true,
+        highlightNeedle: String? = nil
     ) {
         self.text = text
         self.font = font
         self.color = color
         self.expandsHorizontally = expandsHorizontally
+        self.highlightNeedle = highlightNeedle
     }
 
     /// The words a screen reader reads for this markdown.
@@ -127,7 +136,9 @@ public struct ClutchMarkdownText: View {
     /// syntax is interpreted:  a line that starts with a hash in the middle
     /// of a sentence is still a sentence.
     private func prose(_ source: String) -> AttributedString {
-        ClutchMarkdownCache.prose(for: source)
+        let parsed = ClutchMarkdownCache.prose(for: source)
+        guard let needle = highlightNeedle, !needle.isEmpty else { return parsed }
+        return ThreadFindHighlight.mark(needle, in: parsed)
     }
 }
 
@@ -217,5 +228,38 @@ public struct ClutchCodeBlock: View {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             copied = false
         }
+    }
+}
+
+/// The mark that shows where the find bar found the words.
+///
+/// The mark is applied to text that was already parsed, so it lands on
+/// the words the owner reads and not on the markup around them.  Every
+/// place the needle appears is marked, because a row that matched is a
+/// row the owner is looking for wherever the words fall.
+enum ThreadFindHighlight {
+    /// The colour the match is marked with.
+    static let color = ClutchColor.accentWash
+
+    /// The text, with every place the needle appears marked.
+    static func mark(_ needle: String, in text: AttributedString) -> AttributedString {
+        guard !needle.isEmpty else { return text }
+        var marked = text
+        let plain = String(marked.characters)
+        let ns = plain as NSString
+        var search = NSRange(location: 0, length: ns.length)
+        while search.length > 0 {
+            let found = ns.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: search)
+            guard found.location != NSNotFound else { break }
+            guard let range = Range(found, in: plain),
+                  let lower = AttributedString.Index(range.lowerBound, within: marked),
+                  let upper = AttributedString.Index(range.upperBound, within: marked) else { break }
+            var slice = marked[lower..<upper]
+            slice.backgroundColor = color
+            marked[lower..<upper] = slice
+            let next = found.location + found.length
+            search = NSRange(location: next, length: ns.length - next)
+        }
+        return marked
     }
 }
