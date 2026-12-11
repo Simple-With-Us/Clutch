@@ -28,15 +28,13 @@ struct ApprovalsView: View {
 
     var body: some View {
         if work.waiting.isEmpty && work.running.isEmpty {
-            ContentUnavailableView(
-                "Nothing Waiting",
-                systemImage: "checkmark.circle",
-                description: Text("No approvals are waiting on this host.")
+            ClutchEmptyState(
+                .surface(title: "Nothing Waiting", systemImage: "checkmark.circle", description: "No approvals are waiting on this host.")
             )
         } else {
             List {
                 if !work.waiting.isEmpty {
-                    Section("Needs You") {
+                    Section {
                         ForEach(work.waiting) { approval in
                             Button {
                                 onOpenThread(approval.thread)
@@ -61,10 +59,12 @@ struct ApprovalsView: View {
                             .clutchFocusRing()
                             .accessibilityLabel("Approval wanted by \(approval.title)")
                         }
+                    } header: {
+                        ClutchSectionHeader("Needs You")
                     }
                 }
                 if !work.running.isEmpty {
-                    Section("Running") {
+                    Section {
                         ForEach(work.running) { run in
                             Button {
                                 onOpenThread(run.thread)
@@ -84,6 +84,8 @@ struct ApprovalsView: View {
                             .clutchFocusRing()
                             .accessibilityLabel("Running: \(run.title)")
                         }
+                    } header: {
+                        ClutchSectionHeader("Running")
                     }
                 }
             }

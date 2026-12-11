@@ -90,10 +90,8 @@ struct FolderView: View {
             case .loading:
                 ProgressView()
             case .failed(let reason):
-                ContentUnavailableView(
-                    "Cannot Read the Folder",
-                    systemImage: "folder.badge.questionmark",
-                    description: Text(reason)
+                ClutchEmptyState(
+                    .surface(title: "Cannot Read the Folder", systemImage: "folder.badge.questionmark", description: reason)
                 )
             case .idle, .ready:
                 EmptyView()
@@ -191,10 +189,8 @@ struct FolderPickerView: View {
                 case .loading:
                     ProgressView()
                 case .failed(let reason):
-                    ContentUnavailableView(
-                        "Cannot Read the Folder",
-                        systemImage: "folder.badge.questionmark",
-                        description: Text(reason)
+                    ClutchEmptyState(
+                        .surface(title: "Cannot Read the Folder", systemImage: "folder.badge.questionmark", description: reason)
                     )
                 case .idle, .ready:
                     EmptyView()
@@ -327,10 +323,8 @@ struct FilePreviewView: View {
             case .loading:
                 ProgressView()
             case .failed(let reason):
-                ContentUnavailableView(
-                    "Cannot Read the File",
-                    systemImage: "doc.badge.ellipsis",
-                    description: Text(reason)
+                ClutchEmptyState(
+                    .surface(title: "Cannot Read the File", systemImage: "doc.badge.ellipsis", description: reason)
                 )
             case .idle, .ready:
                 EmptyView()

@@ -46,15 +46,11 @@ public struct CronsView: View {
                 case .idle, .loading:
                     ProgressView("Loading Reminders…")
                 case .failed(let message):
-                    ContentUnavailableView {
-                        Label("Reminders Unavailable", systemImage: "clock.badge.exclamationmark")
-                    } description: {
-                        Text(message)
-                    } actions: {
+                    ClutchEmptyState(.surface(title: "Reminders Unavailable", systemImage: "clock.badge.exclamationmark", description: message)) {
                         Button("Try Again") { Task { await reload() } }
                     }
                 case .ready:
-                    ContentUnavailableView("No Reminders", systemImage: "clock", description: Text("Reminders a thread creates for itself will show here."))
+                    ClutchEmptyState(.surface(title: "No Reminders", systemImage: "clock", description: "Reminders a thread creates for itself will show here."))
                 }
             } else {
                 List {
