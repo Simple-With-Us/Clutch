@@ -180,10 +180,13 @@ struct ThreadSidebar: View {
                 }
 
                 if sessions.isEmpty && loading {
-                    ProgressView("Loading Threads…")
-                        .font(ClutchFont.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // The rail holds the shape of the threads that are
+                    // coming, in the rows the threads themselves use, so
+                    // the list does not jump when they land.
+                    ClutchSkeletonList(label: "Loading Threads", gap: ClutchSpacing.hair)
+                        .padding(.horizontal, ClutchSpacing.snug)
+                        .padding(.top, ClutchSpacing.cozy)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 } else if sessions.isEmpty {
                     emptyState
                 } else if visibleGroups.isEmpty {

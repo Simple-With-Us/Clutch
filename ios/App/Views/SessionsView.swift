@@ -547,8 +547,14 @@ public struct SessionsView: View {
     private var sidebar: some View {
         Group {
             if isInitialLoad && model.sessions.isEmpty && !hasActivity {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ClutchSkeletonList(
+                    label: "Loading Threads",
+                    titleRole: ClutchFont.body,
+                    metaRole: ClutchFont.caption
+                )
+                    .padding(.horizontal, ClutchSpacing.gutter)
+                    .padding(.top, ClutchSpacing.gutter)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 homeList
             }

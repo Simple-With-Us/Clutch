@@ -907,6 +907,7 @@ public struct ChatView: View {
             .inspector(isPresented: $showingInspector) {
                 MacInspector(
                     plan: plan,
+                    isLoading: phase == .loading,
                     usage: activeUsage,
                     lastTurn: latestTurnMetrics,
                     changes: threadChanges,
@@ -2220,11 +2221,11 @@ public struct ChatView: View {
             } else {
                 switch phase {
             case .loading:
-                Spacer()
-                ProgressView("Loading thread…")
-                    .font(ClutchFont.callout)
-                    .foregroundColor(.secondary)
-                Spacer()
+                // The thread holds the shape of the messages that are
+                // coming while it loads, so the transcript does not jump
+                // when they arrive.
+                ClutchSkeletonTranscript(label: "Loading Thread")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             case .failed(let message):
                 Spacer()
                 MacChatSetupCard(
@@ -3841,8 +3842,13 @@ struct MacSessionsSheet: View {
                             }
                         }
                     } else if error == nil {
-                        ProgressView("Loading threads…")
-                            .frame(maxHeight: .infinity)
+                        ClutchSkeletonList(
+                            label: "Loading Threads",
+                            titleRole: ClutchFont.body,
+                            metaRole: ClutchFont.caption
+                        )
+                            .padding(ClutchSpacing.gutter)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else {
                         Text("No threads loaded.")
                             .font(.body)
