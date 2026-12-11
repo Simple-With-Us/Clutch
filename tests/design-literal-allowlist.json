@@ -1,7 +1,7 @@
 {
   "ios/App/Views/ChatView.swift": {
     ".system(size: 11)": 3,
-    ".system(size: 12)": 3,
+    ".system(size: 12)": 2,
     ".system(size: 13)": 2,
     "cornerRadius: 8": 1,
     "cornerRadius: 10": 1,
@@ -43,8 +43,8 @@
     "cornerRadius: 10": 1
   },
   "ios/App/Views/ThreadSidebar.swift": {
-    ".system(size: 11)": 3,
-    ".system(size: 11, weight: .semibold)": 2,
+    ".system(size: 11)": 2,
+    ".system(size: 11, weight: .semibold)": 1,
     ".system(size: 12)": 2,
     ".system(size: 22)": 1,
     ".system(size: 12, weight: .semibold)": 4,
@@ -65,7 +65,6 @@
   },
   "ios/Mac/MacChatInputBar.swift": {
     ".system(size: 10)": 1,
-    ".system(size: 11)": 2,
     ".system(size: 15)": 3,
     ".system(size: 20)": 1,
     ".system(size: 24)": 2,

@@ -456,7 +456,7 @@ final class HostCatalog {
     /// mode, so this is established behavior, not a new privilege.
     private func localChatToken() -> String? {
         let path = (localClutchHome() as NSString).appendingPathComponent("chat-token")
-        guard let raw = try? String(contentsOf: path, encoding: .utf8) else { return nil }
+        guard let raw = try? String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8) else { return nil }
         let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return token.isEmpty ? nil : token
     }
@@ -469,7 +469,7 @@ final class HostCatalog {
     private func adoptLocalLaunchURL() {
         let path = (localClutchHome() as NSString).appendingPathComponent("web-launch-url")
         guard hosts.isEmpty else { return }
-        guard let raw = try? String(contentsOf: path, encoding: .utf8),
+        guard let raw = try? String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8),
               case .success(var payload) = PairingLink.parse(raw) else { return }
         if payload.chatToken == nil { payload.chatToken = localChatToken() }
         adoptedHost = pair(payload)
