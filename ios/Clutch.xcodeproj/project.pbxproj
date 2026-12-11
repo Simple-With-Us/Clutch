@@ -8,6 +8,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3538C9D1589441B08BFD8D13 /* ClutchTokenGalleryGoldenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8756DCA2F9CC5D4AD6A9EB47 /* ClutchTokenGalleryGoldenTests.swift */; };
+		4BE8C487D78FBBD0263704E8 /* ClutchTokenGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1870670819CD189200C1E35F /* ClutchTokenGallery.swift */; };
+		707B907D5A9DD62D0A5E9A2C /* Baselines in Resources */ = {isa = PBXBuildFile; fileRef = F906C580BDE84817FDF8848C /* Baselines */; };
 		E3F02764439666D631AF5F48 /* AttachmentPreviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1292C24A64A211FC1C032DD7 /* AttachmentPreviewSheet.swift */; };
 		A9D9765FBB995376A76DB303 /* AttachmentPreviewSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1292C24A64A211FC1C032DD7 /* AttachmentPreviewSheet.swift */; };
 		000C937BD8FAACEAE4AEE401 /* ClutchLiveUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8D5DA5717C010FE84631A3 /* ClutchLiveUITests.swift */; };
@@ -335,7 +338,9 @@
 		0215A08CC97DE1B4EB644A68 /* MacSurfaceSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSurfaceSetup.swift; sourceTree = "<group>"; };
 		02BD5C517F092893BF4C6806 /* MacWorkspaceCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWorkspaceCommands.swift; sourceTree = "<group>"; };
 		03D0F871D64D6329CCD18ED0 /* SessionThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionThreadView.swift; sourceTree = "<group>"; };
+		1870670819CD189200C1E35F /* ClutchTokenGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchTokenGallery.swift; sourceTree = "<group>"; };
 		7C4E9A1D2B3F480596C7E8A9 /* SnapshotVisibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotVisibility.swift; sourceTree = "<group>"; };
+		8756DCA2F9CC5D4AD6A9EB47 /* ClutchTokenGalleryGoldenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchTokenGalleryGoldenTests.swift; sourceTree = "<group>"; };
 		8D5FAB2E3C4D49608A7B8C9D /* DebugOverlayFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugOverlayFixture.swift; sourceTree = "<group>"; };
 		9E6ABC3D4E5F60718293A4B5 /* SnapshotVisibilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotVisibilityTests.swift; sourceTree = "<group>"; };
 		4A17C3D2E5B64091A8C3F201 /* ClutchErrorBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClutchErrorBanner.swift; sourceTree = "<group>"; };
@@ -496,6 +501,7 @@
 		F7557CEC6119624A419CE04F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		F81457A11AE35E90469E20EF /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		F8F71C66A5A5AEEBC8202DD4 /* HostStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostStore.swift; sourceTree = "<group>"; };
+		F906C580BDE84817FDF8848C /* Baselines */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Baselines; path = Tests/Baselines; sourceTree = SOURCE_ROOT; };
 		F98DF9BA0FC1C5A920BF2F81 /* ContextBreakdownTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextBreakdownTests.swift; sourceTree = "<group>"; };
 		FB8B087893FF01FA2CD9BF4C /* AppIcon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AppIcon.png; sourceTree = "<group>"; };
 		FCFC52CD4695F04BEDCB607E /* ChatViewMac.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatViewMac.swift; sourceTree = "<group>"; };
@@ -560,6 +566,8 @@
 		5612A184DE47308F2B9DE506 /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				8756DCA2F9CC5D4AD6A9EB47 /* ClutchTokenGalleryGoldenTests.swift */,
+				90FEC19906391AD5C388B5C0 /* Support */,
 				4253CFBA2E0393924D6B933E /* AttachmentPasteTests.swift */,
 				8D4F1C6B27A950E3D84B15F2A /* AttachmentPreviewTests.swift */,
 				CC6F8D9DAC104DB1E70F9274 /* ChatTurnBufferTests.swift */,
@@ -818,6 +826,14 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		90FEC19906391AD5C388B5C0 /* Support */ = {
+			isa = PBXGroup;
+			children = (
+				1870670819CD189200C1E35F /* ClutchTokenGallery.swift */,
+			);
+			path = Support;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -886,6 +902,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 321509117B6C2635B2F4F29D /* Build configuration list for PBXNativeTarget "ClutchTests" */;
 			buildPhases = (
+				65E08A065CDDF5B34C351DA0 /* Resources */,
 				D77BEDF043225826F5977FD7 /* Sources */,
 			);
 			buildRules = (
@@ -1067,6 +1084,14 @@
 				05DE5020A9AB44EF70CAA2E1 /* AppIcon.png in Resources */,
 				620636170E702B79470DEB71 /* Assets.xcassets in Resources */,
 				9902FD6254313C42BE793C3E /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		65E08A065CDDF5B34C351DA0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				707B907D5A9DD62D0A5E9A2C /* Baselines in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1316,6 +1341,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				D1CC874AEA7FB51240B238C6 /* AttachmentPasteTests.swift in Sources */,
+				3538C9D1589441B08BFD8D13 /* ClutchTokenGalleryGoldenTests.swift in Sources */,
+				4BE8C487D78FBBD0263704E8 /* ClutchTokenGallery.swift in Sources */,
 				3C7A5E9B14D82F6095A3C71E /* AttachmentPreviewTests.swift in Sources */,
 				FB1FA20093CEB7B9D54B2D66 /* ChatTurnBufferTests.swift in Sources */,
 				AE0DBB6CDB5125CEE2D65F4C /* ClutchActivityTests.swift in Sources */,

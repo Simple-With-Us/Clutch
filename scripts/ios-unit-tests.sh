@@ -27,6 +27,20 @@ log() { printf 'ios-unit-tests: %s\n' "$1" >&2; }
 # shellcheck source=lib/ios-simulator.sh
 source "$REPO_ROOT/scripts/lib/ios-simulator.sh"
 
+# The token gallery's golden image is recorded by a run that is asked to
+# record it.  The test runner does not inherit the environment of this
+# shell, so the ask travels in a TEST_RUNNER_ prefixed variable and in a
+# file at the root of the checkout, which the runner can reach even when it
+# is sandboxed.
+export TEST_RUNNER_CLUTCH_TOKEN_RECORD="${CLUTCH_TOKEN_RECORD:-}"
+export CLUTCH_TOKEN_RECORD="${CLUTCH_TOKEN_RECORD:-}"
+
+RECORD_FLAG="$REPO_ROOT/.clutch-record-snapshots"
+if [ "${CLUTCH_TOKEN_RECORD:-}" = "1" ]; then
+  printf 'record\n' > "$RECORD_FLAG"
+  trap 'rm -f "$RECORD_FLAG"' EXIT
+fi
+
 cd "$IOS_DIR" || exit 1
 xcodegen generate || exit 1
 
