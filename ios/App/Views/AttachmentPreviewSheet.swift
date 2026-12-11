@@ -87,6 +87,13 @@ public struct AttachmentPreviewSheet: View {
     /// What the sheet is showing right now.
     @State private var state: PreviewState = .loading
 
+    /// The read that is current.
+    ///
+    /// A read that lands after the owner has turned to another page must
+    /// not put the page the owner left back on screen, so every read
+    /// takes a number and only the newest read may change the state.
+    @State private var read: Int = 0
+
     @Environment(\.dismiss) private var dismiss
 
     public init(file: AttachmentPreviewFile) {
@@ -196,10 +203,15 @@ public struct AttachmentPreviewSheet: View {
     /// reading the file again.
     @MainActor
     private func load() async {
+        read += 1
+        let token = read
         let url = file.url
         let decoded = await Task.detached(priority: .userInitiated) {
             AttachmentPreviewDecoder.decode(url)
         }.value
+        // A read that is no longer the newest one is a read of a file the
+        // owner has already left, so it changes nothing.
+        guard token == read else { return }
         if let decoded {
             state = previewState(for: decoded)
         } else {
@@ -220,9 +232,15 @@ public struct AttachmentPreviewSheet: View {
     /// Turns to another page of the document.
     ///
     /// The read happens away from the main thread, the same way the first
-    /// page is read, and the result lands in the state.
+    /// page is read, and the result lands in the state.  The turn takes
+    /// a number as it happens, so a page that is turned to later is the
+    /// page that stays on screen even when an earlier read lands after
+    /// it.
+    @MainActor
     private func turn(to page: Int) {
-        Task { await loadPage(page) }
+        read += 1
+        let token = read
+        Task { await loadPage(page, token: token) }
     }
 
     /// Reads one page of the document and puts it on screen.
@@ -230,7 +248,7 @@ public struct AttachmentPreviewSheet: View {
     /// A page that has nowhere to go never moves, so the last page stays
     /// the last page.
     @MainActor
-    private func loadPage(_ page: Int) async {
+    private func loadPage(_ page: Int, token: Int) async {
         guard case .document(_, let document) = state else { return }
         let target = min(max(page, 1), document.pageCount)
         guard target != document.page else { return }
@@ -238,7 +256,14 @@ public struct AttachmentPreviewSheet: View {
         let decoded = await Task.detached(priority: .userInitiated) {
             AttachmentPreviewDecoder.decode(url, page: target)
         }.value
+        // The read that lands is the one the owner is waiting for only
+        // while it is still the newest one, so a slow decode cannot put
+        // back a page the owner has already left.
+        guard token == read else { return }
         guard let decoded else { return }
+        // The page that comes back is the page that was asked for, so a
+        // read of another page changes nothing.
+        guard decoded.document.page == target else { return }
         state = .document(decoded.swiftUIImage, decoded.document)
     }
 }
