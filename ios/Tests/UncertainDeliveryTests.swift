@@ -272,27 +272,114 @@ final class UncertainDeliveryTests: XCTestCase {
         // The words are in the history:  the host took the turn, so the
         // failure is over.
         XCTAssertEqual(
-            ThreadCheck.outcome(hostHasThePrompt: true, historyMayBeTruncated: false),
+            ThreadCheck.outcome(
+                hostHasThePrompt: true,
+                historyMayBeTruncated: false,
+                historyLoaded: true
+            ),
             .hostTookTheTurn
         )
         // The words are not in the history and the history holds every
         // turn:  the host never took it, so the turn can be sent again.
         XCTAssertEqual(
-            ThreadCheck.outcome(hostHasThePrompt: false, historyMayBeTruncated: false),
+            ThreadCheck.outcome(
+                hostHasThePrompt: false,
+                historyMayBeTruncated: false,
+                historyLoaded: true
+            ),
             .hostNeverTookTheTurn
         )
         // A history too short to hold every turn cannot prove that the
         // host never took the turn.
         XCTAssertEqual(
-            ThreadCheck.outcome(hostHasThePrompt: false, historyMayBeTruncated: true),
+            ThreadCheck.outcome(
+                hostHasThePrompt: false,
+                historyMayBeTruncated: true,
+                historyLoaded: true
+            ),
             .historyTooShortToTell
         )
         // A truncated history that holds the words still says the host
         // took the turn.
         XCTAssertEqual(
-            ThreadCheck.outcome(hostHasThePrompt: true, historyMayBeTruncated: true),
+            ThreadCheck.outcome(
+                hostHasThePrompt: true,
+                historyMayBeTruncated: true,
+                historyLoaded: true
+            ),
             .hostTookTheTurn
         )
+    }
+
+    /// A check that never got the history has nothing to read.  The
+    /// transcript still on screen holds the failed turn's own words, so
+    /// it cannot be read as the host's truth in either direction.
+    func testTheCheckSaysNothingWhenTheHistoryNeverArrived() {
+        // The history never loaded and the words are not on screen.
+        XCTAssertEqual(
+            ThreadCheck.outcome(
+                hostHasThePrompt: false,
+                historyMayBeTruncated: false,
+                historyLoaded: false
+            ),
+            .historyUnavailable
+        )
+        // The words are on screen, but only because the transcript still
+        // holds the failed turn's own bubble.  The host never said it
+        // took the turn, so the check may not say it either.
+        XCTAssertEqual(
+            ThreadCheck.outcome(
+                hostHasThePrompt: true,
+                historyMayBeTruncated: false,
+                historyLoaded: false
+            ),
+            .historyUnavailable
+        )
+        // A history that never arrived is not a history too short to
+        // tell:  that one says the host may have taken the turn, and this
+        // one says nothing at all.
+        XCTAssertEqual(
+            ThreadCheck.outcome(
+                hostHasThePrompt: false,
+                historyMayBeTruncated: true,
+                historyLoaded: false
+            ),
+            .historyUnavailable
+        )
+    }
+
+    /// The check must not read the transcript that is already on screen as
+    /// the host's truth when the reload never arrived.  That transcript
+    /// still holds the failed turn's own words, so reading it would claim
+    /// the host took the turn and drop the words on the floor.
+    @MainActor
+    func testACheckWithoutTheHistoryKeepsTheTurnUncertain() async throws {
+        let fixture = DeliveryFixture()
+        let model = fixture.model
+        defer { fixture.cleanUp() }
+        model.draft = "Ship the fix"
+        model.send()
+        try await fixture.waitForRequests(1)
+
+        fixture.requests[0].events.finish(throwing: ChatClientError.http(500))
+        try await fixture.waitUntil { !model.isSending }
+
+        let failed = try XCTUnwrap(model.failedTurn)
+        XCTAssertEqual(failed.delivery, .uncertain)
+
+        // A reload that is already running leaves the transcript exactly
+        // as it is, so no fresh history ever arrives.
+        model.phase = .loading
+        await model.checkFailedTurnAgainstThread()
+
+        // The turn is still uncertain:  the host never said it took the
+        // words, so the check may not say so either.
+        XCTAssertEqual(model.failedTurn?.delivery, .uncertain)
+        XCTAssertFalse(model.canRetryFailedTurn)
+        // The words are still in the transcript.
+        XCTAssertTrue(model.bubbles.contains { $0.text == "Ship the fix" })
+        // And the owner is told the check could not be made.
+        XCTAssertTrue(model.sendError?.contains("not available") == true)
     }
 
     @MainActor

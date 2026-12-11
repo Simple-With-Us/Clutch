@@ -333,18 +333,20 @@ final class SessionThreadModel {
     /// transcript keeps the turn and offers the retry that is now safe.
     /// A history too short to hold every turn cannot prove that the host
     /// never took it, so the turn stays uncertain and the owner is sent
-    /// to the host.
+    /// to the host.  A history that never arrived says nothing at all,
+    /// so the turn stays uncertain there too.
     func checkFailedTurnAgainstThread() async {
         guard let failed = failedTurn, failed.delivery == .uncertain else { return }
         let text = failed.text
-        await fetch()
+        let historyLoaded = await fetch()
         let outcome = ThreadCheck.outcome(
             hostHasThePrompt: bubbles.contains {
                 $0.role == .user
                     && $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         == text.trimmingCharacters(in: .whitespacesAndNewlines)
             },
-            historyMayBeTruncated: historyCount >= Self.historyLimit
+            historyMayBeTruncated: historyCount >= Self.historyLimit,
+            historyLoaded: historyLoaded
         )
         switch outcome {
         case .hostTookTheTurn:
@@ -370,11 +372,26 @@ final class SessionThreadModel {
             sendError = "The host never took this turn.\u{00A0} Its words are in the transcript again, with a retry."
         case .historyTooShortToTell:
             sendError = "The thread history is too long to confirm this turn.\u{00A0} Check the host before sending it again."
+        case .historyUnavailable:
+            // The history never arrived, so the transcript on screen is
+            // still the one that holds this turn's own words.  Read as
+            // the host's truth it would claim the host took the turn and
+            // drop the words, so the delivery stays uncertain and the
+            // owner is sent to the host to look.
+            sendError = "The thread history was not available, so this turn could not be checked.\u{00A0} Check the host before sending it again."
         }
     }
 
-    private func fetch() async {
-        guard phase != .loading else { return }
+    /// Reloads the transcript from the host.
+    ///
+    /// The answer says whether a fresh history actually arrived.  A
+    /// reload that is already running, or that fails, leaves the
+    /// transcript on screen exactly as it was, and the words of the turn
+    /// that failed are still in it.  A caller that reads that transcript
+    /// as the host's truth reads its own optimistic bubble back.
+    @discardableResult
+    private func fetch() async -> Bool {
+        guard phase != .loading else { return false }
         phase = .loading
         do {
             let loaded = try await client.load(
@@ -421,8 +438,10 @@ final class SessionThreadModel {
             // last refusal was about a thread that would not open.
             sendError = nil
             phase = .ready
+            return true
         } catch {
             phase = .failed(error.localizedDescription)
+            return false
         }
     }
 
@@ -2567,6 +2586,7 @@ struct ThreadBubbleRow: View {
         }
         .buttonStyle(.plain)
         .clutchFocusRing()
+        .clutchTapTarget()
         .foregroundStyle(ClutchColor.warning)
         .accessibilityLabel("Check Thread")
         .help("Check The Thread")
