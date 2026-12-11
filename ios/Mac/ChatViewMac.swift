@@ -1089,6 +1089,13 @@ public struct ChatView: View {
                         title: session.title
                     ))
                 }
+                // Escape closes the Projects sheet whatever inside it holds
+                // the keyboard focus.  The list takes the focus as soon as
+                // the sheet opens on macOS 26, and the key is spent there
+                // before the sheet's own cancel shortcut can act on it, so
+                // the sheet stayed open and the reader had to reach for the
+                // mouse to get rid of it.
+                .onExitCommand { showingProjects = false }
             }
         }
         .sheet(isPresented: $showingFiles) {

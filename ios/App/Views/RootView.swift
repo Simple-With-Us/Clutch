@@ -143,6 +143,12 @@ struct RootView: View {
                 }
             }
         }
+        .overlay {
+            // The fixture is a test-only rectangle drawn over the app, so
+            // a capture can be checked against a surface that is covered.
+            // It draws nothing in a shipped build.
+            DebugOverlayFixture(rectangle: DebugLaunch.overlayFixture)
+        }
         .sheet(isPresented: $isShowingProjects) {
             #if os(macOS)
             ThreadProjectsView(hosts: store, initialProject: initialProject) { thread, previewCwd in
