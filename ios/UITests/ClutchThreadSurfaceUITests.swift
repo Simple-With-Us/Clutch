@@ -216,7 +216,7 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
 
         tap("clutch-project-usage")
         XCTAssertTrue(app.navigationBars["Project Usage"].waitForExistence(timeout: 20))
-        assertOutput("175", timeout: 20)
+        assertOutput("175")
         tap("clutch-project-usage-activity")
         tap("Last 7 Days")
         assertOutput("120")
