@@ -1389,6 +1389,11 @@ public struct SessionThreadView: View {
     /// Whether a drag is hovering the composer.
     @State private var isDropTargeted = false
     @State private var showMuseSignIn = false
+    /// The handoff’s own notice, when there is one.
+    ///
+    /// A handoff that did not reach the phone says so here, in the shared
+    /// banner, instead of passing for a send that happened.
+    @State private var handoffBanner: ClutchErrorBannerState?
     @State private var handoffMode: ClutchHandoffMode = .handoff
     @State private var showsHandoff = false
     @State private var destination: ThreadHandoffDestination?
@@ -1459,6 +1464,14 @@ public struct SessionThreadView: View {
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    Task { await sendToPhone() }
+                } label: {
+                    Image(systemName: "iphone")
+                }
+                .clutchTapTarget()
+                .accessibilityLabel("Send To Phone")
+                .help("Send this thread to the phone")
                 Button {
                     if showFind { closeFind() } else { openFind() }
                 } label: {
@@ -1837,6 +1850,40 @@ public struct SessionThreadView: View {
         showsHandoff = true
     }
 
+    /// Hands this thread to the phone.
+    ///
+    /// The host is the only always-on channel the two devices share, so
+    /// the handoff rides the host:  the host keeps it and the phone takes
+    /// it on its next poll.  A handoff that did not reach the phone says
+    /// so in the shared banner, rather than passing for a send.
+    private func sendToPhone() {
+        let payload = PhoneHandoffPayload(
+            hostOrigin: host.origin.absoluteString,
+            engine: engine,
+            sessionId: session.sessionId,
+            title: session.displayTitle
+        )
+        Task { @MainActor in
+            do {
+                let delivery = try await PhoneHandoffClient.send(payload, to: host)
+                handoffBanner = delivery.phoneReachable
+                    ? ClutchErrorBannerState(severity: .info, message: "The phone has this thread.")
+                    : ClutchErrorBannerState(
+                        severity: .error,
+                        message: Copy.gap(
+                            "The phone has not checked in with this host.",
+                            "The thread is waiting on the host for it."
+                        )
+                    )
+            } catch {
+                handoffBanner = ClutchErrorBannerState(
+                    severity: .error,
+                    message: PhoneHandoffClient.failureMessage(error)
+                )
+            }
+        }
+    }
+
     private var handoffEntries: [ClutchHandoffMessage] {
         model.bubbles.compactMap { bubble in
             guard model.committedMessageIDs.contains(bubble.id),
@@ -1915,6 +1962,9 @@ public struct SessionThreadView: View {
                                 if let metrics = model.turnMetrics[bubble.id] {
                                     ClutchTurnMetricsDisclosure(metrics: metrics)
                                 }
+                            }
+                            if let handoff = handoffBanner {
+                                ClutchErrorBanner(state: handoff)
                             }
                             if let error = model.sendError {
                                 ClutchErrorBanner(

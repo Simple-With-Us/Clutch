@@ -276,6 +276,8 @@ public struct ChatView: View {
     }
     @State private var thoughtLine: String?
     @State private var sendError: String?
+    /// The handoff’s own notice, when there is one.
+    @State private var handoffBanner: ClutchErrorBannerState?
     /// The engine's execution plan, as it last reported it.
     @State private var plan: [AcpPlanEntry] = []
     /// The permission requests the engine is waiting on, oldest first.
@@ -769,6 +771,63 @@ public struct ChatView: View {
         return isWorkspace ? "Workspace" : "Quick Chat"
     }
 
+    /// The session id of the thread on screen, when there is one.
+    ///
+    /// The Mac shows a thread three ways:  a preview of a stored thread, a
+    /// code thread that is running, and a live chat.  Each one names the
+    /// thread differently, and the handoff needs the id the host knows
+    /// the thread by.
+    private var handoffSessionId: String? {
+        previewTarget?.sessionId ?? previewSession?.remoteSessionId ?? codeRemoteId ?? sessionId
+    }
+
+    /// Hands the thread on screen to the phone.
+    ///
+    /// The host is the only always-on channel the two devices share, so
+    /// the handoff rides the host, and a handoff that did not reach the
+    /// phone says so in the shared banner rather than passing for a send.
+    private func sendToPhone() {
+        guard let host = activeHost else {
+            handoffBanner = ClutchErrorBannerState(
+                severity: .error,
+                message: "No host is paired on this Mac."
+            )
+            return
+        }
+        guard let sessionId = handoffSessionId else {
+            handoffBanner = ClutchErrorBannerState(
+                severity: .error,
+                message: "This thread has no session to hand off yet."
+            )
+            return
+        }
+        let payload = PhoneHandoffPayload(
+            hostOrigin: host.origin.absoluteString,
+            engine: engine.sidecarId,
+            sessionId: sessionId,
+            title: threadName
+        )
+        Task { @MainActor in
+            do {
+                let delivery = try await PhoneHandoffClient.send(payload, to: host)
+                handoffBanner = delivery.phoneReachable
+                    ? ClutchErrorBannerState(severity: .info, message: "The phone has this thread.")
+                    : ClutchErrorBannerState(
+                        severity: .error,
+                        message: Copy.gap(
+                            "The phone has not checked in with this host.",
+                            "The thread is waiting on the host for it."
+                        )
+                    )
+            } catch {
+                handoffBanner = ClutchErrorBannerState(
+                    severity: .error,
+                    message: PhoneHandoffClient.failureMessage(error)
+                )
+            }
+        }
+    }
+
     /// Tells the menu bar what this window's commands do.
     ///
     /// A menu item cannot reach the state of a view it does not own, so the
@@ -789,6 +848,9 @@ public struct ChatView: View {
         }
         registration.newWindow = {
             openNewThreadWindow()
+        }
+        registration.sendToPhone = {
+            sendToPhone()
         }
         registration.threadName = threadName
         commandRegistration = registration
@@ -936,6 +998,13 @@ public struct ChatView: View {
                     }
                     .accessibilityLabel("Export Transcript")
                     .help("Export Transcript")
+                    Button {
+                        sendToPhone()
+                    } label: {
+                        Image(systemName: "iphone")
+                    }
+                    .accessibilityLabel("Send To Phone")
+                    .help("Send this thread to the phone")
                     if isWorkspace {
                         if store != nil {
                             Button {
@@ -1253,6 +1322,11 @@ public struct ChatView: View {
         VStack(spacing: 0) {
             // Browsing another host or tool must not require starting a thread.
             modelStrip
+            if let banner = handoffBanner {
+                ClutchErrorBanner(state: banner)
+                    .padding(.horizontal, ClutchSpacing.base)
+                    .padding(.top, ClutchSpacing.tight)
+            }
             if isWorkspace && !isPreviewingThread {
                 cwdBar
             }
