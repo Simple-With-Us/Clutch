@@ -2074,7 +2074,7 @@ public struct SessionThreadView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .background(Color.clutchSecondaryBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .clipShape(RoundedRectangle(cornerRadius: ClutchRadius.composer))
                 .disabled(!composerEnabled)
             if model.isSending {
                 Button {
@@ -2132,7 +2132,7 @@ public struct SessionThreadView: View {
         }
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: ClutchRadius.composer)
                     .stroke(Color.accentColor, lineWidth: 2)
                     .padding(.horizontal, 8)
             }
@@ -2265,9 +2265,12 @@ public struct SessionThreadView: View {
             .frame(height: CGFloat(min(model.queuedTurns.count, 3)) * ClutchMetric.minTapTarget)
             .defaultScrollAnchor(.top)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: 10))
+        .clutchCard(insets: EdgeInsets(
+            top: ClutchSpacing.base,
+            leading: ClutchSpacing.gutter,
+            bottom: 0,
+            trailing: ClutchSpacing.gutter
+        ))
         .padding(.horizontal, 12)
     }
 

@@ -387,7 +387,7 @@ struct ThreadSidebar: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: 6))
+            .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: ClutchRadius.chip))
         }
         .menuStyle(.borderlessButton)
         .help(folderScope.map { "Showing this folder and its subfolders: \($0)" } ?? "Showing threads from all folders")
@@ -423,7 +423,7 @@ struct ThreadSidebar: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: 7))
+        .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: ClutchRadius.control))
         .padding(.horizontal, 10)
         .padding(.bottom, 8)
         #if os(macOS)
@@ -707,7 +707,7 @@ struct ThreadSidebarRow: View {
             isSelected || isLoading
                 ? Color.accentColor.opacity(0.18)
                 : isHovered ? Color.primary.opacity(0.06) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 6)
+            in: RoundedRectangle(cornerRadius: ClutchRadius.chip)
         )
         .contentShape(Rectangle())
     }

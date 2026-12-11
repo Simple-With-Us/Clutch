@@ -225,12 +225,16 @@ extension View {
 
 /// The one card treatment: padded surface, `card` radius, continuous
 /// corners.  Replaces the hand-rolled variants per surface.
+///
+/// The inset a card carries is part of the treatment, so a surface whose
+/// padding is not the same on every side asks for that inset and the shape
+/// still comes from here.  One card, one radius, one corner style.
 public struct ClutchCardStyle: ViewModifier {
-    let padding: CGFloat
+    let insets: EdgeInsets
 
     public func body(content: Content) -> some View {
         content
-            .padding(padding)
+            .padding(insets)
             .background(
                 ClutchColor.surface,
                 in: RoundedRectangle(cornerRadius: ClutchRadius.card, style: .continuous)
@@ -239,8 +243,14 @@ public struct ClutchCardStyle: ViewModifier {
 }
 
 extension View {
+    /// The card, inset the same amount on every side.
     public func clutchCard(padding: CGFloat = ClutchSpacing.gutter) -> some View {
-        modifier(ClutchCardStyle(padding: padding))
+        clutchCard(insets: EdgeInsets(top: padding, leading: padding, bottom: padding, trailing: padding))
+    }
+
+    /// The card, inset the way the surface needs it.
+    public func clutchCard(insets: EdgeInsets) -> some View {
+        modifier(ClutchCardStyle(insets: insets))
     }
 
     /// Grows an icon-only control to the minimum tap target so the whole
