@@ -191,11 +191,14 @@ public enum ClutchReadingColumn {
 // MARK: - Motion
 
 /// Motion durations.  `stream` is the near-instant tick a streaming
-/// transcript uses; the others are collapse and reveal transitions.
+/// transcript uses; `skeleton` is the slow pulse a loading placeholder
+/// runs; the others are collapse and reveal transitions.
 public enum ClutchMotion {
     public static let quick = Animation.easeInOut(duration: 0.15)
     public static let standard = Animation.easeInOut(duration: 0.2)
     public static let stream = Animation.linear(duration: 0.12)
+    /// The pulse a loading placeholder runs.
+    public static let skeleton = Animation.easeInOut(duration: 1.1)
 }
 
 /// Animates `value` unless the user asked for reduced motion, which the
@@ -527,5 +530,370 @@ private struct ClutchIdentifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+// MARK: - Skeleton
+
+/// The placeholder a surface draws while the content it will hold arrives.
+///
+/// A spinner says only that something is happening.  It does not say how
+/// much is coming or what shape it has, so the surface jumps when the
+/// content lands and the reader loses their place.  A skeleton draws the
+/// content's own shape in the content's own tokens, so the surface holds
+/// its layout and the content arrives into a place that already exists.
+///
+/// The skeleton is decorative.  It carries one accessibility label that
+/// names the surface as loading, so VoiceOver hears a loading state
+/// rather than an empty list, and the placeholder blocks themselves are
+/// hidden from it.
+public enum ClutchSkeleton {
+    /// The number of placeholder rows a loading list draws by default.
+    public static let defaultRowCount = 6
+
+    /// The number of placeholder steps a loading plan draws by default.
+    public static let defaultStepCount = 3
+
+    /// The fill a placeholder block is drawn in.
+    ///
+    /// Its own colour, a step away from the surface it stands on, so the
+    /// placeholder reads as an absence rather than as content, and it
+    /// follows the appearance.
+    public static let fill = Color.clutchDynamic(
+        light: (r: 0.855, g: 0.855, b: 0.878),
+        dark: (r: 0.216, g: 0.216, b: 0.231)
+    )
+
+    /// The corner radius of a placeholder line.
+    public static var radius: CGFloat { ClutchRadius.control }
+
+    /// The corner radius of a placeholder bubble, which is a bubble.
+    public static var bubbleRadius: CGFloat { ClutchRadius.bubble }
+
+    /// The gap between a row's two lines, which is the row's own gap.
+    public static var rowGap: CGFloat { ClutchSpacing.hair }
+
+    /// The gap between two placeholder rows.
+    public static var listGap: CGFloat { ClutchSpacing.base }
+
+    /// The share of the row a title line takes.
+    public static let titleShare: CGFloat = 0.55
+
+    /// The share of the row the line under the title takes.
+    public static let metaShare: CGFloat = 0.32
+
+    /// The share of the row a plan step's line takes.
+    public static let stepShare: CGFloat = 0.8
+
+    /// The shares of the reading column the placeholder bubbles take, in
+    /// the order they are drawn:  the agent's, the owner's, the agent's.
+    public static let bubbleShares: [CGFloat] = [0.62, 0.38, 0.48]
+
+    /// The edge of a placeholder mark, which is a picture and keeps its
+    /// own size.
+    public static let markSize: CGFloat = 12
+
+    /// The opacity a placeholder holds at while the pulse is at its dimmest.
+    public static let restingOpacity: Double = 0.55
+
+    /// The opacity a placeholder pulses up to.
+    public static let peakOpacity: Double = 1.0
+
+    /// The number of placeholder rows a loading list of `count` items draws.
+    ///
+    /// One row per item that is coming, and never a negative number of them.
+    public static func rowCount(for count: Int) -> Int {
+        max(count, 0)
+    }
+
+    /// The width a placeholder line takes inside an available width.
+    ///
+    /// The line takes a share of the room the row has and never more than
+    /// the reading measure, so a placeholder in a wide window does not draw
+    /// a bar wider than the text that will replace it.
+    public static func lineWidth(available: CGFloat, share: CGFloat) -> CGFloat {
+        max(0, ClutchReadingColumn.width(in: available) * share)
+    }
+
+    /// The opacity a placeholder draws at on a phase of the pulse.
+    ///
+    /// The pulse says the surface is working.  Reduce Motion takes it
+    /// away:  the placeholder holds at the resting opacity instead of
+    /// moving, so a surface that is loading does not shimmer for a reader
+    /// who asked for no motion.
+    public static func opacity(phase: Double, reduceMotion: Bool) -> Double {
+        guard !reduceMotion else { return restingOpacity }
+        let clamped = min(max(phase, 0), 1)
+        return restingOpacity + (peakOpacity - restingOpacity) * clamped
+    }
+
+    /// The animation of the pulse, or none at all when the reader asked for
+    /// less motion.
+    public static func animation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : ClutchMotion.skeleton
+    }
+}
+
+/// One placeholder line:  the shape a line of text will take.
+///
+/// The height comes from the type role the line stands in for and not from
+/// a number, so a reader who turns the text size up gets a taller
+/// placeholder, exactly as the text that replaces it gets taller.  The
+/// width is a share of the room the row has, so the placeholder holds the
+/// same proportion on a phone and in a Mac window.
+public struct ClutchSkeletonLine: View {
+    private let role: Font
+    private let share: CGFloat
+    private let alignment: Alignment
+
+    public init(role: Font, share: CGFloat, alignment: Alignment = .leading) {
+        self.role = role
+        self.share = share
+        self.alignment = alignment
+    }
+
+    public var body: some View {
+        // The text is the ruler:  it carries the role's own metrics and
+        // nothing else, so the placeholder is exactly as tall as the words
+        // that will land in it.
+        Text("Ag")
+            .font(role)
+            .lineLimit(1)
+            .opacity(0)
+            .accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay {
+                GeometryReader { proxy in
+                    RoundedRectangle(cornerRadius: ClutchSkeleton.radius, style: .continuous)
+                        .fill(ClutchSkeleton.fill)
+                        .frame(
+                            width: ClutchSkeleton.lineWidth(available: proxy.size.width, share: share),
+                            height: proxy.size.height
+                        )
+                        .frame(maxWidth: .infinity, alignment: alignment)
+                }
+            }
+    }
+}
+
+/// The placeholder row a loading list draws.
+///
+/// A thread row is a title and a line under it, and the placeholder draws
+/// those two lines in the roles the row itself uses, with the row's own
+/// gap and padding, so the content that arrives drops into a row that is
+/// already there.
+public struct ClutchSkeletonRow: View {
+    private let titleRole: Font
+    private let metaRole: Font
+    private let gap: CGFloat
+
+    public init(
+        titleRole: Font = ClutchFont.caption,
+        metaRole: Font = ClutchFont.micro,
+        gap: CGFloat = ClutchSkeleton.rowGap
+    ) {
+        self.titleRole = titleRole
+        self.metaRole = metaRole
+        self.gap = gap
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            ClutchSkeletonLine(role: titleRole, share: ClutchSkeleton.titleShare)
+            ClutchSkeletonLine(role: metaRole, share: ClutchSkeleton.metaShare)
+        }
+        .padding(.horizontal, ClutchSpacing.base)
+        .padding(.vertical, ClutchSpacing.snug)
+    }
+}
+
+/// The placeholder list a loading list surface draws.
+///
+/// The list draws one row per item that is coming, so the surface holds
+/// the height the content will take and the reader sees the shape of what
+/// is on its way.  It carries an accessibility label that names the
+/// surface as loading, because a decorative placeholder must not read to
+/// VoiceOver as an empty list.
+public struct ClutchSkeletonList: View {
+    private let rows: Int
+    private let label: String
+    private let titleRole: Font
+    private let metaRole: Font
+    private let gap: CGFloat
+
+    public init(
+        rows: Int = ClutchSkeleton.defaultRowCount,
+        label: String,
+        titleRole: Font = ClutchFont.caption,
+        metaRole: Font = ClutchFont.micro,
+        gap: CGFloat = ClutchSkeleton.listGap
+    ) {
+        self.rows = ClutchSkeleton.rowCount(for: rows)
+        self.label = label
+        self.titleRole = titleRole
+        self.metaRole = metaRole
+        self.gap = gap
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: gap) {
+            ForEach(0..<rows, id: \.self) { _ in
+                ClutchSkeletonRow(titleRole: titleRole, metaRole: metaRole)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .clutchSkeletonPulse()
+    }
+}
+
+/// One placeholder bubble:  the shape a message will take.
+///
+/// A message is a bubble, and the placeholder draws a bubble:  the same
+/// corner radius, the same padding inside it, and the same height as the
+/// text that will fill it.  The owner's own messages sit on the trailing
+/// edge and the agent's on the leading edge, as they do in the thread.
+public struct ClutchSkeletonBubble: View {
+    private let share: CGFloat
+    private let isFromOwner: Bool
+
+    public init(share: CGFloat, isFromOwner: Bool) {
+        self.share = share
+        self.isFromOwner = isFromOwner
+    }
+
+    public var body: some View {
+        Text("Ag")
+            .font(ClutchFont.body)
+            .lineLimit(1)
+            .opacity(0)
+            .accessibilityHidden(true)
+            .padding(.horizontal, ClutchSpacing.base)
+            .padding(.vertical, ClutchSpacing.snug)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay {
+                GeometryReader { proxy in
+                    // The bubble sits in the reading column, the way the
+                    // transcript does, so the placeholder and the thread
+                    // that replaces it start in the same place.
+                    let available = proxy.size.width - 2 * ClutchSpacing.gutter
+                    let edge = ClutchSpacing.gutter + ClutchReadingColumn.inset(in: available)
+                    RoundedRectangle(cornerRadius: ClutchSkeleton.bubbleRadius, style: .continuous)
+                        .fill(ClutchSkeleton.fill)
+                        .frame(
+                            width: ClutchSkeleton.lineWidth(available: available, share: share),
+                            height: proxy.size.height
+                        )
+                        .frame(maxWidth: .infinity, alignment: isFromOwner ? .trailing : .leading)
+                        .offset(x: isFromOwner ? -edge : edge)
+                }
+            }
+    }
+}
+
+/// The placeholder transcript a loading thread draws.
+///
+/// The thread's messages are bubbles, and the placeholder draws bubbles:
+/// the agent's on the leading edge, the owner's on the trailing edge.
+public struct ClutchSkeletonTranscript: View {
+    private let label: String
+
+    public init(label: String) {
+        self.label = label
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: ClutchSpacing.cozy) {
+            ForEach(Array(ClutchSkeleton.bubbleShares.enumerated()), id: \.offset) { index, share in
+                ClutchSkeletonBubble(share: share, isFromOwner: !index.isMultiple(of: 2))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .clutchSkeletonPulse()
+    }
+}
+
+/// One placeholder plan step:  the shape a step of the plan will take.
+///
+/// A step is a mark and a line of text, and the placeholder draws a mark
+/// and a line of text in the roles the plan itself uses.
+public struct ClutchSkeletonPlanStep: View {
+    private let share: CGFloat
+
+    public init(share: CGFloat = ClutchSkeleton.stepShare) {
+        self.share = share
+    }
+
+    public var body: some View {
+        HStack(alignment: .top, spacing: ClutchSpacing.tight) {
+            // The mark a step carries is a picture, and a picture keeps
+            // its own size.
+            RoundedRectangle(cornerRadius: ClutchSkeleton.radius, style: .continuous)
+                .fill(ClutchSkeleton.fill)
+                .frame(width: ClutchSkeleton.markSize, height: ClutchSkeleton.markSize)
+            ClutchSkeletonLine(role: ClutchFont.caption, share: share)
+        }
+    }
+}
+
+/// The placeholder plan a loading thread draws.
+///
+/// The plan is a list of steps, and the placeholder draws steps, so the
+/// section the plan will fill holds its shape while the engine reports it.
+public struct ClutchSkeletonPlan: View {
+    private let label: String
+    private let steps: Int
+
+    public init(label: String, steps: Int = ClutchSkeleton.defaultStepCount) {
+        self.label = label
+        self.steps = ClutchSkeleton.rowCount(for: steps)
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: ClutchSpacing.base) {
+            ForEach(0..<steps, id: \.self) { _ in
+                ClutchSkeletonPlanStep()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .clutchSkeletonPulse()
+    }
+}
+
+/// The pulse a skeleton runs, so a surface that is loading says so.
+///
+/// The pulse is a change of opacity, and a change of opacity is motion.
+/// Reduce Motion takes it away:  the placeholder holds at its resting
+/// opacity and does not move at all.
+public struct ClutchSkeletonPulseModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public func body(content: Content) -> some View {
+        if reduceMotion {
+            content.opacity(ClutchSkeleton.opacity(phase: 0, reduceMotion: true))
+        } else {
+            PhaseAnimator([0.0, 1.0]) { phase in
+                content
+                    .opacity(ClutchSkeleton.opacity(phase: phase, reduceMotion: reduceMotion))
+            } animation: { _ in
+                ClutchSkeleton.animation(reduceMotion: reduceMotion)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Runs the loading placeholder's pulse, unless Reduce Motion is on.
+    ///
+    /// The pulse is gated inside the modifier that draws it, the way the
+    /// focus ring's fade is, so a call site has nothing of its own to
+    /// gate.
+    public func clutchSkeletonPulse() -> some View {
+        modifier(ClutchSkeletonPulseModifier())
     }
 }

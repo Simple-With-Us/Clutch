@@ -1861,8 +1861,11 @@ public struct SessionThreadView: View {
     private var transcript: some View {
         switch model.phase {
         case .idle, .loading:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The thread holds the shape of the messages that are coming
+            // while it loads, so the transcript does not jump when they
+            // arrive.
+            ClutchSkeletonTranscript(label: "Loading Thread")
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn't Open Session", systemImage: "exclamationmark.triangle")
