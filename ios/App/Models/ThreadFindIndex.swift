@@ -217,6 +217,51 @@ public struct ThreadFindIndex: Equatable {
         // empty range keeps it in the count instead of dropping it.
         return NSRange(location: 0, length: 0)
     }
+
+    /// Every place the needle appears in a piece of words.
+    ///
+    /// The ranges are found the way a reader compares words:  without
+    /// regard to case, diacritics or width.  The find bar counts a row
+    /// when this returns anything, and the mark is drawn over the same
+    /// ranges, so a hit the bar reports is a hit the transcript marks.
+    ///
+    /// The first place is found the way the find bar has always found
+    /// it, so the mark lands where the bar says the hit is.  Every other
+    /// place is found with the same reader's comparison, so a needle
+    /// that matches in another width is marked as well as counted.
+    public static func ranges(of needle: String, in words: String) -> [NSRange] {
+        guard !needle.isEmpty else { return [] }
+        guard words.localizedStandardContains(needle) else { return [] }
+        var found: [NSRange] = []
+        if let standard = words.localizedStandardRange(of: needle) {
+            found.append(NSRange(standard, in: words))
+        }
+        let ns = words as NSString
+        var search = NSRange(location: 0, length: ns.length)
+        while search.length > 0 {
+            let hit = ns.range(
+                of: needle,
+                options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                range: search,
+                locale: .current
+            )
+            guard hit.location != NSNotFound else { break }
+            if !found.contains(where: { $0.location == hit.location }) {
+                found.append(hit)
+            }
+            let next = hit.location + hit.length
+            guard next < ns.length else { break }
+            search = NSRange(location: next, length: ns.length - next)
+        }
+        if found.isEmpty {
+            // The comparison says the words hold the needle even though
+            // no range could be pointed at it, so the row still counts:
+            // an empty range keeps it in the count instead of dropping
+            // it.
+            found.append(NSRange(location: 0, length: 0))
+        }
+        return found
+    }
 }
 
 // MARK: - Where the find bar is

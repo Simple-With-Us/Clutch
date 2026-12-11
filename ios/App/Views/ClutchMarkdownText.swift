@@ -242,23 +242,23 @@ enum ThreadFindHighlight {
     static let color = ClutchColor.accentWash
 
     /// The text, with every place the needle appears marked.
+    ///
+    /// The ranges come from the index, so the mark lands on every place
+    /// the find bar counted, including a place that holds the needle in
+    /// another width:  a hit the bar reports is always a hit the
+    /// transcript marks.
     static func mark(_ needle: String, in text: AttributedString) -> AttributedString {
         guard !needle.isEmpty else { return text }
         var marked = text
         let plain = String(marked.characters)
-        let ns = plain as NSString
-        var search = NSRange(location: 0, length: ns.length)
-        while search.length > 0 {
-            let found = ns.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: search)
-            guard found.location != NSNotFound else { break }
+        for found in ThreadFindIndex.ranges(of: needle, in: plain) {
+            guard found.length > 0 else { continue }
             guard let range = Range(found, in: plain),
                   let lower = AttributedString.Index(range.lowerBound, within: marked),
-                  let upper = AttributedString.Index(range.upperBound, within: marked) else { break }
+                  let upper = AttributedString.Index(range.upperBound, within: marked) else { continue }
             var slice = marked[lower..<upper]
             slice.backgroundColor = color
             marked[lower..<upper] = slice
-            let next = found.location + found.length
-            search = NSRange(location: next, length: ns.length - next)
         }
         return marked
     }
