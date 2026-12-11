@@ -79,6 +79,31 @@ enum DebugLaunch {
         #endif
     }
 
+    /// `-ClutchOverlayFixture <x>,<y>,<w>,<h>`: an opaque rectangle is
+    /// drawn over the app at this rectangle.
+    ///
+    /// The rectangle is in screen points.  A UI test needs a surface that
+    /// is covered to check that a capture notices, and the fixture draws
+    /// over the app rather than replacing it, so the row underneath stays
+    /// in the accessibility tree:  the capture has to notice that the
+    /// pixels are covered even though the row is still there to be found.
+    ///
+    /// The argument is debug-only, so a shipped build never draws a
+    /// rectangle over anything.
+    static var overlayFixture: CGRect? {
+        #if DEBUG
+        guard let raw = argumentValue(after: "-ClutchOverlayFixture") else { return nil }
+        let parts = raw.split(separator: ",")
+        guard parts.count == 4,
+              let x = Double(parts[0]), let y = Double(parts[1]),
+              let width = Double(parts[2]), let height = Double(parts[3]),
+              width > 0, height > 0 else { return nil }
+        return CGRect(x: x, y: y, width: width, height: height)
+        #else
+        return nil
+        #endif
+    }
+
     /// True when the run asked for a fixed window, which means the saved
     /// layout is not the layout under test.
     static var resetsLayout: Bool {
