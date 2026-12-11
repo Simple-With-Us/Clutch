@@ -19,6 +19,8 @@ struct MacChatInputBar: View {
     var onPaste: () -> Void = {}
     var onProviders: ([NSItemProvider]) -> Void = { _ in }
     @State private var isDropTargeted = false
+    /// The attachment open in Quick Look, if one is open.
+    @State private var previewedAttachment: PreviewedAttachment?
 
     @AppStorage(MacBusySendMode.storageKey)
     private var busySendModeRawValue = MacBusySendMode.defaultMode.rawValue
@@ -39,29 +41,10 @@ struct MacChatInputBar: View {
                 DictationAffordanceBanner(state: dictationState, horizontalInset: 0)
             }
             if !attachments.isEmpty {
-                HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
                     ForEach(attachments) { attachment in
-                        HStack(spacing: 4) {
-                            AttachmentThumbnail(attachment: attachment)
-                            Text(attachment.displayName)
-                                .font(.system(size: 11))
-                                .lineLimit(1)
-                            Button {
-                                onRemoveAttachment(attachment)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .clutchFocusRing()
-                            .accessibilityLabel("Remove \(attachment.displayName)")
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.clutchSecondaryBackground, in: Capsule())
+                        attachmentRow(attachment)
                     }
-                    Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 12)
             }
@@ -189,6 +172,70 @@ struct MacChatInputBar: View {
                     .padding(.horizontal, 8)
             }
         }
+        .sheet(item: $previewedAttachment) { item in
+            AttachmentQuickLookView(url: item.url, title: item.title)
+                .frame(minWidth: 520, minHeight: 360)
+                .onDisappear {
+                    // The bytes were written to a temporary file for Quick
+                    // Look, so the file goes when the sheet closes.
+                    AttachmentQuickLook.remove(item)
+                }
+        }
+    }
+
+    /// One attachment waiting on the next turn: the mark, the name, the
+    /// real size, a way to open it and a way to remove it.
+    private func attachmentRow(_ attachment: ChatAttachment) -> some View {
+        HStack(spacing: ClutchSpacing.base) {
+            AttachmentThumbnail(attachment: attachment)
+            VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                Text(attachment.displayName)
+                    .font(ClutchFont.caption)
+                    .lineLimit(1)
+                HStack(spacing: ClutchSpacing.tight) {
+                    Text(AttachmentPreview.sizeLabel(for: attachment))
+                        .font(ClutchFont.monoMicro)
+                        .foregroundStyle(.secondary)
+                    if let note = AttachmentPreview.presentation(for: attachment).note {
+                        Text(note)
+                            .font(ClutchFont.micro)
+                            .foregroundStyle(ClutchColor.warning)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                openPreview(attachment)
+            } label: {
+                Image(systemName: "eye")
+                    .font(ClutchFont.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .clutchFocusRing()
+            .accessibilityLabel("Open \(attachment.displayName)")
+            .help("Open \(attachment.displayName)")
+            Button {
+                onRemoveAttachment(attachment)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(ClutchFont.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .clutchFocusRing()
+            .accessibilityLabel("Remove \(attachment.displayName)")
+        }
+        .padding(.horizontal, ClutchSpacing.base)
+        .padding(.vertical, ClutchSpacing.tight)
+        .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: ClutchRadius.control))
+    }
+
+    /// Open an attachment in Quick Look.  The bytes travel as base64, so
+    /// they are written to a temporary file first.
+    private func openPreview(_ attachment: ChatAttachment) {
+        guard let item = AttachmentQuickLook.temporaryFile(for: attachment) else { return }
+        previewedAttachment = item
     }
 
     /// Tooltip for the Steer item. When steering is off it says why, so a

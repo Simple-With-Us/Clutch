@@ -235,11 +235,9 @@ public struct ChatView: View {
                                 .padding(.vertical, 4)
                             }
                             if let error = sendError {
-                                Text(error)
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(ClutchColor.danger)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 4)
+                                ClutchErrorBanner(
+                                    state: ClutchErrorBannerState(severity: .error, message: error)
+                                )
                             }
                             // The permission card sits above the composer, so
                             // the question the engine is asking is answered
@@ -1295,9 +1293,16 @@ struct ChatInputBar: View {
                 ForEach(attachments) { attachment in
                     HStack(spacing: 4) {
                         AttachmentThumbnail(attachment: attachment)
-                        Text(attachment.displayName)
-                            .font(.system(size: 11))
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                            Text(attachment.displayName)
+                                .font(.system(size: 11))
+                                .lineLimit(1)
+                            if let note = AttachmentPreview.presentation(for: attachment).note {
+                                Text(note)
+                                    .font(ClutchFont.micro)
+                                    .foregroundStyle(ClutchColor.warning)
+                            }
+                        }
                         Button {
                             attachments.removeAll { $0.id == attachment.id }
                         } label: {
