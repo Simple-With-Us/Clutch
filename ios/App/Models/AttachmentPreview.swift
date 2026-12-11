@@ -124,6 +124,69 @@ public enum AttachmentPreview: Equatable, Sendable {
         previewDirectoryURL.appendingPathComponent(temporaryFileName(for: attachment))
     }
 
+    // MARK: - Opening on the phone
+
+    /// The directory the files the phone opens live in.
+    ///
+    /// The phone's files sit in their own directory inside the preview
+    /// directory, so the cleanup that removes what an interrupted run left
+    /// behind can never reach a file the Mac app opened, and never reaches
+    /// anything else on the device.
+    public static var openedDirectoryURL: URL {
+        previewDirectoryURL.appendingPathComponent("opened", isDirectory: true)
+    }
+
+    /// The file an attachment's bytes are written to so the phone can open it.
+    public static func openedFileURL(for attachment: ChatAttachment) -> URL {
+        openedDirectoryURL.appendingPathComponent(temporaryFileName(for: attachment))
+    }
+
+    /// Writes an attachment's bytes to a file the phone can open.
+    ///
+    /// The name is a fresh UUID inside the phone's own directory, so
+    /// nothing the host sent can point the write somewhere else, and two
+    /// attachments never share a file.  The check says so out loud.
+    public static func writeOpenedFile(for attachment: ChatAttachment) -> URL? {
+        guard let data = Data(base64Encoded: attachment.data) else { return nil }
+        let directory = openedDirectoryURL
+        let url = openedFileURL(for: attachment)
+        guard url.deletingLastPathComponent().path == directory.path else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            return nil
+        }
+        return url
+    }
+
+    /// Removes a file the phone wrote for a preview, and nothing else.
+    ///
+    /// A file outside the phone's own directory is left alone:  the cleanup
+    /// only ever touches the files the app owns.
+    public static func removeOpenedFile(at url: URL) {
+        guard url.deletingLastPathComponent().path == openedDirectoryURL.path else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Removes the files an interrupted run left behind.
+    ///
+    /// An app that was killed with a preview open leaves its file on disk,
+    /// so the next run clears the phone's own directory of what it owns.
+    /// Files outside that directory are never touched.
+    @discardableResult
+    public static func sweepOpenedFiles() -> Int {
+        let manager = FileManager.default
+        let directory = openedDirectoryURL
+        guard let names = try? manager.contentsOfDirectory(atPath: directory.path) else { return 0 }
+        var removed = 0
+        for name in names {
+            removeOpenedFile(at: directory.appendingPathComponent(name))
+            removed += 1
+        }
+        return removed
+    }
+
     /// The extension a temporary file carries.
     ///
     /// It comes from the media type, and only letters and digits survive,
@@ -155,5 +218,22 @@ public enum AttachmentPreview: Equatable, Sendable {
         guard let data = Data(base64Encoded: base64),
               let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
         return CGImageSourceGetCount(source) > 0
+    }
+}
+
+
+/// An attachment written to a file so the phone can open it.
+///
+/// The file is the app's own:  it lives in the phone's preview directory
+/// under a name the app chose, and it is removed when the preview closes.
+public struct OpenedAttachment: Identifiable, Equatable {
+    public let id: String
+    public let url: URL
+    public let title: String
+
+    public init(id: String, url: URL, title: String) {
+        self.id = id
+        self.url = url
+        self.title = title
     }
 }

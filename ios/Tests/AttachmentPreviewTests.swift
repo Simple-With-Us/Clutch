@@ -157,6 +157,116 @@ final class AttachmentPreviewTests: XCTestCase {
         XCTAssertNotEqual(AttachmentPreview.temporaryFileName(for: first), AttachmentPreview.temporaryFileName(for: second))
     }
 
+    // MARK: - Opening on the phone
+
+    /// The file an attachment is opened from lands in the phone's own
+    /// directory, and the file is there to be opened.
+    func testTheOpenedFileLandsInThePhonesOwnDirectory() throws {
+        let attachment = anImage()
+        defer { AttachmentPreview.removeOpenedFile(at: AttachmentPreview.openedFileURL(for: attachment)) }
+        let url = try XCTUnwrap(AttachmentPreview.writeOpenedFile(for: attachment))
+        XCTAssertEqual(url.deletingLastPathComponent().path, AttachmentPreview.openedDirectoryURL.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    /// A file the phone opens carries the bytes it was opened from, so the
+    /// preview shows the attachment and not an empty file.
+    func testTheOpenedFileCarriesTheAttachmentBytes() throws {
+        let attachment = anImage()
+        defer { AttachmentPreview.removeOpenedFile(at: AttachmentPreview.openedFileURL(for: attachment)) }
+        let url = try XCTUnwrap(AttachmentPreview.writeOpenedFile(for: attachment))
+        let written = try Data(contentsOf: url)
+        XCTAssertEqual(written, Data(base64Encoded: attachment.data))
+    }
+
+    /// A file the phone opens is a document too, not only an image.
+    func testADocumentOpensAsAFileThePhoneCanShow() throws {
+        let attachment = aDocument()
+        defer { AttachmentPreview.removeOpenedFile(at: AttachmentPreview.openedFileURL(for: attachment)) }
+        let url = try XCTUnwrap(AttachmentPreview.writeOpenedFile(for: attachment))
+        XCTAssertEqual(url.pathExtension, "pdf")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    /// The name of a file the phone opens never carries host text into the
+    /// path, so an id with a separator or a dot-dot cannot escape.
+    func testTheOpenedFileNameNeverCarriesHostTextIntoThePath() {
+        let hostile = ChatAttachment(
+            id: "../../etc/passwd",
+            mimeType: "image/png",
+            data: Self.pngBase64,
+            name: "../../escape.png"
+        )
+        let url = AttachmentPreview.openedFileURL(for: hostile)
+        XCTAssertEqual(url.deletingLastPathComponent().path, AttachmentPreview.openedDirectoryURL.path)
+        XCTAssertFalse(url.path.contains(".."))
+    }
+
+    /// Two attachments never share the file they are opened from.
+    func testTwoAttachmentsNeverShareAnOpenedFile() {
+        let first = AttachmentPreview.openedFileURL(for: anImage())
+        let second = AttachmentPreview.openedFileURL(for: anImage())
+        XCTAssertNotEqual(first, second)
+    }
+
+    /// Closing a preview removes its file and leaves every other file
+    /// alone.
+    func testClosingAPreviewRemovesItsFileAndLeavesTheOthersAlone() throws {
+        let first = anImage()
+        let second = aDocument()
+        let firstURL = try XCTUnwrap(AttachmentPreview.writeOpenedFile(for: first))
+        let secondURL = try XCTUnwrap(AttachmentPreview.writeOpenedFile(for: second))
+        defer {
+            AttachmentPreview.removeOpenedFile(at: firstURL)
+            AttachmentPreview.removeOpenedFile(at: secondURL)
+        }
+        AttachmentPreview.removeOpenedFile(at: firstURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: firstURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secondURL.path))
+    }
+
+    /// An app that was killed with a preview open leaves its file behind,
+    /// and the next run clears it.
+    func testTheSweepRemovesWhatAnInterruptedRunLeftBehind() throws {
+        let attachment = anImage()
+        let url = try XCTUnwrap(AttachmentPreview.writeOpenedFile(for: attachment))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        AttachmentPreview.sweepOpenedFiles()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    /// The sweep never touches a file outside the phone's own directory,
+    /// so the cleanup cannot reach an unrelated file.
+    func testTheSweepNeverTouchesAFileOutsideThePhonesDirectory() throws {
+        let manager = FileManager.default
+        let directory = AttachmentPreview.previewDirectoryURL
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let outside = directory.appendingPathComponent("not-the-phones.txt")
+        try Data("keep me".utf8).write(to: outside)
+        defer { try? manager.removeItem(at: outside) }
+        AttachmentPreview.sweepOpenedFiles()
+        XCTAssertTrue(manager.fileExists(atPath: outside.path))
+    }
+
+    /// The sweep leaves a file the phone owns but has not opened alone
+    /// only when it is not in the phone's own directory.
+    func testTheSweepDoesNotRemoveAFileItDoesNotOwn() throws {
+        let manager = FileManager.default
+        let directory = AttachmentPreview.openedDirectoryURL
+        try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let stray = directory.appendingPathComponent("stray.txt")
+        try Data("mine".utf8).write(to: stray)
+        defer { try? manager.removeItem(at: stray) }
+        AttachmentPreview.sweepOpenedFiles()
+        XCTAssertFalse(manager.fileExists(atPath: stray.path))
+    }
+
+    /// An attachment whose bytes cannot be read opens nothing.
+    func testAnAttachmentThatCannotBeReadOpensNothing() {
+        let broken = ChatAttachment(mimeType: "image/png", data: "not base64 at all", name: "broken.png")
+        XCTAssertNil(AttachmentPreview.writeOpenedFile(for: broken))
+    }
+
     /// A media type with no extension still gets a safe one.
     func testAMediaTypeWithNoExtensionStillGetsASafeOne() {
         let attachment = ChatAttachment(id: "x", mimeType: "not-a-media-type", data: "", name: "x")

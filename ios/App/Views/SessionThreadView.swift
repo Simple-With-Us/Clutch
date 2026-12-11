@@ -2327,6 +2327,9 @@ public struct SessionThreadView: View {
                                     .foregroundStyle(ClutchColor.warning)
                             }
                         }
+                        #if os(iOS)
+                        AttachmentOpenButton(attachment: attachment)
+                        #endif
                         Button {
                             model.attachments.removeAll { $0.id == attachment.id }
                         } label: {

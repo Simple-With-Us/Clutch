@@ -1303,6 +1303,9 @@ struct ChatInputBar: View {
                                     .foregroundStyle(ClutchColor.warning)
                             }
                         }
+                        #if os(iOS)
+                        AttachmentOpenButton(attachment: attachment)
+                        #endif
                         Button {
                             attachments.removeAll { $0.id == attachment.id }
                         } label: {

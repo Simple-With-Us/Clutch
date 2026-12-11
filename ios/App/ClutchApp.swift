@@ -24,6 +24,10 @@ struct ClutchApp: App {
         SentryTelemetry.start()
         #if os(iOS)
         MetricKitForwarder.shared.start()
+        // A preview the app was killed with leaves its file behind, so the
+        // next run clears the phone's own preview directory of what it
+        // owns.  Files outside that directory are never touched.
+        AttachmentPreview.sweepOpenedFiles()
         #endif
         // The delegate is what lets an action on a notification answer the
         // request, and it has to be in place before a notification arrives:

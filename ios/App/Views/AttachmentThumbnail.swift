@@ -1,5 +1,6 @@
 import SwiftUI
 #if os(iOS)
+import QuickLook
 import UIKit
 #elseif os(macOS)
 import AppKit
@@ -117,3 +118,90 @@ public struct AttachmentThumbnail: View {
     }
     #endif
 }
+
+
+#if os(iOS)
+
+/// The control that opens an attachment on the phone.
+///
+/// The control is its own button, so it is never the Remove button beside
+/// it, and it names the file it opens for VoiceOver.  Opening writes the
+/// attachment's bytes to a file the app owns and shows it in Quick Look,
+/// the view the phone already ships for opening a file:  an image and a
+/// PDF open the same way, and neither asks a host for anything.
+///
+/// The composer keeps its draft and its attachment while the preview is
+/// open, and the file is removed when the preview closes.
+struct AttachmentOpenButton: View {
+    let attachment: ChatAttachment
+
+    /// The attachment being opened, or nil when nothing is open.
+    @State private var opened: OpenedAttachment?
+
+    var body: some View {
+        Button {
+            guard let url = AttachmentPreview.writeOpenedFile(for: attachment) else { return }
+            opened = OpenedAttachment(id: attachment.id, url: url, title: attachment.displayName)
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(ClutchFont.micro)
+                .foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .clutchFocusRing()
+        .clutchTapTarget()
+        .accessibilityLabel("Open \(attachment.displayName)")
+        .sheet(item: $opened) { item in
+            AttachmentOpenSheet(url: item.url)
+        }
+    }
+}
+
+/// The sheet that shows an opened attachment.
+///
+/// Quick Look shows the file the app wrote, and the file is removed when
+/// the sheet goes away, so a preview the owner opened and closed leaves
+/// nothing behind.  A preview the app was killed with leaves its file
+/// behind, and the next run clears it.
+struct AttachmentOpenSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {
+        context.coordinator.url = url
+        controller.reloadData()
+    }
+
+    static func dismantleUIViewController(_ controller: QLPreviewController, coordinator: Coordinator) {
+        if let url = coordinator.url {
+            AttachmentPreview.removeOpenedFile(at: url)
+        }
+        coordinator.url = nil
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// The file Quick Look is asked for.
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        var url: URL?
+
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int {
+            url == nil ? 0 : 1
+        }
+
+        func previewController(
+            _ controller: QLPreviewController,
+            previewItemAt index: Int
+        ) -> QLPreviewItem {
+            guard let url else { return NSURL(fileURLWithPath: "/dev/null") }
+            return url as NSURL
+        }
+    }
+}
+
+#endif
