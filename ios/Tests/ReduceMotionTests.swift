@@ -81,10 +81,11 @@ final class ReduceMotionTests: XCTestCase {
     /// * A site is a line that animates, transitions, or reaches for the
     ///   shared animation helper.  The helper is one, because it is the
     ///   animation a surface asks for by name.
-    /// * A site passes when the file it lives in reads the setting, or when
-    ///   the line itself names the setting or one of the helpers that read
-    ///   it.  A file that reads the setting once is a file that knows about
-    ///   it, and a line that names a helper is a line that goes through it.
+    /// * A site passes when the site itself honours the setting:  the line
+    ///   names it, or the line reaches for a helper that reads it, or the
+    ///   expression the site is part of names either one.  A file that
+    ///   reads the setting once is not enough:  an unrelated read in the
+    ///   file would let a new ungated animation sit beside it and pass.
     /// * The focus ring is not counted on its own.  The ring fades with the
     ///   focus, and the fade is gated inside the modifier that draws it, so
     ///   the call site has nothing of its own to gate.
@@ -104,11 +105,11 @@ final class ReduceMotionTests: XCTestCase {
         for file in files {
             let contents = try String(contentsOf: file, encoding: .utf8)
             let relative = Self.relativePath(of: file, under: root)
-            let fileReadsTheSetting = contents.contains("accessibilityReduceMotion")
-            for (index, line) in contents.components(separatedBy: .newlines).enumerated() {
+            let lines = contents.components(separatedBy: .newlines)
+            for (index, line) in lines.enumerated() {
                 guard Self.isAnimationSite(line) else { continue }
                 sites += 1
-                if fileReadsTheSetting || Self.namesTheSetting(line) { continue }
+                if Self.honoursTheSetting(lines, at: index) { continue }
                 ungated.append("\(relative):\(index + 1)")
             }
         }
@@ -254,5 +255,33 @@ final class ReduceMotionTests: XCTestCase {
             || line.contains("ClutchMotion")
             || line.contains("ClutchFocusRing")
             || line.contains("clutchAnimation")
+    }
+
+    /// How many lines around a site the site's own expression can span.
+    ///
+    /// A site is a call, and a call is usually written across more than one
+    /// line:  the animation is named on one line and the setting that
+    /// takes it away on the next.
+    private static let expressionReach = 3
+
+    /// Whether the animation at `index` honours Reduce Motion.
+    ///
+    /// The site is judged on its own expression and not on the file it
+    /// lives in.  A file that reads the setting once is a file that knows
+    /// about it, but it says nothing about the animation next to it:  a
+    /// new animation that does not honour the setting has to fail here,
+    /// even in a file that already honours it somewhere else.
+    ///
+    /// The site's own lines are read, so an expression written across
+    /// several lines is judged whole.  A helper counts as well, because a
+    /// helper that reads the setting is the gate:  a surface that animates
+    /// through it is gated whatever animation it asks for.
+    private static func honoursTheSetting(_ lines: [String], at index: Int) -> Bool {
+        let last = min(index + expressionReach, lines.count - 1)
+        guard index <= last else { return false }
+        for line in lines[index...last] {
+            if Self.namesTheSetting(line) { return true }
+        }
+        return false
     }
 }
