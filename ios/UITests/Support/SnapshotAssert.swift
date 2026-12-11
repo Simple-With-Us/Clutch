@@ -3,6 +3,29 @@ import Foundation
 import ImageIO
 import XCTest
 
+/// What a capture found when it looked at the surface.
+///
+/// The UI test target cannot link the app module, so this is the test
+/// side's copy of the app's `SnapshotVisibility`:  the same three
+/// answers, so a test reads the way the app's model does.
+enum SnapshotVisibility: Equatable {
+    case visible
+    case absent
+    case occluded
+
+    /// The reason, in one plain line.
+    var reason: String {
+        switch self {
+        case .visible:
+            return "the row is in the surface and nothing is drawn over it"
+        case .absent:
+            return "the row is not in the surface"
+        case .occluded:
+            return "the row is in the surface but another view is drawn over it"
+        }
+    }
+}
+
 /// Compares a captured surface against a checked-in baseline image.
 ///
 /// The baseline lives in the test bundle as `Baselines/<name>.png`.  A
@@ -28,6 +51,20 @@ import XCTest
 /// A surface with no baseline is not compared, and the run says which one
 /// was not compared rather than skipping the test:  the capture was
 /// checked, and the comparison is what the gap is about.
+///
+/// The content check is presence in the accessibility tree, and not the
+/// pixels.  A surface can carry the row in its tree while another view is
+/// drawn over all of it, and the tree on its own cannot tell the two
+/// apart.  The check therefore asks what is drawn on top of the row as
+/// well, and a row that is covered fails the run instead of leaving a
+/// picture of the wrong thing behind.
+///
+/// The cover is looked for in the surface's accessibility tree.  A cover
+/// that is in the tree is found, and a cover that is outside the tree is
+/// not:  a view that draws over the row and stays out of the tree is a
+/// cover a tree-based check cannot see, and the helper says so rather
+/// than claiming a capture is clear when it has not looked at every
+/// pixel.
 ///
 /// Record a baseline by running the suite with `CLUTCH_RECORD_SNAPSHOTS=1`
 /// and `CLUTCH_SNAPSHOT_DIR` pointing at the baselines folder.  The recorded
@@ -140,6 +177,12 @@ extension XCTestCase {
     /// draws without the content it is supposed to carry fails here instead
     /// of producing a picture of a wrong screen that nobody looks at.
     ///
+    /// The content check is presence in the accessibility tree:  a
+    /// surface can carry the row in its tree while another view is drawn
+    /// over all of it.  A covered row therefore fails the run with a
+    /// message of its own, and a row that is missing keeps the message it
+    /// always had.
+    ///
     /// The capture is attached to the test, so the picture the assertions
     /// were made against is in the result bundle with the result.
     @discardableResult
@@ -217,9 +260,19 @@ extension XCTestCase {
         }
 
         for expected in expects {
-            guard Self.shows(expected, in: element) else {
+            switch Self.visibility(of: expected, in: element) {
+            case .visible:
+                continue
+            case .absent:
                 XCTFail(
                     "\(name) does not show \"\(expected)\"",
+                    file: file,
+                    line: line
+                )
+                return nil
+            case .occluded:
+                XCTFail(
+                    "\(name) does not show \"\(expected)\": the row is in the accessibility tree but another view is drawn over it",
                     file: file,
                     line: line
                 )
@@ -236,7 +289,23 @@ extension XCTestCase {
     /// elements in the captured surface's own subtree, and the element
     /// has to be inside the captured surface:  an element that is there
     /// but scrolled out of the picture is not shown by it.
+    ///
+    /// This is presence in the accessibility tree and not the pixels:  a
+    /// surface can carry the row in its tree while another view is drawn
+    /// over all of it.  `snapshotVisibility(of:in:)` is the check that
+    /// tells the two apart, and it is what the capture fails on.
     private static func shows(_ expected: String, in surface: XCUIElement) -> Bool {
+        matchElement(named: expected, in: surface) != nil
+    }
+
+    /// The element in the surface named `expected`, when it is there.
+    ///
+    /// Any of the matches will do:  the surface may hold the same name
+    /// more than once, and it is the one inside the picture that counts.
+    private static func matchElement(
+        named expected: String,
+        in surface: XCUIElement
+    ) -> XCUIElement? {
         let predicate = NSPredicate(
             format: "identifier == %@ OR label == %@ OR label CONTAINS %@",
             expected,
@@ -247,12 +316,131 @@ extension XCTestCase {
             .descendants(matching: .any)
             .matching(predicate)
             .allElementsBoundByIndex
-        guard !matches.isEmpty else { return false }
+        guard !matches.isEmpty else { return nil }
         let surfaceFrame = surface.frame
-        guard !surfaceFrame.isEmpty else { return false }
-        // Any of the matches will do:  the surface may hold the same name
-        // more than once, and it is the one inside the picture that counts.
-        return matches.contains { surfaceFrame.intersects($0.frame) }
+        guard !surfaceFrame.isEmpty else { return nil }
+        return matches.first { surfaceFrame.intersects($0.frame) }
+    }
+
+    /// What the surface showed when it was asked about `expected`.
+    ///
+    /// The answer is a value and not a failure, so a test can ask the
+    /// surface what it found and decide for itself what to do about it.
+    ///
+    /// The answer is `.visible` when the row is in the surface's tree,
+    /// inside the surface, and nothing is drawn over it.  It is
+    /// `.absent` when the row is not in the tree, or is in the tree but
+    /// outside the surface.  It is `.occluded` when the row is there and
+    /// another view is drawn over all of it.
+    func snapshotVisibility(of expected: String, in surface: XCUIElement) -> SnapshotVisibility {
+        Self.visibility(of: expected, in: surface)
+    }
+
+    /// The assessment the capture fails on.
+    private static func visibility(of expected: String, in surface: XCUIElement) -> SnapshotVisibility {
+        guard let match = matchElement(named: expected, in: surface) else { return .absent }
+        return isCoveredByAnotherView(match, in: surface) ? .occluded : .visible
+    }
+
+    /// True when another view is drawn over all of `element`.
+    ///
+    /// Two things have to hold, and both of them matter.  A different
+    /// element has to hold the whole of the row, and the row has to have
+    /// stopped being the thing a touch would land on.  A container that
+    /// holds the row is a container and not a cover, and a row that is
+    /// not hittable because it is disabled or off screen has not been
+    /// covered by anything.
+    ///
+    /// The cover is looked for in the surface's accessibility tree.  A
+    /// cover that is in the tree is found, and a cover that is outside
+    /// the tree is not:  a view that draws over the row and stays out of
+    /// the tree is a cover this check cannot see, because a tree-based
+    /// check only ever looks at what the tree holds.
+    ///
+    /// Every value the decision is made from is read once.  A read of a
+    /// frame, an identifier or a label is a separate accessibility round
+    /// trip, so a check that reads them again inside the loop asks the
+    /// tree the same question once per element and can take minutes on a
+    /// large tree.  The number of round trips is roughly linear in the
+    /// number of elements in the surface.
+    private static func isCoveredByAnotherView(
+        _ element: XCUIElement,
+        in surface: XCUIElement
+    ) -> Bool {
+        guard !element.isHittable else { return false }
+        let elementFacts = facts(of: element)
+        let inside = element
+            .descendants(matching: .any)
+            .allElementsBoundByIndex
+            .map { facts(of: $0) }
+        let candidates = surface.descendants(matching: .any).allElementsBoundByIndex
+        for candidate in candidates {
+            let candidateFacts = facts(of: candidate)
+            guard covers(candidateFacts.frame, elementFacts.frame) else { continue }
+            // The row is not a cover of itself:  the same frame with the
+            // same name is the row seen twice.
+            guard !isSame(candidateFacts, elementFacts) else { continue }
+            // A view drawn inside the row is part of the row.
+            guard !inside.contains(where: { isSame(candidateFacts, $0) }) else { continue }
+            // A container that holds the row is a container and not a cover.
+            let subtree = candidate
+                .descendants(matching: .any)
+                .allElementsBoundByIndex
+                .map { facts(of: $0) }
+            guard !subtree.contains(where: { isSame(elementFacts, $0) }) else { continue }
+            return true
+        }
+        return false
+    }
+
+    /// True when `covering` holds all of `covered`.
+    ///
+    /// The rule is the app model's rule:  a cover holds the whole of the
+    /// element on every side, and an edge that touches counts.  A
+    /// full-width banner over a full-width row shares the row's left and
+    /// right edges and still hides every pixel of it, so it is a cover.
+    ///
+    /// A frame the same size as the element holds it as well, and that
+    /// case is left to identity:  the caller excludes the element
+    /// itself, the views drawn inside it and the containers that hold it.
+    private static func covers(_ covering: CGRect, _ covered: CGRect) -> Bool {
+        guard !covering.isEmpty, !covered.isEmpty else { return false }
+        return covering.minX <= covered.minX
+            && covering.minY <= covered.minY
+            && covering.maxX >= covered.maxX
+            && covering.maxY >= covered.maxY
+    }
+
+    /// The values the decision about one element is made from.
+    ///
+    /// They are read once per element and kept, because a read of a
+    /// frame, an identifier or a label is a separate accessibility round
+    /// trip and a live element proxy would be asked again every time it
+    /// is mentioned.
+    private struct ElementFacts {
+        let frame: CGRect
+        let identifier: String
+        let label: String
+    }
+
+    /// The facts of one element, read once.
+    private static func facts(of element: XCUIElement) -> ElementFacts {
+        ElementFacts(
+            frame: element.frame,
+            identifier: element.identifier,
+            label: element.label
+        )
+    }
+
+    /// True when the two sets of facts are the same element.
+    ///
+    /// The same element is the same frame with the same name:  the
+    /// identifier when it has one, and the label when it has none.  The
+    /// facts are values, so the comparison itself costs no round trip.
+    private static func isSame(_ lhs: ElementFacts, _ rhs: ElementFacts) -> Bool {
+        guard lhs.frame == rhs.frame else { return false }
+        if !lhs.identifier.isEmpty { return lhs.identifier == rhs.identifier }
+        return lhs.label == rhs.label
     }
 
     /// The number of different colours in the picture.
