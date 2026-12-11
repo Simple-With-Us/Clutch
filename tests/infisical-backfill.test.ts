@@ -455,7 +455,13 @@ describe("clutch-infisical-env backfill", () => {
       const { stderr } = await runBackfill({ CLUTCH_INFISICAL_URL });
       expect(stderr).toContain("Infisical URL is invalid or unsafe");
     }
-  });
+    // This test runs the backfill four times, once for every unsafe URL
+    // shape that must be refused, and every run spawns a shell that sources
+    // the credential launcher, so it is far slower than a unit test and needs
+    // a budget of its own.  The default five second limit is not enough on a
+    // loaded machine, and the failure looks like a broken URL check rather
+    // than a slow fixture.
+  }, 30_000);
 
   it("does not load service tokens from broad-permission or symlinked credential files", async () => {
     const home = mkdtempSync(join(tmpdir(), "clutch-unsafe-token-file-"));
