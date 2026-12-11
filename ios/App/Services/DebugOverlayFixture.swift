@@ -56,7 +56,11 @@ private struct DebugOverlayFixtureLayer: UIViewRepresentable {
     let rectangle: CGRect
 
     func makeUIView(context: Context) -> DebugOverlayCover {
-        DebugOverlayCover(rectangle: rectangle)
+        // The cover is a plain view, so it is made with a frame and the
+        // rectangle is set on it afterwards.
+        let cover = DebugOverlayCover(frame: .zero)
+        cover.rectangle = rectangle
+        return cover
     }
 
     func updateUIView(_ view: DebugOverlayCover, context: Context) {
