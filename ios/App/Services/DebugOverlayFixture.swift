@@ -12,6 +12,12 @@ import UIKit
 /// capture that also asks what is drawn on top of it fails, which is
 /// the difference the fixture is here to make.
 ///
+/// The cover is deliberately in the accessibility tree, with an
+/// identifier of its own, so the detection path the capture uses is
+/// the one a real cover takes.  A cover outside the tree is a case a
+/// tree-based check cannot see, and the fixture does not stand in for
+/// that case.
+///
 /// It is a debug-only fixture.  A shipped build reads no launch
 /// argument, so the rectangle is never drawn there.
 struct DebugOverlayFixture: View {

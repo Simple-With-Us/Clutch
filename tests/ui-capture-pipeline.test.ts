@@ -176,6 +176,24 @@ describe("the capture helper sees a row that is covered", () => {
     expect(helper).toContain("presence in the accessibility tree");
   });
 
+  it("says that a cover outside the tree is a cover it cannot see", () => {
+    // The check finds a cover that is in the surface's accessibility
+    // tree.  A cover outside the tree is not found, and the helper says
+    // so where a reader of it will find it, instead of claiming a
+    // capture is clear when it has not looked at every pixel.
+    expect(helper).toContain("in the surface's accessibility tree");
+    expect(helper).toContain("cannot see");
+  });
+
+  it("says the fixture's cover is deliberately discoverable", () => {
+    // The fixture's cover is in the tree on purpose, so the detection
+    // path the capture uses is the one a real cover takes.  A cover
+    // outside the tree is a case a tree-based check cannot see.
+    const fixture = read("ios/App/Services/DebugOverlayFixture.swift");
+    expect(fixture).toContain("deliberately in the accessibility tree");
+    expect(fixture).toContain("cannot see");
+  });
+
   it("answers with a value the suite can ask about", () => {
     // The assessment is a value and not a failure, so a test can ask the
     // surface what it found and decide for itself.

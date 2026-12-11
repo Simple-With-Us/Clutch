@@ -59,6 +59,13 @@ enum SnapshotVisibility: Equatable {
 /// well, and a row that is covered fails the run instead of leaving a
 /// picture of the wrong thing behind.
 ///
+/// The cover is looked for in the surface's accessibility tree.  A cover
+/// that is in the tree is found, and a cover that is outside the tree is
+/// not:  a view that draws over the row and stays out of the tree is a
+/// cover a tree-based check cannot see, and the helper says so rather
+/// than claiming a capture is clear when it has not looked at every
+/// pixel.
+///
 /// Record a baseline by running the suite with `CLUTCH_RECORD_SNAPSHOTS=1`
 /// and `CLUTCH_SNAPSHOT_DIR` pointing at the baselines folder.  The recorded
 /// PNG is the full-resolution capture, so a human can look at it; the
@@ -343,20 +350,44 @@ extension XCTestCase {
     /// holds the row is a container and not a cover, and a row that is
     /// not hittable because it is disabled or off screen has not been
     /// covered by anything.
+    ///
+    /// The cover is looked for in the surface's accessibility tree.  A
+    /// cover that is in the tree is found, and a cover that is outside
+    /// the tree is not:  a view that draws over the row and stays out of
+    /// the tree is a cover this check cannot see, because a tree-based
+    /// check only ever looks at what the tree holds.
+    ///
+    /// Every value the decision is made from is read once.  A read of a
+    /// frame, an identifier or a label is a separate accessibility round
+    /// trip, so a check that reads them again inside the loop asks the
+    /// tree the same question once per element and can take minutes on a
+    /// large tree.  The number of round trips is roughly linear in the
+    /// number of elements in the surface.
     private static func isCoveredByAnotherView(
         _ element: XCUIElement,
         in surface: XCUIElement
     ) -> Bool {
         guard !element.isHittable else { return false }
-        let inside = element.descendants(matching: .any).allElementsBoundByIndex
+        let elementFacts = facts(of: element)
+        let inside = element
+            .descendants(matching: .any)
+            .allElementsBoundByIndex
+            .map { facts(of: $0) }
         let candidates = surface.descendants(matching: .any).allElementsBoundByIndex
         for candidate in candidates {
-            guard covers(candidate.frame, element.frame) else { continue }
+            let candidateFacts = facts(of: candidate)
+            guard covers(candidateFacts.frame, elementFacts.frame) else { continue }
+            // The row is not a cover of itself:  the same frame with the
+            // same name is the row seen twice.
+            guard !isSame(candidateFacts, elementFacts) else { continue }
             // A view drawn inside the row is part of the row.
-            guard !isSame(candidate, in: inside) else { continue }
+            guard !inside.contains(where: { isSame(candidateFacts, $0) }) else { continue }
             // A container that holds the row is a container and not a cover.
-            let subtree = candidate.descendants(matching: .any).allElementsBoundByIndex
-            guard !isSame(element, in: subtree) else { continue }
+            let subtree = candidate
+                .descendants(matching: .any)
+                .allElementsBoundByIndex
+                .map { facts(of: $0) }
+            guard !subtree.contains(where: { isSame(elementFacts, $0) }) else { continue }
             return true
         }
         return false
@@ -365,24 +396,51 @@ extension XCTestCase {
     /// True when `covering` holds all of `covered`.
     ///
     /// The rule is the app model's rule:  a cover holds the whole of the
-    /// element on every side.  A frame the same size as the element is
-    /// the element seen twice, and a frame that overlaps part of it is a
-    /// neighbour and not a cover.
+    /// element on every side, and an edge that touches counts.  A
+    /// full-width banner over a full-width row shares the row's left and
+    /// right edges and still hides every pixel of it, so it is a cover.
+    ///
+    /// A frame the same size as the element holds it as well, and that
+    /// case is left to identity:  the caller excludes the element
+    /// itself, the views drawn inside it and the containers that hold it.
     private static func covers(_ covering: CGRect, _ covered: CGRect) -> Bool {
         guard !covering.isEmpty, !covered.isEmpty else { return false }
-        return covering.minX < covered.minX
-            && covering.minY < covered.minY
-            && covering.maxX > covered.maxX
-            && covering.maxY > covered.maxY
+        return covering.minX <= covered.minX
+            && covering.minY <= covered.minY
+            && covering.maxX >= covered.maxX
+            && covering.maxY >= covered.maxY
     }
 
-    /// True when the list holds the element itself.
-    private static func isSame(_ element: XCUIElement, in elements: [XCUIElement]) -> Bool {
-        elements.contains { other in
-            guard other.frame == element.frame else { return false }
-            if !element.identifier.isEmpty { return other.identifier == element.identifier }
-            return other.label == element.label
-        }
+    /// The values the decision about one element is made from.
+    ///
+    /// They are read once per element and kept, because a read of a
+    /// frame, an identifier or a label is a separate accessibility round
+    /// trip and a live element proxy would be asked again every time it
+    /// is mentioned.
+    private struct ElementFacts {
+        let frame: CGRect
+        let identifier: String
+        let label: String
+    }
+
+    /// The facts of one element, read once.
+    private static func facts(of element: XCUIElement) -> ElementFacts {
+        ElementFacts(
+            frame: element.frame,
+            identifier: element.identifier,
+            label: element.label
+        )
+    }
+
+    /// True when the two sets of facts are the same element.
+    ///
+    /// The same element is the same frame with the same name:  the
+    /// identifier when it has one, and the label when it has none.  The
+    /// facts are values, so the comparison itself costs no round trip.
+    private static func isSame(_ lhs: ElementFacts, _ rhs: ElementFacts) -> Bool {
+        guard lhs.frame == rhs.frame else { return false }
+        if !lhs.identifier.isEmpty { return lhs.identifier == rhs.identifier }
+        return lhs.label == rhs.label
     }
 
     /// The number of different colours in the picture.

@@ -26,18 +26,24 @@ enum SnapshotVisibility: Equatable {
 
 /// True when `coveringFrame` covers `elementFrame` completely.
 ///
-/// Coverage is strict.  A frame the same size as the element is the
-/// element seen twice and not a cover, and a frame that overlaps part
-/// of the element is a neighbour and not a cover.  Only a frame that
-/// holds the element on every side counts, because only that frame can
-/// hide every pixel of it.
+/// Coverage holds the element on every side, and an edge that touches
+/// counts.  A banner, a sheet or an alert that spans the width of a
+/// full-width row shares that row's left and right edges, and it still
+/// hides every pixel of the row, so it is a cover.  A frame that
+/// overlaps only part of the element is a neighbour and not a cover.
+///
+/// A frame the same size as the element holds it as well.  Whether that
+/// is the element seen twice or a different view drawn exactly over it
+/// is a question of identity, and this function works on frames alone:
+/// it cannot know it, so the caller excludes the element itself, the
+/// views drawn inside it and the containers that hold it.
 ///
 /// An empty frame covers nothing:  a row with no size is not on the
 /// screen to be hidden.
 func isCovered(elementFrame: CGRect, by coveringFrame: CGRect) -> Bool {
     guard !elementFrame.isEmpty, !coveringFrame.isEmpty else { return false }
-    return coveringFrame.minX < elementFrame.minX
-        && coveringFrame.minY < elementFrame.minY
-        && coveringFrame.maxX > elementFrame.maxX
-        && coveringFrame.maxY > elementFrame.maxY
+    return coveringFrame.minX <= elementFrame.minX
+        && coveringFrame.minY <= elementFrame.minY
+        && coveringFrame.maxX >= elementFrame.maxX
+        && coveringFrame.maxY >= elementFrame.maxY
 }
