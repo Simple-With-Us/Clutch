@@ -168,6 +168,7 @@ public struct ClutchCodeBlock: View {
                 }
                 .buttonStyle(.plain)
                 .clutchFocusRing()
+                .clutchTapTarget()
                 .accessibilityLabel(copied ? "Copied" : "Copy Code")
                 .help(copied ? "Copied" : "Copy Code")
             }
