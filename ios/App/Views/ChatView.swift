@@ -1170,6 +1170,8 @@ struct AgentThreadView: UIViewControllerRepresentable {
 /// one, or queues for the next turn otherwise, and the send button becomes
 /// the stop control.
 struct ChatInputBar: View {
+    /// The attachment the owner has open for preview.
+    @StateObject private var previewSession = AttachmentPreviewSession()
     @Binding var draft: String
     var sending: Bool
     var isDictating: Bool = false
@@ -1303,6 +1305,9 @@ struct ChatInputBar: View {
                                     .foregroundStyle(ClutchColor.warning)
                             }
                         }
+                        AttachmentOpenButton(attachment: attachment) {
+                            previewSession.open(attachment)
+                        }
                         Button {
                             attachments.removeAll { $0.id == attachment.id }
                         } label: {
@@ -1321,6 +1326,7 @@ struct ChatInputBar: View {
                 }
             }
         }
+        .attachmentPreview(previewSession)
     }
 
     /// Take providers from a paste command or a drop.

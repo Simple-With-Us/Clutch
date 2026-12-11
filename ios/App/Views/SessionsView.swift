@@ -1495,6 +1495,8 @@ struct NewThreadSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var model: NewThreadModel
+    /// The attachment the owner has open for preview.
+    @StateObject private var previewSession = AttachmentPreviewSession()
     @State private var showMuseSignIn = false
     @State private var pickedPhoto: PhotosPickerItem?
     @State private var showAttachMenu = false
@@ -2045,6 +2047,9 @@ struct NewThreadSheet: View {
                                     .foregroundStyle(ClutchColor.warning)
                             }
                         }
+                        AttachmentOpenButton(attachment: attachment) {
+                            previewSession.open(attachment)
+                        }
                         Button {
                             model.attachments.removeAll { $0.id == attachment.id }
                         } label: {
@@ -2063,6 +2068,7 @@ struct NewThreadSheet: View {
                 }
             }
         }
+        .attachmentPreview(previewSession)
     }
 
     /// Take providers from a paste command or a drop.
