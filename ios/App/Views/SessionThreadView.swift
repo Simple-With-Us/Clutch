@@ -341,54 +341,57 @@ final class SessionThreadModel {
     ///
     /// A reload replaces the transcript with the host's history, so the
     /// turn that failed may or may not be in it.  The host's history
-    /// carries no prompt id, so the check does not look for the words of
-    /// the turn:  it counts the prompts with those words that the
-    /// transcript already showed, and counts them again in the history
-    /// the host sent.  One more prompt is this attempt, and the host took
-    /// the turn, so the failure is over and the transcript says so.
+    /// carries no id for a prompt, so the check cannot tell this
+    /// attempt from another turn that carried the same words:  a client
+    /// on another device may have sent the same words while the check
+    /// was running.  A check that read such a prompt as this attempt
+    /// would clear a turn that may still be running, so the check never
+    /// says the host took the turn.  It says what the host's history
+    /// carries:  the words of the attempt, or none of them.
     ///
-    /// No new prompt says the opposite of what the owner needs to know:
-    /// the host may have taken the turn and not shown it yet, and a
-    /// history too short to hold every turn cannot say anything either.
-    /// So the turn stays uncertain in both cases, the words stay in the
-    /// transcript, and the owner is sent to the host.  A history that
-    /// never arrived says nothing at all, so the turn stays uncertain
-    /// there too.
+    /// A history that carries the words leaves them in the transcript as
+    /// the host's own copy, so the failed bubble is not added a second
+    /// time.  A history that does not carry them leaves the turn's words
+    /// only in the local bubble, so that bubble is put back.  Either way
+    /// the turn stays uncertain, the words are kept, and the owner is
+    /// sent to the host.  A history too short to hold every turn cannot
+    /// say anything, and a history that never arrived has nothing to
+    /// read.
     func checkFailedTurnAgainstThread() async {
         guard let failed = failedTurn, failed.delivery == .uncertain else { return }
         let text = failed.text
-        // The prompts the transcript already showed, so a prompt with
-        // these words that was already there is not read as this
-        // attempt landing.  The failed turn's own bubble is the local
-        // copy of the attempt, so it does not count either.
-        let before = ThreadCheck.matchingPromptCount(
-            in: Self.userPromptTexts(in: bubbles, excluding: failed.bubbleId),
-            text: text
-        )
         let historyLoaded = await fetch()
         // After the reload the transcript is the host's own history, so
-        // the prompts in it are the host's prompts.
-        let after = historyLoaded
-            ? ThreadCheck.matchingPromptCount(in: Self.userPromptTexts(in: bubbles), text: text)
-            : 0
+        // the prompts in it are the host's prompts.  The failed turn's
+        // own bubble is the local copy of the attempt, so it does not
+        // count as the host's words either.
+        let hostHasTheWords = historyLoaded
+            && ThreadCheck.hasTheWords(
+                in: Self.userPromptTexts(in: bubbles, excluding: failed.bubbleId),
+                text: text
+            )
         let outcome = ThreadCheck.outcome(
-            attemptWasAccepted: after > before,
+            hostHasTheWords: hostHasTheWords,
             historyMayBeTruncated: historyCount >= Self.historyLimit,
             historyLoaded: historyLoaded
         )
         switch outcome {
-        case .hostTookTheTurn:
-            // The host took it, so the turn is running on the thread and
-            // there is nothing to send again.
-            failedTurn = nil
-            sendError = "The host took this turn.\u{00A0} It is running on the thread."
+        case .hostHasTheWordsButNotThisTurn:
+            // The host's history carries these words, but nothing ties
+            // them to this attempt:  the host's history carries no id for
+            // a prompt, so another client may have sent the same words.
+            // The turn may still be running, so it stays uncertain:  no
+            // retry is offered and the owner is sent to the host to
+            // look.  The words are already in the transcript as the
+            // host's own copy, so the failed bubble is not added a
+            // second time.
+            sendError = "The host's history shows these words, but the check cannot tell whether this is the turn that failed.\u{00A0} It may still be running, so it cannot be sent again from here."
         case .hostHasNotShownTheTurn:
-            // The host's history arrived and does not show this attempt:
-            // the words are not there, or they were already there before
-            // the attempt was made.  Neither says the host refused the
-            // turn, and the host may have taken it and not shown it yet,
-            // so the turn stays uncertain:  the words stay in the
-            // transcript, no retry is offered, and the owner is sent to
+            // The host's history arrived and does not carry these words:
+            // the host may have taken the turn and not shown it yet, so
+            // the turn stays uncertain.  The words are only in the local
+            // bubble now, so that bubble is put back:  the transcript
+            // keeps them, no retry is offered, and the owner is sent to
             // the host to look.
             if !bubbles.contains(where: { $0.id == failed.bubbleId }) {
                 bubbles.append(ThreadBubbleItem(id: failed.bubbleId, role: .user, text: text))
