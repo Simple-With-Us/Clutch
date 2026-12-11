@@ -351,7 +351,7 @@ private struct HostRow: View {
                         .font(.body.weight(.semibold))
                     if host.isMiniMaxCodeOnly {
                         Text(host.kindLabel)
-                            .font(.system(size: 9, weight: .bold))
+                            .font(ClutchFont.sectionLabel)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
