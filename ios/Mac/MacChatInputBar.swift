@@ -52,7 +52,7 @@ struct MacChatInputBar: View {
             HStack(alignment: .bottom, spacing: 8) {
                 Button(action: onMic) {
                     Image(systemName: isDictating ? "mic.fill" : "mic")
-                        .font(.system(size: 15))
+                        .font(ClutchFont.callout)
                         .foregroundStyle(isDictating ? Color.red : Color.secondary)
                 }
                 .buttonStyle(.plain)
@@ -62,7 +62,7 @@ struct MacChatInputBar: View {
 
                 Button(action: onAttach) {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 15))
+                        .font(ClutchFont.callout)
                         .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.plain)
@@ -72,7 +72,7 @@ struct MacChatInputBar: View {
 
                 Button(action: onPaste) {
                     Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 15))
+                        .font(ClutchFont.callout)
                         .foregroundStyle(Color.secondary)
                 }
                 .buttonStyle(.plain)
@@ -114,6 +114,9 @@ struct MacChatInputBar: View {
                         .help(steerHelp)
                     } label: {
                         Image(systemName: "ellipsis.circle")
+                            // The size stays fixed on purpose:  the glyph is a
+                            // graphic, not text, and a glyph that scaled with
+                            // Dynamic Type would break the button row.
                             .font(.system(size: 20))
                     }
                     .menuStyle(.borderlessButton)
@@ -122,6 +125,9 @@ struct MacChatInputBar: View {
 
                     Button(action: onStop) {
                         Image(systemName: "stop.circle.fill")
+                            // The size stays fixed on purpose:  the glyph is a
+                            // graphic, not text, and a glyph that scaled with
+                            // Dynamic Type would break the button row.
                             .font(.system(size: 24))
                             .foregroundStyle(.red)
                     }
@@ -132,6 +138,9 @@ struct MacChatInputBar: View {
                 } else {
                     Button(action: onSend) {
                         Image(systemName: "arrow.up.circle.fill")
+                            // The size stays fixed on purpose:  the glyph is a
+                            // graphic, not text, and a glyph that scaled with
+                            // Dynamic Type would break the button row.
                             .font(.system(size: 24))
                     }
                     .buttonStyle(.plain)
@@ -145,12 +154,12 @@ struct MacChatInputBar: View {
 
             HStack(spacing: 8) {
                 Text(footerText)
-                    .font(.system(size: 10))
+                    .font(ClutchFont.micro)
                     .foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
                 if draft.count >= 200 {
                     Text("\(draft.count)")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(ClutchFont.monoMicro)
                         .foregroundStyle(.tertiary)
                 }
             }

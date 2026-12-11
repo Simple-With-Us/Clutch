@@ -113,13 +113,22 @@ public enum TurnFailureOutcome: Equatable {
 
 /// What a check of the thread found about a turn whose delivery was
 /// uncertain.
+///
+/// The host's history carries no id for a prompt, so a prompt with the
+/// attempt's words cannot be tied to this attempt:  another client may
+/// have sent the same words.  A check that read such a prompt as the
+/// attempt would clear a turn that may still be running, so no outcome
+/// here claims the host took the turn.
 public enum ThreadCheckOutcome: Equatable {
-    /// The host took the turn:  its words are in the history, so the
-    /// failure is over.
-    case hostTookTheTurn
-    /// The host never took the turn:  it certainly never landed, so the
-    /// words can be sent again.
-    case hostNeverTookTheTurn
+    /// The host's history carries a prompt with the attempt's words, but
+    /// nothing ties that prompt to this attempt:  another client may
+    /// have sent the same words.  The turn may still be running, so it
+    /// stays uncertain.
+    case hostHasTheWordsButNotThisTurn
+    /// The host's history arrived and carries no prompt with the
+    /// attempt's words:  the host may have taken the turn and not shown
+    /// it yet, so the turn stays uncertain.
+    case hostHasNotShownTheTurn
     /// The history cannot hold every turn, so it cannot say.
     case historyTooShortToTell
     /// The history never arrived, so the check has nothing to read.
@@ -128,27 +137,57 @@ public enum ThreadCheckOutcome: Equatable {
 
 /// Reads what a check of the thread found.
 ///
-/// The check reloads the transcript from the host.  The words of the turn
-/// in that history mean the host took it.  Their absence means the host
-/// never took it, unless the history is too short to hold every turn:  a
-/// truncated history cannot prove a negative, so the turn stays uncertain
-/// and the owner is sent to the host.
+/// The check reloads the transcript from the host.  The host's history
+/// carries no id for a prompt, so the words of an attempt cannot be
+/// told from the words of another turn that carried the same text:  a
+/// client on another device may have sent the same words while the
+/// check was running.  So the check never says the host took the turn.
+/// What it can say is what the host's history carries:  the words of the
+/// attempt, or none of them.
 ///
-/// A check that never got the history has nothing to read.  The
-/// transcript still on screen is the one that holds the words of the turn
-/// that failed, so it cannot be read as the host's truth in either
+/// The count of the prompts with those words cannot say which attempt
+/// they are, so it is not read as one.  A history that carries one more
+/// prompt with those words than the transcript showed may carry another
+/// client's prompt, and a check that read it as this attempt would clear
+/// a turn that may still be running.
+///
+/// A history too short to hold every turn cannot say anything either
+/// way.  A check that never got the history has nothing to read:  the
+/// transcript still on screen is the one that holds the words of the
+/// turn that failed, so it cannot be read as the host's truth in either
 /// direction:  it would claim the host took a turn it never saw, or offer
 /// a second copy of words the host already has.
 public enum ThreadCheck {
     /// The outcome of a check.
+    ///
+    /// The caller says what the host's history carries:  the attempt's
+    /// words, or none of them.  It never says the host took the turn,
+    /// because nothing in the history can be tied to the attempt.
     public static func outcome(
-        hostHasThePrompt: Bool,
+        hostHasTheWords: Bool,
         historyMayBeTruncated: Bool,
         historyLoaded: Bool
     ) -> ThreadCheckOutcome {
         if !historyLoaded { return .historyUnavailable }
-        if hostHasThePrompt { return .hostTookTheTurn }
+        // The history is a tail of the thread, so the newest prompts are
+        // the ones it holds:  a slice too short to hold every turn still
+        // says the host has these words.
+        if hostHasTheWords { return .hostHasTheWordsButNotThisTurn }
         if historyMayBeTruncated { return .historyTooShortToTell }
-        return .hostNeverTookTheTurn
+        return .hostHasNotShownTheTurn
+    }
+
+    /// Whether the host's history carries the attempt's words.
+    ///
+    /// The words are compared the way the transcript compares them, with
+    /// the spaces at the ends taken off, so a prompt that was sent with
+    /// a trailing space counts as the same words.
+    ///
+    /// The words are not the attempt:  the host's history carries no id
+    /// for a prompt, so a prompt with these words may be another
+    /// client's.
+    public static func hasTheWords(in prompts: [String], text: String) -> Bool {
+        let wanted = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return prompts.contains { $0.trimmingCharacters(in: .whitespacesAndNewlines) == wanted }
     }
 }

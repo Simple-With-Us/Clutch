@@ -103,10 +103,24 @@ public enum AttachmentPreview: Equatable, Sendable {
     /// The directory the previewable copies of attachments live in.
     public static let previewDirectoryName = "clutch-attachments"
 
+    /// The directory the phone preview copies live in, inside the preview
+    /// directory.
+    ///
+    /// The Mac app opens an attachment with Quick Look and keeps that file
+    /// open while it is on screen, so the phone's own preview files live in
+    /// a directory of their own:  a phone preview that sweeps up after an
+    /// interrupted exit can never take the file a Mac preview is showing.
+    public static let phonePreviewDirectoryName = "phone-preview"
+
     /// The directory the previewable copies of attachments live in.
     public static var previewDirectoryURL: URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent(previewDirectoryName, isDirectory: true)
+    }
+
+    /// The directory the phone preview copies of attachments live in.
+    public static var phonePreviewDirectoryURL: URL {
+        previewDirectoryURL.appendingPathComponent(phonePreviewDirectoryName, isDirectory: true)
     }
 
     /// The name of the temporary file an attachment's bytes are written to.
@@ -155,5 +169,134 @@ public enum AttachmentPreview: Equatable, Sendable {
         guard let data = Data(base64Encoded: base64),
               let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
         return CGImageSourceGetCount(source) > 0
+    }
+}
+
+/// A local copy of one attachment, written so it can be opened.
+///
+/// The bytes travel base64 inside the chat request, so opening an
+/// attachment means writing them to a file the app owns.  The name is a
+/// fresh UUID inside the app's own preview directory, so nothing the host
+/// sent can point the write somewhere else and two attachments never share
+/// a file.
+public struct AttachmentPreviewFile: Identifiable, Equatable {
+    /// The id of the attachment the file holds.
+    public let id: String
+    /// The file the bytes were written to.
+    public let url: URL
+    /// The name the owner gave the attachment.
+    public let title: String
+
+    public init(id: String, url: URL, title: String) {
+        self.id = id
+        self.url = url
+        self.title = title
+    }
+}
+
+extension AttachmentPreview {
+    /// Writes an attachment's bytes to a file the app owns, or nil when
+    /// they cannot be read or written.
+    ///
+    /// The file name is a UUID inside the preview directory, so the write
+    /// can only land there.
+    public static func writePreviewFile(for attachment: ChatAttachment) -> AttachmentPreviewFile? {
+        guard let data = Data(base64Encoded: attachment.data) else { return nil }
+        let directory = phonePreviewDirectoryURL
+        let url = directory.appendingPathComponent(temporaryFileName(for: attachment))
+        guard url.deletingLastPathComponent().path == directory.path else { return nil }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            return nil
+        }
+        return AttachmentPreviewFile(id: attachment.id, url: url, title: attachment.displayName)
+    }
+
+    /// Whether a file is one the app wrote for a preview.
+    ///
+    /// The file has to sit in the preview directory and carry the app's own
+    /// name shape: a UUID and an extension of letters and digits.  A file
+    /// that fails either test is not the app's, and the app never removes
+    /// it.
+    public static func isOwnedPreviewFile(at url: URL) -> Bool {
+        guard url.deletingLastPathComponent().path == phonePreviewDirectoryURL.path else { return false }
+        let name = url.lastPathComponent
+        guard let dot = name.lastIndex(of: ".") else { return false }
+        let stem = String(name[name.startIndex..<dot])
+        let ext = String(name[name.index(after: dot)...])
+        guard !ext.isEmpty, ext.allSatisfy({ $0.isLetter || $0.isNumber }) else { return false }
+        return UUID(uuidString: stem) != nil
+    }
+
+    /// Removes a preview file, and only a file the app owns.
+    ///
+    /// A file that is not the app's is left exactly where it is.
+    @discardableResult
+    public static func removePreviewFile(at url: URL) -> Bool {
+        guard isOwnedPreviewFile(at: url) else { return false }
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Removes the preview files an interrupted exit left behind, and says
+    /// how many went.
+    ///
+    /// Only files the app owns are removed:  every other file in the
+    /// preview directory stays exactly where it is.
+    @discardableResult
+    public static func removeStalePreviewFiles() -> Int {
+        let directory = phonePreviewDirectoryURL
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return 0 }
+        var removed = 0
+        for name in names {
+            let url = directory.appendingPathComponent(name)
+            if isOwnedPreviewFile(at: url), removePreviewFile(at: url) { removed += 1 }
+        }
+        return removed
+    }
+}
+
+/// The one-shot guard for the stale-file sweep.
+///
+/// A composer is made for every thread, and a second composer can
+/// appear while the first one is still showing a preview.  The sweep
+/// therefore runs once per process:  the files an interrupted exit left
+/// behind go when the first composer of the run appears, and a file a
+/// live session is holding is never taken away.
+enum AttachmentPreviewSweep {
+    /// The lock that guards the flag, so two composers that appear at
+    /// the same moment cannot both sweep.
+    private static let lock = NSLock()
+    /// Whether the sweep has already run in this process.
+    private static var hasRun = false
+
+    /// Removes the preview files an interrupted exit left behind, the
+    /// first time it is asked, and never again.
+    ///
+    /// Only the files the app owns go;  every other file in the preview
+    /// directory stays exactly where it is.
+    @discardableResult
+    static func run() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !hasRun else { return 0 }
+        hasRun = true
+        return AttachmentPreview.removeStalePreviewFiles()
+    }
+
+    /// Lets a test ask for the sweep again.
+    ///
+    /// The sweep runs once per process in the app;  a test process runs
+    /// many cases, and each one asks for the sweep by name.
+    static func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        hasRun = false
     }
 }

@@ -56,6 +56,14 @@ final class SessionThreadModel {
 
     private let host: ClutchHost
     private let client: SessionsClient
+    /// How the thread's history is read.
+    ///
+    /// The default reads it from the host.  A test reads it from a stub,
+    /// so a check of the thread can be driven against a snapshot the
+    /// test chooses:  the host's history carries no prompt id, so the
+    /// only way to say which prompt belongs to this attempt is to see
+    /// what the host showed before it and what it shows now.
+    private let loadHistory: (String, String?, String, Int) async throws -> SessionsClient.LoadedSession
     private let session: AcpSessionInfo
     private let streamTurn: (ChatSessionClient, String) -> AsyncThrowingStream<ChatStreamEvent, Error>
     /// Where the unsent draft survives a relaunch.
@@ -270,10 +278,12 @@ final class SessionThreadModel {
         draftDirectory: URL? = nil,
         streamTurn: @escaping (ChatSessionClient, String) -> AsyncThrowingStream<ChatStreamEvent, Error> = {
             $0.stream(prompt: $1)
-        }
+        },
+        loadHistory: ((String, String?, String, Int) async throws -> SessionsClient.LoadedSession)? = nil
     ) {
+        let client = SessionsClient(host: host)
         self.host = host
-        self.client = SessionsClient(host: host)
+        self.client = client
         self.session = session
         self.streamTurn = streamTurn
         self.engine = engine
@@ -282,6 +292,9 @@ final class SessionThreadModel {
         self.latestUsage = session.usage
         self.draftDirectory = draftDirectory
         self.draft = DraftStore.draft(hostId: host.id, sessionId: session.sessionId, in: draftDirectory)
+        self.loadHistory = loadHistory ?? { sessionId, cwd, engine, limit in
+            try await client.load(sessionId: sessionId, cwd: cwd, engine: engine, limit: limit)
+        }
     }
 
     /// The engine's models, as the catalog published them.
@@ -327,49 +340,63 @@ final class SessionThreadModel {
     /// the turn are never lost.
     ///
     /// A reload replaces the transcript with the host's history, so the
-    /// turn that failed may or may not be in it.  When the host took the
-    /// turn, the failure is over and the transcript says so.  When the
-    /// host never took it, the turn certainly never landed, so the
-    /// transcript keeps the turn and offers the retry that is now safe.
-    /// A history too short to hold every turn cannot prove that the host
-    /// never took it, so the turn stays uncertain and the owner is sent
-    /// to the host.  A history that never arrived says nothing at all,
-    /// so the turn stays uncertain there too.
+    /// turn that failed may or may not be in it.  The host's history
+    /// carries no id for a prompt, so the check cannot tell this
+    /// attempt from another turn that carried the same words:  a client
+    /// on another device may have sent the same words while the check
+    /// was running.  A check that read such a prompt as this attempt
+    /// would clear a turn that may still be running, so the check never
+    /// says the host took the turn.  It says what the host's history
+    /// carries:  the words of the attempt, or none of them.
+    ///
+    /// A history that carries the words leaves them in the transcript as
+    /// the host's own copy, so the failed bubble is not added a second
+    /// time.  A history that does not carry them leaves the turn's words
+    /// only in the local bubble, so that bubble is put back.  Either way
+    /// the turn stays uncertain, the words are kept, and the owner is
+    /// sent to the host.  A history too short to hold every turn cannot
+    /// say anything, and a history that never arrived has nothing to
+    /// read.
     func checkFailedTurnAgainstThread() async {
         guard let failed = failedTurn, failed.delivery == .uncertain else { return }
         let text = failed.text
         let historyLoaded = await fetch()
+        // After the reload the transcript is the host's own history, so
+        // the prompts in it are the host's prompts.  The failed turn's
+        // own bubble is the local copy of the attempt, so it does not
+        // count as the host's words either.
+        let hostHasTheWords = historyLoaded
+            && ThreadCheck.hasTheWords(
+                in: Self.userPromptTexts(in: bubbles, excluding: failed.bubbleId),
+                text: text
+            )
         let outcome = ThreadCheck.outcome(
-            hostHasThePrompt: bubbles.contains {
-                $0.role == .user
-                    && $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                        == text.trimmingCharacters(in: .whitespacesAndNewlines)
-            },
+            hostHasTheWords: hostHasTheWords,
             historyMayBeTruncated: historyCount >= Self.historyLimit,
             historyLoaded: historyLoaded
         )
         switch outcome {
-        case .hostTookTheTurn:
-            // The host took it, so the turn is running on the thread and
-            // there is nothing to send again.
-            failedTurn = nil
-            sendError = "The host took this turn.\u{00A0} It is running on the thread."
-        case .hostNeverTookTheTurn:
-            // The host never took it, so the turn certainly never
-            // landed: the words stay in the transcript and the retry
-            // that is now safe is offered on them.
+        case .hostHasTheWordsButNotThisTurn:
+            // The host's history carries these words, but nothing ties
+            // them to this attempt:  the host's history carries no id for
+            // a prompt, so another client may have sent the same words.
+            // The turn may still be running, so it stays uncertain:  no
+            // retry is offered and the owner is sent to the host to
+            // look.  The words are already in the transcript as the
+            // host's own copy, so the failed bubble is not added a
+            // second time.
+            sendError = "The host's history shows these words, but the check cannot tell whether this is the turn that failed.\u{00A0} It may still be running, so it cannot be sent again from here."
+        case .hostHasNotShownTheTurn:
+            // The host's history arrived and does not carry these words:
+            // the host may have taken the turn and not shown it yet, so
+            // the turn stays uncertain.  The words are only in the local
+            // bubble now, so that bubble is put back:  the transcript
+            // keeps them, no retry is offered, and the owner is sent to
+            // the host to look.
             if !bubbles.contains(where: { $0.id == failed.bubbleId }) {
                 bubbles.append(ThreadBubbleItem(id: failed.bubbleId, role: .user, text: text))
             }
-            failedTurn = FailedTurn(
-                bubbleId: failed.bubbleId,
-                text: text,
-                images: failed.images,
-                modelId: failed.modelId,
-                effort: failed.effort,
-                delivery: .certain
-            )
-            sendError = "The host never took this turn.\u{00A0} Its words are in the transcript again, with a retry."
+            sendError = "The host has not shown this turn.\u{00A0} It may still be running, so it cannot be sent again from here."
         case .historyTooShortToTell:
             sendError = "The thread history is too long to confirm this turn.\u{00A0} Check the host before sending it again."
         case .historyUnavailable:
@@ -394,8 +421,8 @@ final class SessionThreadModel {
         guard phase != .loading else { return false }
         phase = .loading
         do {
-            let loaded = try await client.load(
-                sessionId: remoteSessionId, cwd: session.cwd, engine: engine, limit: Self.historyLimit
+            let loaded = try await loadHistory(
+                remoteSessionId, session.cwd, engine, Self.historyLimit
             )
             let replay = Self.bubbles(from: loaded.history)
             let historyMayBeTruncated = loaded.history.count >= Self.historyLimit
@@ -1171,6 +1198,22 @@ final class SessionThreadModel {
         return parents
     }
 
+    /// The words of the reader's own prompts in a transcript.
+    ///
+    /// A bubble may be left out, and it is:  the failed turn's own
+    /// bubble is the local copy of the attempt, so counting it would
+    /// count the attempt against itself.
+    private static func userPromptTexts(
+        in bubbles: [ThreadBubbleItem],
+        excluding bubbleId: String? = nil
+    ) -> [String] {
+        bubbles.compactMap { bubble in
+            guard bubble.role == .user else { return nil }
+            if let bubbleId, bubble.id == bubbleId { return nil }
+            return bubble.text
+        }
+    }
+
     /// The transcript as bubbles, from a loaded history.
     ///
     /// A tool card keeps the call it ran under and what it was asked, so a
@@ -1310,6 +1353,8 @@ public struct SessionThreadView: View {
     /// layout pass per chunk.
     @State private var scrollTask: Task<Void, Never>?
     @StateObject private var dictation = DictationController()
+    /// The attachment the owner has open for preview.
+    @StateObject private var previewSession = AttachmentPreviewSession()
     @State private var draftBase = ""
     /// The words the composer holds, kept in the scene.
     ///
@@ -2327,6 +2372,9 @@ public struct SessionThreadView: View {
                                     .foregroundStyle(ClutchColor.warning)
                             }
                         }
+                        AttachmentOpenButton(attachment: attachment) {
+                            previewSession.open(attachment)
+                        }
                         Button {
                             model.attachments.removeAll { $0.id == attachment.id }
                         } label: {
@@ -2346,6 +2394,7 @@ public struct SessionThreadView: View {
             }
             .padding(.horizontal, 12)
         }
+        .attachmentPreview(previewSession)
     }
 
     /// Read a picked photo into an attachment.  A photo the engines cannot

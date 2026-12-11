@@ -120,6 +120,9 @@ struct StateCard<Actions: View>: View {
         ScrollView {
             VStack(spacing: 16) {
                 Image(systemName: symbol)
+                    // The size stays fixed on purpose:  the glyph is a
+                    // graphic, not text, and a glyph that scaled with
+                    // Dynamic Type would break the card layout.
                     .font(.system(size: 44, weight: .regular))
                     .foregroundStyle(.tint)
                     .padding(.top, 48)

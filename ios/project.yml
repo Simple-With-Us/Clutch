@@ -120,6 +120,13 @@ targets:
     platform: iOS
     sources:
       - path: Tests
+        excludes:
+          # The baselines are resources, not sources:  the golden image is
+          # a picture the test compares against, not a file it compiles.
+          - Baselines
+      - path: Tests/Baselines
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Clutch
     settings:

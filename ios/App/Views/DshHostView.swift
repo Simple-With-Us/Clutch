@@ -9,9 +9,15 @@ import SwiftUI
 /// the iOS and macOS apps share, so a native app on either platform reaches
 /// the host the same way.
 ///
-/// The view is deliberately plain: connect, call one endpoint, read the
-/// answer.  A native rendering of the host's own UI is the next slice, and it
-/// builds on this rather than replacing it.
+/// The screen is a status screen:  the first thing the owner reads is how
+/// the host stands — whether it answers, when the app last heard from it,
+/// what the sidecar on that host can run, and what to do when it cannot be
+/// reached.  Every value on it comes from something the app really knows;
+/// a value the app has no source for is left out rather than invented.
+///
+/// The raw JSON-RPC console is still here, because it is how the contract
+/// itself is read.  It sits behind a Diagnostics disclosure, so the status
+/// is what the owner sees first and the console is one tap away.
 struct DshHostView: View {
     let host: ClutchHost
 
@@ -21,39 +27,31 @@ struct DshHostView: View {
     @State private var errorMessage: String?
     @State private var isCalling = false
     @State private var isConnecting = false
+    @State private var sidecar: DshHostStatus.Sidecar = .unknown
+    @State private var engines: [String]?
+    @State private var isDiagnosticsOpen = false
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Host") {
-                    LabeledContent("Name", value: host.name)
-                    LabeledContent("Address", value: host.address)
-                    LabeledContent("State", value: stateLabel)
+                Section("Status") {
+                    ForEach(status.rows) { row in
+                        LabeledContent(row.label, value: row.value)
+                    }
                     Button {
                         Task { await connect() }
                     } label: {
                         Text(client.state == .connected ? "Reconnect" : "Connect")
                     }
-                    .disabled(isConnecting || isCalling)
+                    .disabled(status.isBusy)
                 }
 
-                Section("Call") {
-                    TextField("Endpoint", text: $endpoint)
-                        #if os(iOS)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        #endif
-                        .font(.body.monospaced())
-                    Button {
-                        Task { await call() }
-                    } label: {
-                        if isCalling {
-                            ProgressView()
-                        } else {
-                            Text("Send")
-                        }
+                if let guidance = status.guidance {
+                    Section("What To Do") {
+                        Text(guidance)
+                            .font(ClutchFont.body)
+                            .textSelection(.enabled)
                     }
-                    .disabled(isCalling || isConnecting || endpoint.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
 
                 if let errorMessage {
@@ -65,16 +63,12 @@ struct DshHostView: View {
                     }
                 }
 
-                if !resultText.isEmpty {
-                    Section("Result") {
-                        Text(resultText)
-                            .font(.caption.monospaced())
-                            .textSelection(.enabled)
+                Section("Diagnostics") {
+                    DisclosureGroup(isExpanded: $isDiagnosticsOpen) {
+                        console
+                    } label: {
+                        Label("Diagnostics", systemImage: "stethoscope")
                     }
-                }
-
-                Section("Events") {
-                    LabeledContent("Received", value: String(client.events.count))
                 }
             }
             .navigationTitle("Host")
@@ -88,6 +82,60 @@ struct DshHostView: View {
             #endif
             .task(id: host.pairingKey) {
                 await connect()
+            }
+        }
+    }
+
+    /// What the status section shows.
+    ///
+    /// The model assembles the rows from what the app knows, so the view
+    /// draws them and holds none of the wording itself.
+    private var status: DshHostStatus {
+        DshHostStatus(
+            name: host.name,
+            address: host.address,
+            state: client.state,
+            sidecar: sidecar,
+            engines: engines,
+            lastContact: client.lastContactAt,
+            lastConfirmedOnline: host.lastConfirmedOnlineAt,
+            isBusy: isConnecting || isCalling
+        )
+    }
+
+    /// The raw console, folded behind the disclosure.
+    ///
+    /// The endpoint, the Send button and the answer are the same controls
+    /// they were before the disclosure:  the same call, the same result,
+    /// the same button that is disabled while a call is in flight.
+    @ViewBuilder
+    private var console: some View {
+        VStack(alignment: .leading, spacing: ClutchSpacing.base) {
+            TextField("Endpoint", text: $endpoint)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                #endif
+                .font(.body.monospaced())
+                .disabled(status.isBusy)
+            Button {
+                Task { await call() }
+            } label: {
+                if isCalling {
+                    ProgressView()
+                } else {
+                    Text("Send")
+                }
+            }
+            .disabled(status.isBusy || endpoint.trimmingCharacters(in: .whitespaces).isEmpty)
+            if !resultText.isEmpty {
+                Text(resultText)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+            }
+            LabeledContent("Received", value: String(client.events.count))
+            if let clientId = client.clientId {
+                LabeledContent("Client", value: clientId)
             }
         }
     }
@@ -106,6 +154,7 @@ struct DshHostView: View {
         if case .failed(let reason) = client.state {
             errorMessage = reason
         }
+        await refreshStatus()
     }
 
     private func call() async {
@@ -122,16 +171,40 @@ struct DshHostView: View {
         }
     }
 
-    // MARK: - Presentation
+    /// Ask the host's sidecar how it stands and what it can run.
+    ///
+    /// The sidecar is the app's own source for both:  its health route says
+    /// whether it answers this device, and its engine catalog says which
+    /// engines it offers.  A host that does not answer leaves the rows
+    /// saying so; nothing here guesses on the host's behalf.
+    private func refreshStatus() async {
+        sidecar = await readSidecarHealth()
+        engines = await readEngines()
+    }
 
-    private var stateLabel: String {
-        switch client.state {
-        case .disconnected: return "Disconnected"
-        case .connecting: return "Connecting"
-        case .connected: return "Connected"
-        case .failed: return "Failed"
+    /// The sidecar's own answer about itself.
+    private func readSidecarHealth() async -> DshHostStatus.Sidecar {
+        do {
+            let health = try await SessionsClient(host: host).health()
+            return health.ok ? .healthy : .unreachable("The sidecar reported a problem.")
+        } catch ChatClientError.missingToken {
+            return .notPaired
+        } catch {
+            return .unreachable(error.localizedDescription)
         }
     }
+
+    /// The engines the host's catalog offers.
+    private func readEngines() async -> [String]? {
+        do {
+            let catalog = try await EngineCatalogClient(host: host).fetch()
+            return catalog.availableEngines.map(\.label)
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - Presentation
 
     /// Render a host value as readable text.
     ///
