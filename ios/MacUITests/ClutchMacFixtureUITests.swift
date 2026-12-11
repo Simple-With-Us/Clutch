@@ -35,15 +35,29 @@ final class ClutchMacFixtureUITests: XCTestCase {
         setup = nil
     }
 
-    /// Finds the first element whose label or value carries the given text.
+    /// Waits for the given text to be on screen, and says whether it is.
     ///
     /// SwiftUI exposes the words of a label as its value, and a control that
     /// carries an icon and a word exposes both, so a lookup that reads only
     /// the label misses half of what is on screen.
-    private func carrying(_ query: XCUIElementQuery, _ text: String) -> XCUIElement {
-        query
-            .matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text))
-            .firstMatch
+    ///
+    /// A message bubble is one combined element that names the speaker and
+    /// the words together, so the words of a message are not a static text
+    /// at all:  a lookup that reads only the static texts never sees them,
+    /// even though they are on screen and VoiceOver reads them.  The
+    /// combined elements are read as well, and the two narrow queries keep
+    /// the lookup cheap enough for a runner with a turn running.
+    private func waitForText(_ app: XCUIApplication, _ text: String, timeout: TimeInterval) -> Bool {
+        let predicate = NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", text, text)
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if app.staticTexts.matching(predicate).firstMatch.exists
+                || app.otherElements.matching(predicate).firstMatch.exists {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return false
     }
 
     func testWorkspaceOpensCrossHostProjects() throws {
@@ -147,8 +161,7 @@ final class ClutchMacFixtureUITests: XCTestCase {
         // The replayed history is on screen before the turn starts, and it
         // is not the transcript the turn ends in:  the replayed words and
         // the streamed words are different on purpose.
-        let replayed = carrying(app.staticTexts, "Fixture: reading")
-        guard replayed.waitForExistence(timeout: 60) else {
+        guard waitForText(app, "Fixture: reading", timeout: 60) else {
             setup.snap("mac-fixture-history-missing")
             setup.dump("mac-fixture-history-tree")
             XCTFail("the fixture thread's replayed history did not appear")
@@ -215,8 +228,7 @@ final class ClutchMacFixtureUITests: XCTestCase {
         }
 
         // Moment one:  the turn is running.
-        let running = carrying(app.staticTexts, "Fixture running")
-        guard running.waitForExistence(timeout: 60) else {
+        guard waitForText(app, "Fixture running", timeout: 60) else {
             setup.snap("mac-fixture-running-missing")
             setup.dump("mac-fixture-running-tree")
             XCTFail("the fixture turn did not show its running text")
@@ -237,15 +249,14 @@ final class ClutchMacFixtureUITests: XCTestCase {
         // Moment two:  the permission card.  The turn is held at its
         // request until the test has looked at it, and nothing here answers
         // it.
-        let permission = carrying(app.staticTexts, "Permission Needed")
-        guard permission.waitForExistence(timeout: 60) else {
+        guard waitForText(app, "Permission Needed", timeout: 60) else {
             setup.snap("mac-fixture-permission-missing")
             setup.dump("mac-fixture-permission-tree")
             XCTFail("the fixture turn did not show its permission card")
             return
         }
         XCTAssertTrue(
-            carrying(app.staticTexts, "Run the login test suite").waitForExistence(timeout: 30),
+            waitForText(app, "Run the login test suite", timeout: 30),
             "the permission card did not say what the tool wanted"
         )
         // The card's option button is asked for by its identifier, and not by
@@ -265,8 +276,7 @@ final class ClutchMacFixtureUITests: XCTestCase {
         setup.stub.releaseTurn()
 
         // Moment three:  the transcript the turn ended in.
-        let final = carrying(app.staticTexts, StubSidecar.fixtureFinalText)
-        guard final.waitForExistence(timeout: 60) else {
+        guard waitForText(app, StubSidecar.fixtureFinalText, timeout: 60) else {
             setup.snap("mac-fixture-transcript-missing")
             setup.dump("mac-fixture-transcript-tree")
             XCTFail("the fixture turn did not end in its transcript")
