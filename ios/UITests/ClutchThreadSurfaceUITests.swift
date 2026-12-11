@@ -127,9 +127,23 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
             control.tap()
         }
 
+        /// Asserts that the output-token metric reads the expected number.
+        ///
+        /// The metric is recomputed after every filter change, and the
+        /// recomputation is asynchronous:  the screen shows the old
+        /// number until the new one arrives.  A single evaluation of the
+        /// predicate can therefore be true a moment before the screen
+        /// catches up, and on a loaded runner one evaluation of the
+        /// predicate costs several seconds on its own, because every
+        /// check re-reads the whole element tree.
+        ///
+        /// The wait is long enough for that cost and for the new number
+        /// to arrive, and the failure says which of the two things went
+        /// wrong:  a number that never came, or a number that came after
+        /// the wait was over.
         func assertOutput(
             _ expected: String,
-            timeout: TimeInterval = 10,
+            timeout: TimeInterval = 30,
             file: StaticString = #filePath,
             line: UInt = #line
         ) {
@@ -140,7 +154,19 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
                 snap("ios-project-usage-output-mismatch")
                 dump("ios-project-usage-output-tree")
                 let actual = metric.exists ? (metric.value as? String ?? metric.label) : "missing"
-                XCTFail("Expected \(expected) output tokens, found \(actual).", file: file, line: line)
+                if actual == expected {
+                    // The number is the one that was asked for, so the
+                    // screen did settle on it:  it simply took longer
+                    // than the wait allowed.  Saying so is the difference
+                    // between a slow runner and a wrong number.
+                    XCTFail(
+                        "The output tokens read \(expected), but only after the wait of \(Int(timeout)) seconds was over.",
+                        file: file,
+                        line: line
+                    )
+                } else {
+                    XCTFail("Expected \(expected) output tokens, found \(actual).", file: file, line: line)
+                }
                 return
             }
         }
