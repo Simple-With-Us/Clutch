@@ -195,10 +195,16 @@ final class ThreadFindIndexTests: XCTestCase {
     /// A circled digit, a ligature, a micro sign, a fullwidth digit and
     /// a letter with a ring are all the same word to the standard
     /// comparison, and the find bar has always counted them.
+    /// Rows whose words hold a needle in another width.
+    ///
+    /// Each row holds one form and nothing else, so a needle that matches
+    /// one of them cannot also match another:  the comparison a reader
+    /// makes folds case, diacritics and width, so a needle of "A" would
+    /// also find the "a" of a longer word.
     private func widthInsensitiveRows() -> [ThreadFindIndex.Row] {
         [
-            ThreadFindIndex.Row(id: "row-circled", text: "The ① plan"),
-            ThreadFindIndex.Row(id: "row-ligature", text: "ﬃ in the plan"),
+            ThreadFindIndex.Row(id: "row-circled", text: "①"),
+            ThreadFindIndex.Row(id: "row-ligature", text: "ﬃ"),
             ThreadFindIndex.Row(id: "row-micro", text: "µ"),
             ThreadFindIndex.Row(id: "row-ring", text: "Å"),
             ThreadFindIndex.Row(id: "row-ff", text: "ﬀ"),
