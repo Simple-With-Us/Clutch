@@ -38,10 +38,8 @@ struct MacThreadWindow: View {
                     initialThreadRequest: host.id == request.hostID ? request : nil
                 )
             } else {
-                ContentUnavailableView(
-                    "Host Is Unavailable",
-                    systemImage: "network.slash",
-                    description: Text("Pair this host again or open a new thread from the workspace.")
+                ClutchEmptyState(
+                    .surface(title: "Host Is Unavailable", systemImage: "network.slash", description: "Pair this host again or open a new thread from the workspace.")
                 )
                 .frame(minWidth: 720, minHeight: 480)
             }
