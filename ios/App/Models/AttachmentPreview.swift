@@ -172,6 +172,57 @@ public enum AttachmentPreview: Equatable, Sendable {
     }
 }
 
+/// The document a preview is showing, and the page of it on screen.
+///
+/// The sheet draws one page at a time, and this says which one:  the
+/// number of pages the file holds, and the page on screen, counted from
+/// one so the owner reads it the way a book does.
+///
+/// A page past the end of the document lands on the last page, and a
+/// page before the first lands on the first, so a move that has nowhere
+/// to go never shows an empty frame.
+public struct AttachmentPreviewDocument: Equatable, Sendable {
+    /// How many pages the file holds.
+    public let pageCount: Int
+    /// The page on screen, counted from one.
+    public let page: Int
+
+    public init(pageCount: Int, page: Int) {
+        self.pageCount = max(pageCount, 1)
+        self.page = min(max(page, 1), self.pageCount)
+    }
+
+    /// Whether there is a page before this one.
+    public var canGoBack: Bool { page > 1 }
+
+    /// Whether there is a page after this one.
+    public var canGoForward: Bool { page < pageCount }
+
+    /// Whether the file holds more than one page.
+    public var hasPages: Bool { pageCount > 1 }
+
+    /// What the sheet shows on screen: "3 of 12".
+    public var indicator: String { "\(page) of \(pageCount)" }
+
+    /// What a screen reader is told: "Page 3 of 12".
+    public var label: String { "Page \(page) of \(pageCount)" }
+
+    /// The document with the page on screen moved to another page.
+    public func moving(to page: Int) -> AttachmentPreviewDocument {
+        AttachmentPreviewDocument(pageCount: pageCount, page: page)
+    }
+
+    /// The document with the page on screen moved to the page before.
+    public func movingBack() -> AttachmentPreviewDocument {
+        moving(to: page - 1)
+    }
+
+    /// The document with the page on screen moved to the page after.
+    public func movingForward() -> AttachmentPreviewDocument {
+        moving(to: page + 1)
+    }
+}
+
 /// A local copy of one attachment, written so it can be opened.
 ///
 /// The bytes travel base64 inside the chat request, so opening an
