@@ -493,7 +493,7 @@ public struct ChatView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: ClutchRadius.control))
     }
 
     /// The engines the owner can pick.
@@ -1141,9 +1141,12 @@ public struct ChatView: View {
             .clutchTapTarget()
             .accessibilityLabel("Discard Queued Message")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: 10))
+        .clutchCard(insets: EdgeInsets(
+            top: ClutchSpacing.snug,
+            leading: ClutchSpacing.gutter,
+            bottom: ClutchSpacing.snug,
+            trailing: ClutchSpacing.gutter
+        ))
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
     }
@@ -1251,7 +1254,7 @@ struct ChatInputBar: View {
         }
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 14)
+                RoundedRectangle(cornerRadius: ClutchRadius.composer)
                     .stroke(Color.accentColor, lineWidth: 2)
                     .padding(.horizontal, 8)
             }

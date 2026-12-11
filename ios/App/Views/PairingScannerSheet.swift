@@ -58,7 +58,7 @@ public struct PairingScannerSheet: View {
                             .foregroundColor(scanErrorMessage == nil ? .primary : .red)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 12)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: ClutchRadius.sheet))
                             .padding(.bottom, 24)
                     }
                 }

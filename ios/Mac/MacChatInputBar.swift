@@ -176,7 +176,7 @@ struct MacChatInputBar: View {
         }
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 10)
+                RoundedRectangle(cornerRadius: ClutchRadius.composer)
                     .stroke(Color.accentColor, lineWidth: 2)
                     .padding(.horizontal, 8)
             }
