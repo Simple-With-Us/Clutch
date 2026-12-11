@@ -45,16 +45,17 @@ struct ThreadProjectsView: View {
                 if store.storageError {
                     Text("Project storage is unavailable.").foregroundStyle(.secondary)
                 } else if store.projects.isEmpty {
-                    Text("Create a project to group threads from different hosts and coding tools.")
-                        .foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "Create a project to group threads from different hosts and coding tools."))
                 }
                 if !store.projects.isEmpty && visibleProjects.isEmpty {
-                    ContentUnavailableView.search(text: query)
+                    ClutchEmptyState(.search(query: query))
                 }
                 let pinned = visibleProjects.filter { $0.pinned == true }
                 if !pinned.isEmpty {
-                    Section("Pinned") {
+                    Section {
                         ForEach(pinned) { project in projectRow(project) }
+                    } header: {
+                        ClutchSectionHeader("Pinned")
                     }
                 }
                 ForEach(visibleProjects.filter { $0.pinned != true }) { project in
@@ -104,7 +105,7 @@ struct ThreadProjectsView: View {
                     .navigationTitle("Choose A Host")
                     .overlay {
                         if hosts.hosts.isEmpty {
-                            ContentUnavailableView("No Paired Hosts", systemImage: "server.rack")
+                            ClutchEmptyState(.surface(title: "No Paired Hosts", systemImage: "server.rack", description: nil))
                         }
                     }
                 case .pickThreads(let projectID, let hostID):
@@ -112,7 +113,7 @@ struct ThreadProjectsView: View {
                         ProjectThreadPicker(host: host, store: store, projectID: projectID)
                             .id(WorkspaceHostIdentity(host))
                     } else {
-                        ContentUnavailableView("Host Not Paired", systemImage: "server.rack")
+                        ClutchEmptyState(.surface(title: "Host Not Paired", systemImage: "server.rack", description: nil))
                     }
                 case .preview(let thread):
                     if let host = thread.pairedHost(in: hosts.hosts) {
@@ -208,10 +209,8 @@ struct ThreadProjectsView: View {
     }
 
     private func unavailable(_ thread: ProjectThread) -> some View {
-        ContentUnavailableView(
-            "Host Not Paired",
-            systemImage: "server.rack",
-            description: Text("This thread belongs to \(thread.hostName).")
+        ClutchEmptyState(
+            .surface(title: "Host Not Paired", systemImage: "server.rack", description: "This thread belongs to \(thread.hostName).")
         )
     }
 }
@@ -242,9 +241,9 @@ private struct ThreadProjectDetail: View {
                 }
             }
 
-            Section("Threads") {
+            Section {
                 if project?.threads.isEmpty != false {
-                    Text("No threads added yet.").foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "No threads added yet."))
                 }
                 ForEach(project?.threads ?? []) { thread in
                     NavigationLink(value: ProjectRoute.preview(thread)) {
@@ -272,6 +271,8 @@ private struct ThreadProjectDetail: View {
                     }
                     #endif
                 }
+            } header: {
+                ClutchSectionHeader("Threads")
             }
         }
         .navigationTitle(project?.name ?? "Project")
@@ -414,8 +415,7 @@ private struct ProjectUsageView: View {
             }
             Section {
                 if history.days.isEmpty {
-                    Text("No Recorded Turns In This Selection")
-                        .foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "No Recorded Turns In This Selection"))
                 } else {
                     ForEach(history.days) { day in
                         VStack(alignment: .leading, spacing: ClutchSpacing.tight) {
@@ -431,8 +431,7 @@ private struct ProjectUsageView: View {
                     }
                 }
             } header: {
-                Text("Turn History On This Device")
-                    .accessibilityIdentifier("clutch-project-turn-history")
+                ClutchSectionHeader("Turn History On This Device", accessibilityIdentifier: "clutch-project-turn-history")
             } footer: {
                 Text("Includes up to 500 recent measured turns across projects on this device.\u{00A0} The activity filter uses each turn’s recorded completion time.")
             }
@@ -454,7 +453,7 @@ private struct ProjectUsageView: View {
     }
 
     private var filters: some View {
-        Section("Filters") {
+        Section {
             if engines.count > 1 {
                 Picker("Coding Tool", selection: $selectedEngine) {
                     Text("All Tools").tag(String?.none)
@@ -482,11 +481,13 @@ private struct ProjectUsageView: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("clutch-project-usage-activity")
+        } header: {
+            ClutchSectionHeader("Filters")
         }
     }
 
     private func coverage(_ report: ProjectUsageReport) -> some View {
-        Section("Coverage") {
+        Section {
             LabeledContent("Threads In Scope", value: report.eligibleCount.formatted())
             if range != .all {
                 LabeledContent("Threads In Date Range", value: report.entries.count.formatted())
@@ -499,9 +500,10 @@ private struct ProjectUsageView: View {
                 LabeledContent("Unavailable Threads", value: report.unavailableCount.formatted())
             }
             if report.entries.isEmpty {
-                Text("No Threads Match These Filters")
-                    .foregroundStyle(.secondary)
+                ClutchEmptyState(.inline(text: "No Threads Match These Filters"))
             }
+        } header: {
+            ClutchSectionHeader("Coverage")
         }
     }
 
@@ -541,8 +543,7 @@ private struct ProjectUsageView: View {
                 .accessibilityIdentifier("clutch-project-model-row")
             }
         } header: {
-            Text("Model Comparison")
-                .accessibilityIdentifier("clutch-project-model-comparison")
+            ClutchSectionHeader("Model Comparison", accessibilityIdentifier: "clutch-project-model-comparison")
         } footer: {
             Text("Uses the model and provider reported on each measured turn.\u{00A0} Rate uses turns with both an output count and generation timing.")
         }
@@ -605,7 +606,7 @@ private struct ProjectUsageView: View {
             LabeledContent("Input Coverage", value: coverageText(report.input))
             LabeledContent("Output Coverage", value: coverageText(report.output))
         } header: {
-            Text("Recorded Session Totals")
+            ClutchSectionHeader("Recorded Session Totals")
         } footer: {
             Text("Each count is cumulative for its thread.\u{00A0} Use the activity filter to select which threads to include.")
         }
@@ -628,7 +629,7 @@ private struct ProjectUsageView: View {
             .map { RouteUsage(route: $0.key, entries: $0.value) }
             .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
         let maxOutput = groups.compactMap { $0.output.total }.max() ?? 0
-        return Section("By Host And Tool") {
+        return Section {
             ForEach(groups) { group in
                 DisclosureGroup {
                     ForEach(group.entries) { entry in
@@ -659,6 +660,8 @@ private struct ProjectUsageView: View {
                     .padding(.vertical, ClutchSpacing.tight)
                 }
             }
+        } header: {
+            ClutchSectionHeader("By Host And Tool")
         }
     }
 
@@ -698,13 +701,15 @@ private struct ProjectUsageView: View {
                 && (selectedEngine == nil || selectedEngine == $0.route.engine)
         }
         if !unavailable.isEmpty {
-            Section("Unavailable Sources") {
+            Section {
                 ForEach(unavailable, id: \.route) { snapshot in
                     LabeledContent(
                         "\(snapshot.hostName) · \(EngineLabels.label(for: snapshot.route.engine))",
                         value: snapshot.availability == .unpaired ? "Host Not Paired" : "Couldn’t Read Usage"
                     )
                 }
+            } header: {
+                ClutchSectionHeader("Unavailable Sources")
             }
         }
     }
@@ -839,7 +844,7 @@ private struct ProjectThreadPicker: View {
             }
             if canShowRows {
                 if sessions.isEmpty {
-                    Text("No threads found for this tool.").foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "No threads found for this tool."))
                 }
                 ForEach(AcpSessionInfo.filtered(sessions, query: query)) { session in
                     let ref = ProjectThread(hostID: host.id, hostName: host.name, engineID: engine, session: session)
@@ -947,7 +952,7 @@ private struct ProjectThreadPreview: View {
                 }
                 let messages = preview.history.filter { $0.isVisible && !$0.text.isEmpty }
                 if messages.isEmpty {
-                    Text("No messages in this preview.").foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "No messages in this preview."))
                 }
                 ForEach(Array(messages.enumerated()), id: \.offset) { _, entry in
                     VStack(alignment: .leading) {

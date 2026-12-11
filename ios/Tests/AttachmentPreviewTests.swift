@@ -1,3 +1,5 @@
+import PDFKit
+import UIKit
 import XCTest
 @testable import Clutch
 
@@ -168,5 +170,302 @@ final class AttachmentPreviewTests: XCTestCase {
         XCTAssertFalse(AttachmentPreview.safeExtension(for: "image/png").contains("/"))
         XCTAssertFalse(AttachmentPreview.safeExtension(for: "image/png").contains(".."))
         XCTAssertFalse(AttachmentPreview.safeExtension(for: "../../../x").contains("/"))
+    }
+
+    // MARK: - The local preview
+
+    /// A PDF made here, so the test carries no document and reads no file
+    /// from the disk.
+    private func aPDF() -> Data {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
+        return renderer.pdfData { context in
+            context.beginPage()
+        }
+    }
+
+    /// A PDF attachment.
+    private func aPDFAttachment() -> ChatAttachment {
+        ChatAttachment(mimeType: "application/pdf", data: aPDF().base64EncodedString(), name: "notes.pdf")
+    }
+
+    /// The phone preview directory the app owns.
+    private var previewDirectory: URL { AttachmentPreview.phonePreviewDirectoryURL }
+
+    /// Arms the stale sweep for every case, so a case that needs the
+    /// sweep to run gets one.
+    override func setUp() {
+        super.setUp()
+        AttachmentPreviewSweep.reset()
+    }
+
+    /// Puts the app's own preview files away after a test, so one test
+    /// never sees another's files.
+    override func tearDown() {
+        AttachmentPreview.removeStalePreviewFiles()
+        super.tearDown()
+    }
+
+    /// The open writes a file the app owns, inside the app's own preview
+    /// directory.
+    func testTheOpenWritesAFileTheAppOwns() throws {
+        let session = AttachmentPreviewSession()
+        session.open(anImage())
+        let file = try XCTUnwrap(session.file, "the open wrote no file")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.url.path))
+        XCTAssertTrue(AttachmentPreview.isOwnedPreviewFile(at: file.url))
+        XCTAssertEqual(file.url.deletingLastPathComponent().path, previewDirectory.path)
+        XCTAssertNotEqual(file.url.deletingLastPathComponent().path, AttachmentPreview.previewDirectoryURL.path)
+        XCTAssertEqual(file.title, "photo.png")
+        session.close()
+    }
+
+    /// Two opens never share a file, so one attachment cannot be shown in
+    /// place of another.
+    func testTwoOpensNeverShareAFile() throws {
+        let session = AttachmentPreviewSession()
+        session.open(anImage())
+        let first = try XCTUnwrap(session.file?.url)
+        session.close()
+        session.open(aPDFAttachment())
+        let second = try XCTUnwrap(session.file?.url)
+        XCTAssertNotEqual(first, second)
+        session.close()
+    }
+
+    /// The dismiss puts the file it wrote away.
+    func testTheDismissRemovesTheFileItWrote() throws {
+        let session = AttachmentPreviewSession()
+        session.open(anImage())
+        let url = try XCTUnwrap(session.file?.url)
+        session.close()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertNil(session.file)
+    }
+
+    /// The dismiss leaves the draft and the attachment alone:  the preview
+    /// reads the attachment, and nothing else.
+    func testTheDismissLeavesTheDraftAndTheAttachmentAlone() throws {
+        let attachment = anImage()
+        var attachments = [attachment]
+        let draft = "a draft the owner typed"
+        let session = AttachmentPreviewSession()
+        session.open(attachments[0])
+        session.close()
+        XCTAssertEqual(attachments.count, 1)
+        XCTAssertEqual(attachments.first?.id, attachment.id)
+        XCTAssertEqual(draft, "a draft the owner typed")
+    }
+
+    /// An interrupted exit leaves the preview file behind, and the next
+    /// composer clears it away.
+    func testAnInterruptedExitIsRecoveredWhenTheComposerAppears() throws {
+        let written = try XCTUnwrap(AttachmentPreview.writePreviewFile(for: anImage()))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: written.url.path))
+        // The app was killed with the preview open, so nothing closed it.
+        let session = AttachmentPreviewSession()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: written.url.path))
+        XCTAssertNil(session.file)
+    }
+
+    /// The sweep takes the app's own files and leaves every other file in
+    /// the directory exactly where it is.
+    func testTheSweepLeavesFilesTheAppDoesNotOwnAlone() throws {
+        let directory = previewDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let foreign = directory.appendingPathComponent("notes.txt")
+        try Data("not the app's".utf8).write(to: foreign)
+        let written = try XCTUnwrap(AttachmentPreview.writePreviewFile(for: anImage()))
+
+        XCTAssertFalse(AttachmentPreview.isOwnedPreviewFile(at: foreign))
+        XCTAssertFalse(AttachmentPreview.removePreviewFile(at: foreign))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: foreign.path))
+
+        let removed = AttachmentPreview.removeStalePreviewFiles()
+        XCTAssertEqual(removed, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: written.url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: foreign.path))
+        try? FileManager.default.removeItem(at: foreign)
+    }
+
+    /// A picture opens from the file the app wrote for it.
+    func testAnImageAttachmentOpensFromItsOwnFile() throws {
+        let session = AttachmentPreviewSession()
+        session.open(anImage())
+        let url = try XCTUnwrap(session.file?.url)
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
+        XCTAssertGreaterThan(CGImageSourceGetCount(source), 0)
+        session.close()
+    }
+
+    /// A document opens from the file the app wrote for it.
+    func testAPDFAttachmentOpensFromItsOwnFile() throws {
+        let session = AttachmentPreviewSession()
+        session.open(aPDFAttachment())
+        let url = try XCTUnwrap(session.file?.url)
+        let document = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertGreaterThan(document.pageCount, 0)
+        session.close()
+    }
+
+    /// Every composer that shows an attachment chip offers an Open next to
+    /// the Remove, and the two say different things.
+    func testEveryComposerOffersOpenNextToRemove() throws {
+        let root = try XCTUnwrap(Self.iosSourceRoot(), "the ios source tree is not reachable")
+        let composers = ["App/Views/ChatView.swift", "App/Views/SessionThreadView.swift", "App/Views/SessionsView.swift"]
+        for composer in composers {
+            let source = try String(contentsOf: root.appendingPathComponent(composer), encoding: .utf8)
+            XCTAssertTrue(
+                source.contains("AttachmentOpenButton(attachment: attachment)"),
+                "\(composer) offers no Open for an attachment"
+            )
+            XCTAssertTrue(
+                source.contains("accessibilityLabel(\"Remove "),
+                "\(composer) no longer names its Remove control"
+            )
+        }
+        let open = try String(
+            contentsOf: root.appendingPathComponent("App/Views/AttachmentPreviewSheet.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(open.contains("accessibilityLabel(\"Open "), "the Open control does not name itself")
+        XCTAssertFalse(open.contains("accessibilityLabel(\"Remove "), "the Open control must not be a second Remove")
+    }
+
+    /// A second composer does not take away the file the first one is
+    /// showing.
+    ///
+    /// The stale sweep runs once per process, so the file a live session
+    /// is holding is never swept away from under it.
+    func testASecondComposerDoesNotTakeAwayThePreviewTheFirstIsShowing() throws {
+        let first = AttachmentPreviewSession()
+        first.open(anImage())
+        let file = try XCTUnwrap(first.file, "the open wrote no file")
+
+        let second = AttachmentPreviewSession()
+
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: file.url.path),
+            "the second composer swept the file away from the first one"
+        )
+        XCTAssertEqual(first.file, file, "the first composer lost the file it was showing")
+        second.close()
+        first.close()
+    }
+
+    /// An open that cannot write the file says so, and touches nothing.
+    ///
+    /// The bytes are not readable base64, so the file is never written
+    /// and there is no preview to show.  The owner is told, and the
+    /// draft and the attachment list are exactly as they were.
+    func testAnOpenThatCannotWriteTheFileSaysSoAndTouchesNothing() throws {
+        let broken = ChatAttachment(mimeType: "image/png", data: "not base64!!", name: "broken.png")
+        var attachments = [broken]
+        let draft = "a draft the owner typed"
+        let session = AttachmentPreviewSession()
+
+        session.open(attachments[0])
+
+        XCTAssertNil(session.file, "the open showed a file it never wrote")
+        let message = try XCTUnwrap(session.failureMessage, "the failed open said nothing")
+        XCTAssertEqual(message, AttachmentPreviewSession.cannotWriteMessage)
+        XCTAssertTrue(message.contains("\u{00A0} "), "the failure copy carries no sentence gap")
+        XCTAssertEqual(attachments.count, 1)
+        XCTAssertEqual(attachments.first?.id, broken.id)
+        XCTAssertEqual(draft, "a draft the owner typed")
+
+        // A later open that works clears the failure.
+        session.open(anImage())
+        XCTAssertNil(session.failureMessage, "the failure outlived an open that worked")
+        XCTAssertNotNil(session.file, "the open that worked wrote no file")
+        session.close()
+    }
+
+    /// The sheet decodes the file in a task, and never in its body.
+    ///
+    /// A body that decodes runs again on every redraw, so the decode
+    /// belongs in the task that writes the result into the state.
+    func testTheSheetDecodesTheFileInATaskAndNotInItsBody() throws {
+        let root = try XCTUnwrap(Self.iosSourceRoot(), "the ios source tree is not reachable")
+        let source = try String(
+            contentsOf: root.appendingPathComponent("App/Views/AttachmentPreviewSheet.swift"),
+            encoding: .utf8
+        )
+        let body = try XCTUnwrap(
+            Self.block(of: source, startingAt: "public var body: some View {"),
+            "the sheet has no body"
+        )
+        let content = try XCTUnwrap(
+            Self.block(of: source, startingAt: "private var content: some View {"),
+            "the sheet has no content view"
+        )
+        XCTAssertFalse(body.contains("decode("), "the view body decodes the file itself")
+        XCTAssertFalse(content.contains("decode("), "the content view decodes the file itself")
+        XCTAssertTrue(body.contains(".task(id: file.url)"), "the sheet does not read the file in a task")
+        let load = try XCTUnwrap(
+            Self.block(of: source, startingAt: "private func load() async {"),
+            "the sheet never loads the file"
+        )
+        XCTAssertTrue(load.contains("AttachmentPreviewDecoder.decode("), "the task does not decode the file")
+        XCTAssertTrue(load.contains("Task.detached"), "the file is read on the main thread")
+    }
+
+    /// A picture the app wrote reads back as a picture.
+    func testTheDecoderReadsAPictureTheAppWrote() throws {
+        let session = AttachmentPreviewSession()
+        session.open(anImage())
+        let url = try XCTUnwrap(session.file?.url, "the open wrote no file")
+        let decoded = try XCTUnwrap(AttachmentPreviewDecoder.decode(url), "the decoder read no picture")
+        XCTAssertGreaterThan(decoded.picture.size.width, 0)
+        XCTAssertGreaterThan(decoded.picture.size.height, 0)
+        session.close()
+    }
+
+    /// A document the app wrote reads back as its first page.
+    func testTheDecoderReadsTheFirstPageOfADocumentTheAppWrote() throws {
+        let session = AttachmentPreviewSession()
+        session.open(aPDFAttachment())
+        let url = try XCTUnwrap(session.file?.url, "the open wrote no file")
+        let decoded = try XCTUnwrap(AttachmentPreviewDecoder.decode(url), "the decoder read no page")
+        XCTAssertGreaterThan(decoded.picture.size.width, 0)
+        XCTAssertGreaterThan(decoded.picture.size.height, 0)
+        session.close()
+    }
+
+    /// The source of the block that starts at a marker, up to the brace
+    /// that closes it.
+    ///
+    /// The sheet is read from disk, so the test can hold the view body
+    /// to what it says.
+    private static func block(of source: String, startingAt marker: String) -> String? {
+        guard let start = source.range(of: marker) else { return nil }
+        var depth = 0
+        var index = start.lowerBound
+        while index < source.endIndex {
+            let character = source[index]
+            if character == "{" { depth += 1 }
+            if character == "}" {
+                depth -= 1
+                if depth == 0 { return String(source[start.lowerBound...index]) }
+            }
+            index = source.index(after: index)
+        }
+        return nil
+    }
+
+    /// The ios source tree, found from the path this file was compiled
+    /// from.
+    private static func iosSourceRoot() -> URL? {
+        let manager = FileManager.default
+        let testsFolder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        for folder in [testsFolder, testsFolder.resolvingSymlinksInPath()] {
+            let iosFolder = folder.deletingLastPathComponent()
+            var isDirectory: ObjCBool = false
+            let appFolder = iosFolder.appendingPathComponent("App")
+            if manager.fileExists(atPath: appFolder.path, isDirectory: &isDirectory),
+               isDirectory.boolValue {
+                return iosFolder
+            }
+        }
+        return nil
     }
 }

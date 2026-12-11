@@ -100,7 +100,7 @@ public final class DshHostStream {
 @Observable
 public final class DshHostClient {
     /// Where the client is in its connect lifecycle.
-    public enum State: Equatable {
+    public enum State: Equatable, Sendable {
         case disconnected
         case connecting
         case connected
@@ -122,6 +122,13 @@ public final class DshHostClient {
     public private(set) var warning: String?
     /// The last thing that went wrong.
     public private(set) var lastError: String?
+    /// When the app last heard from this host.
+    ///
+    /// A host that answers a call, and a host that pushes a frame on the
+    /// mux, are both contact, and the record is written whenever either
+    /// one happens.  It is not cleared when the connection drops:  a host
+    /// that went away still has a last moment the app heard from it.
+    public private(set) var lastContactAt: Date?
 
     private var session: URLSession?
     private var cookieStorage: HTTPCookieStorage?
@@ -272,6 +279,7 @@ public final class DshHostClient {
                 // must still count as a failed attempt here.
                 if let failure = socketFailure { throw failure }
                 state = .connected
+                markContact()
                 isEstablishing = false
                 // A socket that died between the check above and this
                 // publish must still count as a failed attempt: without
@@ -437,6 +445,9 @@ public final class DshHostClient {
         }
         switch envelope.result {
         case .value(let value):
+            // The host answered, so this is contact as much as a frame on
+            // the mux is.
+            markContact()
             return value
         case .failure(let error):
             throw DshHostClientError.remote(code: error.code, message: error.message)
@@ -687,10 +698,16 @@ public final class DshHostClient {
 
     /// Record one value the host pushed.
     private func record(_ value: DshJSONValue) {
+        markContact()
         events.append(value)
         if events.count > 200 {
             events.removeFirst(events.count - 200)
         }
+    }
+
+    /// Note that the host was heard from just now.
+    private func markContact() {
+        lastContactAt = Date()
     }
 
     /// Write one frame to the mux.

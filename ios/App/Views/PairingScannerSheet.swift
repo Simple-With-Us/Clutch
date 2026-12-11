@@ -53,7 +53,7 @@ public struct PairingScannerSheet: View {
                         .ignoresSafeArea(edges: .bottom)
 
                         Text(scanErrorMessage ?? "Point the camera at the pairing code on your Mac.")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(ClutchFont.callout.weight(.medium))
                             .multilineTextAlignment(.center)
                             .foregroundColor(scanErrorMessage == nil ? .primary : .red)
                             .padding(.horizontal, 18)

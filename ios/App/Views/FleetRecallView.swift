@@ -29,12 +29,12 @@ public struct FleetRecallView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Image(systemName: "externaldrive.badge.icloud")
-                        .font(.system(size: 24))
+                        .font(ClutchFont.title)
                         .foregroundColor(.accentColor)
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Saved Lessons")
-                            .font(.system(size: 15, weight: .bold))
+                            .font(ClutchFont.callout.weight(.bold))
                         Text(recall.endpoint)
                             .font(.footnote.monospaced())
                             .foregroundColor(.secondary)
@@ -160,7 +160,7 @@ struct RecallHitRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(titleLine)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(ClutchFont.callout.weight(.bold))
                     .lineLimit(1)
 
                 Spacer()
@@ -175,18 +175,18 @@ struct RecallHitRow: View {
 
             if !hit.heading.isEmpty {
                 Text(hit.heading)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(ClutchFont.captionStrong)
                     .foregroundColor(.secondary)
             }
 
             Text(hit.text)
-                .font(.system(size: 12))
+                .font(ClutchFont.caption)
                 .foregroundColor(.primary)
                 .lineLimit(3)
 
             if !hit.path.isEmpty {
                 Text(hit.path)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(ClutchFont.monoMicro)
                     .foregroundColor(.secondary)
             }
         }
@@ -206,10 +206,10 @@ struct StatPill: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.system(size: 10))
+                .font(ClutchFont.micro)
                 .foregroundColor(.secondary)
             Text(value)
-                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                .font(ClutchFont.mono.weight(.bold))
                 .foregroundColor(.primary)
         }
     }

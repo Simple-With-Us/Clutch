@@ -405,3 +405,127 @@ extension View {
         modifier(ClutchFocusRingModifier())
     }
 }
+
+// MARK: - Empty state
+
+/// The one empty state.
+///
+/// A surface with nothing to show says it the same way everywhere: the
+/// same symbol, the same title, and the same explanation.  The copy comes
+/// from the caller and is shown exactly as it was written, so two surfaces
+/// never drift into saying the same thing differently.
+/// What the empty state shows.
+///
+/// The vocabulary lives outside the view so it can be named on its own: a
+/// surface with nothing on it, one line in a list, or a search that matched
+/// nothing.
+public enum ClutchEmptyStateContent: Equatable {
+    /// A whole surface with nothing on show: a symbol, a title, and a description.
+    case surface(title: String, systemImage: String, description: String?)
+    /// One line inside a list that has nothing to show.
+    case inline(text: String)
+    /// A search that matched nothing.
+    case search(query: String)
+}
+
+public struct ClutchEmptyState<Actions: View>: View {
+    /// What the empty state shows.
+    public let content: ClutchEmptyStateContent
+    /// The identifier the empty state carries, when it has one.
+    public let accessibilityIdentifier: String?
+    /// What the trailing action does.
+    private let actions: Actions
+
+    public init(
+        _ content: ClutchEmptyStateContent,
+        accessibilityIdentifier: String? = nil,
+        @ViewBuilder actions: () -> Actions
+    ) {
+        self.content = content
+        self.accessibilityIdentifier = accessibilityIdentifier
+        self.actions = actions()
+    }
+
+    public var body: some View {
+        switch content {
+        case .surface(let title, let systemImage, let description):
+            surface(title: title, systemImage: systemImage, description: description)
+        case .inline(let text):
+            Text(text)
+                .font(ClutchFont.body)
+                .foregroundStyle(ClutchColor.textSecondary)
+                .modifier(ClutchIdentifier(identifier: accessibilityIdentifier))
+        case .search(let query):
+            ContentUnavailableView.search(text: query)
+                .modifier(ClutchIdentifier(identifier: accessibilityIdentifier))
+        }
+    }
+
+    @ViewBuilder
+    private func surface(title: String, systemImage: String, description: String?) -> some View {
+        if let description {
+            ContentUnavailableView {
+                Label(title, systemImage: systemImage)
+            } description: {
+                Text(description)
+            } actions: {
+                actions
+            }
+        } else {
+            ContentUnavailableView {
+                Label(title, systemImage: systemImage)
+            } description: {
+                EmptyView()
+            } actions: {
+                actions
+            }
+        }
+    }
+}
+
+extension ClutchEmptyState where Actions == EmptyView {
+    /// An empty state with no trailing action.
+    public init(_ content: ClutchEmptyStateContent, accessibilityIdentifier: String? = nil) {
+        self.init(content, accessibilityIdentifier: accessibilityIdentifier, actions: { EmptyView() })
+    }
+}
+
+// MARK: - Section header
+
+/// The one section header.
+///
+/// A section header is drawn the same way wherever it appears: the dense
+/// section-label type, in the secondary colour, and marked as a header so
+/// a screen reader announces it as one.
+public struct ClutchSectionHeader: View {
+    /// The label the header shows.
+    public let title: String
+    /// The identifier the header carries, when it has one.
+    public let accessibilityIdentifier: String?
+
+    public init(_ title: String, accessibilityIdentifier: String? = nil) {
+        self.title = title
+        self.accessibilityIdentifier = accessibilityIdentifier
+    }
+
+    public var body: some View {
+        Text(title)
+            .font(ClutchFont.sectionLabel)
+            .foregroundStyle(ClutchColor.textSecondary)
+            .accessibilityAddTraits(.isHeader)
+            .modifier(ClutchIdentifier(identifier: accessibilityIdentifier))
+    }
+}
+
+/// Carries an accessibility identifier only when there is one.
+private struct ClutchIdentifier: ViewModifier {
+    let identifier: String?
+
+    func body(content: Content) -> some View {
+        if let identifier {
+            content.accessibilityIdentifier(identifier)
+        } else {
+            content
+        }
+    }
+}

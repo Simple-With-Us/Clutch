@@ -160,6 +160,63 @@ describe("every capture names the content it has to show", () => {
   });
 });
 
+describe("the capture helper sees a row that is covered", () => {
+  const helper = read(HELPER);
+
+  it("fails the run when the row is covered by another view", () => {
+    // A row under a cover is still in the accessibility tree, so the
+    // failure has to say that the pixels are gone rather than that the
+    // row is missing.
+    expect(helper).toContain("another view is drawn over it");
+  });
+
+  it("keeps the presence check and says what it cannot see", () => {
+    // Presence in the tree is not the pixels, and the helper says so
+    // where a reader of it will find it.
+    expect(helper).toContain("presence in the accessibility tree");
+  });
+
+  it("says that a cover outside the tree is a cover it cannot see", () => {
+    // The check finds a cover that is in the surface's accessibility
+    // tree.  A cover outside the tree is not found, and the helper says
+    // so where a reader of it will find it, instead of claiming a
+    // capture is clear when it has not looked at every pixel.
+    expect(helper).toContain("in the surface's accessibility tree");
+    expect(helper).toContain("cannot see");
+  });
+
+  it("says the fixture's cover is deliberately discoverable", () => {
+    // The fixture's cover is in the tree on purpose, so the detection
+    // path the capture uses is the one a real cover takes.  A cover
+    // outside the tree is a case a tree-based check cannot see.
+    const fixture = read("ios/App/Services/DebugOverlayFixture.swift");
+    expect(fixture).toContain("deliberately in the accessibility tree");
+    expect(fixture).toContain("cannot see");
+  });
+
+  it("answers with a value the suite can ask about", () => {
+    // The assessment is a value and not a failure, so a test can ask the
+    // surface what it found and decide for itself.
+    expect(helper).toContain("enum SnapshotVisibility");
+    expect(helper).toContain("func snapshotVisibility(");
+  });
+
+  it("wires the fixture that covers a row", () => {
+    expect(read("ios/App/Services/DebugLaunch.swift")).toContain("-ClutchOverlayFixture");
+    const fixture = read("ios/App/Services/DebugOverlayFixture.swift");
+    expect(fixture).toContain("snapshot-overlay-fixture");
+    expect(existsSync(join(ROOT, "ios/App/Services/SnapshotVisibility.swift"))).toBe(true);
+    expect(existsSync(join(ROOT, "ios/App/Services/DebugOverlayFixture.swift"))).toBe(true);
+  });
+
+  it("covers a row in the suite that reads it as covered", () => {
+    const suite = read("ios/UITests/ClutchSnapshotOcclusionUITests.swift");
+    expect(suite).toContain("-ClutchOverlayFixture");
+    expect(suite).toContain(".occluded");
+    expect(suite).toContain(".visible");
+  });
+});
+
 describe("the Baselines folders are wired into the test targets", () => {
   const yml = read("ios/project.yml");
 

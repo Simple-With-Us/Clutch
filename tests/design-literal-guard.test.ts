@@ -11,8 +11,14 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const THEME = "ios/App/Design/ClutchTheme.swift";
 
 // A design literal: a fixed font size, or a numeric corner radius.
+//
+// The whole size argument list is matched, so a monospaced design or a
+// ternary weight cannot slip past the guard.  The first version of this
+// pattern only understood a literal `.weight` argument, so a
+// `.system(size: 10, design: .monospaced)` call and a ternary weight
+// matched nothing at all:  they were neither allowlisted nor enforced.
 const LITERAL =
-  /(?:\.system\(\s*size:\s*[0-9]+(?:\.[0-9]+)?\s*(?:,\s*weight:\s*\.[a-zA-Z]+)?\)|cornerRadius:\s*[0-9]+)/g;
+  /(?:\.system\(\s*size:\s*[0-9]+(?:\.[0-9]+)?(?:\s*,\s*(?:[^()]|\([^()]*\))*)*\)|cornerRadius:\s*[0-9]+)/g;
 
 type Allowlist = Record<string, Record<string, number>>;
 
@@ -103,6 +109,25 @@ describe("the design literal guard", () => {
     }
 
     expect(stale).toEqual([]);
+  });
+
+  it("catches the font literals that used to escape the guard", () => {
+    // The guard matched `.system(size: 12, weight: .semibold)` and nothing
+    // else.  A monospaced design argument and a ternary weight expression
+    // both fell through the pattern, so they were never budgeted and never
+    // enforced:  a new one could land unnoticed.  These are the shapes the
+    // widened pattern has to keep catching.
+    const caught = [
+      ".system(size: 12, weight: .semibold)",
+      ".system(size: 10, design: .monospaced)",
+      ".system(size: 14, weight: .bold, design: .monospaced)",
+      ".system(size: 12, weight: isSelected || isLoading ? .semibold : .regular)",
+    ];
+
+    for (const literal of caught) {
+      const matches = [...`${literal}`.matchAll(LITERAL)].map((m) => normalize(m[0]));
+      expect(matches, `the guard misses ${literal}`).toEqual([literal]);
+    }
   });
 
   it("exempts the token layer and nothing else", () => {
