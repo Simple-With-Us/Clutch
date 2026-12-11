@@ -261,3 +261,42 @@ extension AttachmentPreview {
         return removed
     }
 }
+
+/// The one-shot guard for the stale-file sweep.
+///
+/// A composer is made for every thread, and a second composer can
+/// appear while the first one is still showing a preview.  The sweep
+/// therefore runs once per process:  the files an interrupted exit left
+/// behind go when the first composer of the run appears, and a file a
+/// live session is holding is never taken away.
+enum AttachmentPreviewSweep {
+    /// The lock that guards the flag, so two composers that appear at
+    /// the same moment cannot both sweep.
+    private static let lock = NSLock()
+    /// Whether the sweep has already run in this process.
+    private static var hasRun = false
+
+    /// Removes the preview files an interrupted exit left behind, the
+    /// first time it is asked, and never again.
+    ///
+    /// Only the files the app owns go;  every other file in the preview
+    /// directory stays exactly where it is.
+    @discardableResult
+    static func run() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !hasRun else { return 0 }
+        hasRun = true
+        return AttachmentPreview.removeStalePreviewFiles()
+    }
+
+    /// Lets a test ask for the sweep again.
+    ///
+    /// The sweep runs once per process in the app;  a test process runs
+    /// many cases, and each one asks for the sweep by name.
+    static func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        hasRun = false
+    }
+}
