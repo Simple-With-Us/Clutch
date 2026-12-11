@@ -181,7 +181,7 @@ struct ThreadSidebar: View {
 
                 if sessions.isEmpty && loading {
                     ProgressView("Loading Threads…")
-                        .font(.system(size: 12))
+                        .font(ClutchFont.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if sessions.isEmpty {
@@ -189,15 +189,15 @@ struct ThreadSidebar: View {
                 } else if visibleGroups.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 22))
+                            .font(ClutchFont.title)
                             .foregroundStyle(.tertiary)
                         Text("No Threads Match")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(ClutchFont.captionStrong)
                         Text("Nothing here matches \u{201C}\(query)\u{201D}.")
-                            .font(.system(size: 11))
+                            .font(ClutchFont.micro)
                             .foregroundStyle(.secondary)
                         Button("Clear Filter") { query = "" }
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(ClutchFont.microStrong)
                     }
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 12)
@@ -207,7 +207,7 @@ struct ThreadSidebar: View {
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(visibleGroups) { group in
                                 Text(group.title.uppercased())
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(ClutchFont.sectionLabel)
                                     .foregroundStyle(.tertiary)
                                     .padding(.horizontal, 8)
                                     .padding(.top, 10)
@@ -300,12 +300,12 @@ struct ThreadSidebar: View {
             #endif
 
             Text("Threads")
-                .font(.system(size: 12, weight: .semibold))
+                .font(ClutchFont.captionStrong)
                 .foregroundStyle(.secondary)
 
             if !sessions.isEmpty {
                 Text("\(sessions.count)")
-                    .font(.system(size: 10, weight: .bold))
+                    .font(ClutchFont.sectionLabel)
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
@@ -380,7 +380,7 @@ struct ThreadSidebar: View {
                 Image(systemName: "chevron.down")
                     .font(ClutchFont.microStrong)
             }
-            .font(.system(size: 10, weight: .medium))
+            .font(ClutchFont.micro.weight(.medium))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -403,7 +403,7 @@ struct ThreadSidebar: View {
                 .foregroundStyle(.tertiary)
             TextField("Filter Threads", text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(ClutchFont.caption)
             if !query.isEmpty {
                 Button {
                     query = ""
@@ -432,12 +432,12 @@ struct ThreadSidebar: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "text.bubble")
-                .font(.system(size: 24))
+                .font(ClutchFont.title)
                 .foregroundStyle(.tertiary)
             Text("No Threads Yet")
-                .font(.system(size: 12, weight: .semibold))
+                .font(ClutchFont.captionStrong)
             Text("Start one with the button above.")
-                .font(.system(size: 11))
+                .font(ClutchFont.micro)
                 .foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.center)
@@ -456,7 +456,7 @@ struct ThreadSidebar: View {
                             .font(ClutchFont.micro)
                             .foregroundStyle(.tertiary)
                         Text(cwd)
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(ClutchFont.monoMicro)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.head)
@@ -477,7 +477,7 @@ struct ThreadSidebar: View {
                             Text(isLoadingMore ? "Loading More Threads…" : "Load More Threads")
                             Spacer(minLength: 0)
                         }
-                        .font(.system(size: 10, weight: .medium))
+                        .font(ClutchFont.micro.weight(.medium))
                         .foregroundStyle(.tint)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -492,7 +492,7 @@ struct ThreadSidebar: View {
                     // already as wide as it serves, so the list says that
                     // rather than reading as a complete one.
                     Text("Older threads are not listed.")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(ClutchFont.micro.weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
@@ -622,7 +622,7 @@ struct ThreadSidebarRow: View {
                             .foregroundStyle(.secondary)
                     }
                     Text(session.displayTitle)
-                        .font(.system(size: 12, weight: isSelected || isLoading ? .semibold : .regular))
+                        .font(isSelected || isLoading ? ClutchFont.captionStrong : ClutchFont.caption)
                         .lineLimit(1)
                     if isUnread {
                         // A shape as well as a colour, and it says what it
@@ -637,7 +637,7 @@ struct ThreadSidebarRow: View {
                 }
                 if isLoading {
                     Text("Opening…")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(ClutchFont.micro.weight(.medium))
                         .foregroundStyle(.tint)
                         .accessibilityHidden(true)
                 } else {
@@ -647,13 +647,13 @@ struct ThreadSidebarRow: View {
                                 .font(ClutchFont.micro)
                                 .foregroundStyle(.tertiary)
                             Text((cwd as NSString).lastPathComponent)
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(ClutchFont.monoMicro)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
                         if session.cwd?.isEmpty == false, session.updated != nil {
                             Text("·")
-                                .font(.system(size: 10))
+                                .font(ClutchFont.micro)
                                 .foregroundStyle(.tertiary)
                         }
                         if let when = session.updated {
@@ -804,7 +804,7 @@ struct ThreadDetailsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(displayedSession.displayTitle)
-                .font(.system(size: 12, weight: .semibold))
+                .font(ClutchFont.captionStrong)
                 .lineLimit(2)
 
             Divider()
@@ -836,7 +836,7 @@ struct ThreadDetailsCard: View {
             } else {
                 Divider()
                 Text("No usage reported for this thread yet.")
-                    .font(.system(size: 10))
+                    .font(ClutchFont.micro)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -845,12 +845,12 @@ struct ThreadDetailsCard: View {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
                     Text("Loading detailed metrics…")
-                        .font(.system(size: 10))
+                        .font(ClutchFont.micro)
                         .foregroundStyle(.secondary)
                 }
             } else if detailsLoadFailed {
                 Text("Details could not be refreshed.\u{00A0} Close and reopen to retry.")
-                    .font(.system(size: 10))
+                    .font(ClutchFont.micro)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -893,10 +893,10 @@ struct ThreadDetailsCard: View {
     private func detail(_ label: String, _ value: String, monospaced: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
-                .font(.system(size: 9, weight: .semibold))
+                .font(ClutchFont.microStrong)
                 .foregroundStyle(.tertiary)
             Text(value)
-                .font(monospaced ? .system(size: 10, design: .monospaced) : .system(size: 10))
+                .font(monospaced ? ClutchFont.monoMicro : ClutchFont.micro)
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .lineLimit(2)
