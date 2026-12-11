@@ -2586,6 +2586,7 @@ struct ThreadBubbleRow: View {
         }
         .buttonStyle(.plain)
         .clutchFocusRing()
+        .clutchTapTarget()
         .foregroundStyle(ClutchColor.warning)
         .accessibilityLabel("Check Thread")
         .help("Check The Thread")

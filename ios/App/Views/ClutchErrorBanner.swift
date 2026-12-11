@@ -143,6 +143,7 @@ struct ClutchErrorBanner: View {
                 }
                 .buttonStyle(.plain)
                 .clutchFocusRing()
+                .clutchTapTarget()
                 .accessibilityLabel("Dismiss")
             }
         }
