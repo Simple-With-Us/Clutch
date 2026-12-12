@@ -417,6 +417,8 @@ struct AttachmentPreviewPageControl: View {
             }
             .disabled(!document.canGoBack)
             .accessibilityLabel("Previous Page")
+            .buttonStyle(.plain)
+            .clutchTapTarget()
             .clutchFocusRing()
 
             Text(document.indicator)
@@ -430,10 +432,10 @@ struct AttachmentPreviewPageControl: View {
             }
             .disabled(!document.canGoForward)
             .accessibilityLabel("Next Page")
+            .buttonStyle(.plain)
+            .clutchTapTarget()
             .clutchFocusRing()
         }
-        .buttonStyle(.plain)
-        .clutchTapTarget()
         #if os(macOS)
         .focusable()
         .focused($holdsKeyboardFocus)
