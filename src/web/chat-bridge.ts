@@ -1257,30 +1257,22 @@ export function buildActivityWorkSnapshot(
 }
 
 /**
- * Muse's names for the activity snapshot:  the session list's names, plus
- * the native log name for a thread the listing has not answered yet.
- *
- * A cold sidecar has not listed Muse, and the listed-name cache resets
- * across restarts, so a named thread resumed before any listing would
- * otherwise show the fallback.  The log read is the snapshot's own lookup —
- * it adds nothing the thread list would not show — and a thread with no
- * name anywhere is left out, for the builder's fallback to carry.
+ * Resolve active Muse titles in the same order as Sessions and Preview:
+ * the saved native name first, then the catalog as a fallback. A cached
+ * catalog title may predate a rename.
  */
 export async function museTitlesForActivity(
   threadIds: readonly string[],
   listed: ReadonlyMap<string, string>,
   readName: (threadId: string) => Promise<string | undefined>,
 ): Promise<Map<string, string>> {
+  const rows = await mapWithConcurrency([...new Set(threadIds)], 4, async (threadId) => {
+    const name = await readName(threadId).catch(() => undefined);
+    return [threadId, museDisplayTitle(name, listed.get(threadId))] as const;
+  });
   const titles = new Map<string, string>();
-  const missing: string[] = [];
-  for (const threadId of threadIds) {
-    const title = listed.get(threadId);
-    if (title) titles.set(threadId, title);
-    else missing.push(threadId);
-  }
-  for (const threadId of missing) {
-    const name = museDisplayTitle(undefined, await readName(threadId));
-    if (name) titles.set(threadId, name);
+  for (const [id, title] of rows) {
+    if (title) titles.set(id, title);
   }
   return titles;
 }
@@ -3001,11 +2993,14 @@ async function main(): Promise<void> {
         pendingRequestIds: [...session.pendingPermissions.keys()],
       });
     }
-    const museIds = threads.filter((thread) => thread.engine === "muse").map((thread) => thread.threadId);
-    const museTitles = await museTitlesForActivity(museIds, museListedTitles, readMuseSessionName);
-    for (const [id, title] of museTitles) {
-      if (!museListedTitles.has(id)) museListedTitles.set(id, title.slice(0, 512));
-    }
+    // Only visible work rows need titles. The bounded summary reader caches
+    // by journal metadata and also supplies names to the Sessions list.
+    const museIds = threads
+      .filter((thread) => thread.engine === "muse" && (thread.busy || thread.pendingRequestIds.length > 0))
+      .map((thread) => thread.threadId);
+    const museTitles = await museTitlesForActivity(
+      museIds, museListedTitles, async (threadId) => (await readMuseSessionSummary(threadId))?.name,
+    );
     const hostTitles = await dshHostTitles(DSH_HOSTED_ENGINES);
     const metaRaw = loadSessionMeta(SESSION_META_FILE).sessions;
     const metaTitles = new Map<string, string>();

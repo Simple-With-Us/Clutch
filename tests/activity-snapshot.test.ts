@@ -170,19 +170,28 @@ describe("muse titles for the activity snapshot", () => {
     expect(titles.get("cold-1")).toBe("Native Muse Name");
   });
 
-  it("does not re-read a thread the listing already named", async () => {
+  it("shows the saved lettered rename after refresh even when the catalog is still stale", async () => {
+    const catalog = new Map([["muse-1", "random-title"]]);
+    let nativeName: string | undefined;
     let reads = 0;
-    const titles = await museTitlesForActivity(
-      ["listed-1"],
-      new Map([["listed-1", "Listed Name"]]),
-      async () => {
-        reads += 1;
-        return "Log Name";
-      },
-    );
+    const readName = async () => {
+      reads += 1;
+      return nativeName;
+    };
+    expect((await museTitlesForActivity(["muse-1"], catalog, readName)).get("muse-1")).toBe("random-title");
+    nativeName = "AB: Fix release notes";
+    const titles = await museTitlesForActivity(["muse-1", "muse-1"], catalog, readName);
 
-    expect(reads).toBe(0);
-    expect(titles.get("listed-1")).toBe("Listed Name");
+    expect(reads).toBe(2);
+    expect(titles.get("muse-1")).toBe("AB: Fix release notes");
+    expect(catalog.get("muse-1")).toBe("random-title");
+  });
+
+  it("falls back to the catalog when the native title cannot be read", async () => {
+    const titles = await museTitlesForActivity(["muse-1"], new Map([["muse-1", "Catalog Name"]]), async () => {
+      throw new Error("journal unavailable");
+    });
+    expect(titles.get("muse-1")).toBe("Catalog Name");
   });
 
   it("leaves a thread with no name anywhere to the builder's fallback", async () => {
