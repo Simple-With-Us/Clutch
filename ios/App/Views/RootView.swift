@@ -62,6 +62,10 @@ struct RootView: View {
         return "Workspace, \(pendingApprovalCount) \(approvalWord) waiting"
     }
 
+    static func workspaceLabel(pendingApprovalCount: Int) -> String {
+        pendingApprovalCount > 0 ? "Workspace (\(pendingApprovalCount))" : "Workspace"
+    }
+
     var body: some View {
         Group {
             if let host = store.activeHost {
@@ -257,10 +261,9 @@ struct RootView: View {
             #if os(macOS)
             gated(ChatView(activeHost: host, store: store, initialSurface: .workspace), host: host)
                 .tabItem {
-                    Label("Workspace", systemImage: "terminal.fill")
+                    Label(Self.workspaceLabel(pendingApprovalCount: pendingApprovalCount), systemImage: "terminal.fill")
                         .accessibilityLabel(Self.workspaceAccessibilityLabel(pendingApprovalCount: pendingApprovalCount))
                 }
-                .badge(pendingApprovalCount)
                 .tag(0)
 
             if !host.isMiniMaxCodeOnly {

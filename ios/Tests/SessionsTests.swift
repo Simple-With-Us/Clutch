@@ -1053,6 +1053,9 @@ final class PermissionAcknowledgementTests: XCTestCase {
     }
 
     func testWorkspaceApprovalAccessibilityIncludesTheWaitingCount() {
+        XCTAssertEqual(RootView.workspaceLabel(pendingApprovalCount: 0), "Workspace")
+        XCTAssertEqual(RootView.workspaceLabel(pendingApprovalCount: 1), "Workspace (1)")
+        XCTAssertEqual(RootView.workspaceLabel(pendingApprovalCount: 3), "Workspace (3)")
         XCTAssertEqual(RootView.workspaceAccessibilityLabel(pendingApprovalCount: 0), "Workspace")
         XCTAssertEqual(RootView.workspaceAccessibilityLabel(pendingApprovalCount: 1), "Workspace, 1 approval waiting")
         XCTAssertEqual(RootView.workspaceAccessibilityLabel(pendingApprovalCount: 3), "Workspace, 3 approvals waiting")
