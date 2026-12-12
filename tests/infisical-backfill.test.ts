@@ -1,7 +1,7 @@
 /**
  * Backfill deploy-path test: `clutch-infisical-env.sh` runs against a stub
  * Infisical server and must export the CometChat keys (plus the existing
- * managed set) without clobbering explicitly-set env. All values here are
+ * managed set) without clobbering unmanaged env. All values here are
  * invented sentinels — nothing real, nothing leaves the test process.
  */
 import { execFile } from "node:child_process";
@@ -42,6 +42,7 @@ let seenSecretQuery: Record<string, string> = {};
 let metadataFixture: Record<string, unknown> = VALID_METADATA;
 let secretListRequests = 0;
 let metadataRedirect = false;
+let secretSnapshotOverride: unknown;
 let forwardedMetadataRedirectAuthorization = "";
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -88,7 +89,7 @@ beforeAll(async () => {
       seenWorkspaceId = url.searchParams.get("workspaceId") ?? "";
       seenSecretQuery = Object.fromEntries(url.searchParams.entries());
       res.writeHead(200, { "content-type": "application/json" }).end(
-        JSON.stringify({
+        JSON.stringify(secretSnapshotOverride ?? {
           secrets: Object.entries(SENTINELS).map(([secretKey, secretValue]) => ({ secretKey, secretValue })),
         }),
       );
@@ -182,10 +183,42 @@ describe("clutch-infisical-env backfill", () => {
     expect(stderr).toContain("COMETCHAT_APP_ID");
   });
 
-  it("lets explicitly-set env win over Infisical", async () => {
-    const { stdout } = await runBackfill({ COMETCHAT_REGION: "kept-local" });
-    expect(stdout).toContain("REGION=kept-local");
+  it("lets Infisical win over inherited values but preserves unmanaged env", async () => {
+    const { stdout } = await runBackfill({ COMETCHAT_REGION: "stale-region", UNMANAGED_KEY: "local-sentinel" });
+    expect(stdout).toContain("REGION=eu");
     expect(stdout).toContain("APP_ID=stub-app-123");
+    expect(stdout).toContain("UNMANAGED=local-sentinel");
+  });
+
+  it("applies blanks and clears absent managed values", async () => {
+    const original = SENTINELS.COMETCHAT_REGION;
+    SENTINELS.COMETCHAT_REGION = "";
+    delete SENTINELS.COMETCHAT_AUTH_KEY;
+    try {
+      const { stdout, stderr } = await runBackfill({ COMETCHAT_REGION: "old", COMETCHAT_AUTH_KEY: "stale-auth" });
+      expect(stdout).toContain("REGION=\n");
+      expect(stdout).toContain("AUTH=\n");
+      expect(stderr).toContain("removed managed keys absent from Infisical: COMETCHAT_AUTH_KEY");
+      expect(stderr).not.toContain("stale-auth");
+    } finally {
+      SENTINELS.COMETCHAT_REGION = original;
+      SENTINELS.COMETCHAT_AUTH_KEY = "stub-auth";
+    }
+  });
+
+  it("leaves the environment untouched if an inventory entry is malformed", async () => {
+    secretSnapshotOverride = { secrets: [
+      { secretKey: "COMETCHAT_REGION", secretValue: "should-not-apply" },
+      { secretKey: "COMETCHAT_AUTH_KEY" },
+    ] };
+    try {
+      const { stdout, stderr } = await runBackfill({ COMETCHAT_REGION: "host-region", COMETCHAT_AUTH_KEY: "host-auth" });
+      expect(stdout).toContain("REGION=host-region");
+      expect(stdout).toContain("AUTH=host-auth");
+      expect(stderr).toContain("invalid snapshot entry");
+    } finally {
+      secretSnapshotOverride = undefined;
+    }
   });
 
   it("does not read secrets when service-token metadata has a broader or mismatched scope", async () => {
