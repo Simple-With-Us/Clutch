@@ -50,6 +50,7 @@ final class StubSidecar {
     /// True when the stub serves the synthetic fixture turn.
     private let fixture: Bool
     private let projectEngine: String?
+    private let modelChoiceFixture: Bool
     /// The fixture turn holds its stream open at the permission request
     /// until the test releases it, so the card stays on screen long enough
     /// to be looked at.
@@ -66,9 +67,10 @@ final class StubSidecar {
         case couldNotStart
     }
 
-    init(fixture: Bool = false, projectEngine: String? = nil) {
+    init(fixture: Bool = false, projectEngine: String? = nil, modelChoiceFixture: Bool = false) {
         self.fixture = fixture
         self.projectEngine = projectEngine
+        self.modelChoiceFixture = modelChoiceFixture
     }
 
     /// Lets the fixture turn finish.
@@ -375,6 +377,21 @@ final class StubSidecar {
             return StubBody(status: 200, json: sessions)
         }
         if path.hasPrefix("/clutch/v1/engines") {
+            if modelChoiceFixture {
+                let engines = """
+                {"engines":[
+                  {"id":"deepseek","label":"Fixture DeepSeek","available":true,
+                   "models":[{"id":"ds-alpha","label":"DS Alpha","value":"ds-alpha"},
+                             {"id":"ds-beta","label":"DS Beta","value":"ds-beta"}],
+                   "effortLevels":["low","high"],"effortConfigId":"thinkingEffort","modelConfigId":"model"},
+                  {"id":"minimax","label":"Fixture MiniMax","available":true,
+                   "models":[{"id":"mm-alpha","label":"MM Alpha","value":"mm-alpha"},
+                             {"id":"mm-beta","label":"MM Beta","value":"mm-beta"}],
+                   "effortLevels":["low","high"],"effortConfigId":"thinkingEffort","modelConfigId":"model"}
+                ]}
+                """
+                return StubBody(status: 200, json: engines)
+            }
             let engines = """
             {"engines":[{"id":"mcode","label":"Stub Engine","available":true,
             "models":[{"id":"M3.1-Flash","label":"M3.1-Flash","value":"m:minimax:MiniMax-M3.1-Flash:v:"}],

@@ -342,6 +342,8 @@ public struct ChatView: View {
     @State private var selectedModel: String?
     /// The reasoning effort the owner picked, if any.
     @State private var selectedEffort: String?
+    @AppStorage(ChatModelChoicePreferences.storageKey)
+    private var chatModelChoicesJSON = ""
     @State private var showingModelVisibility = false
     @State private var selectedPreset: ThreadRolePreset?
     @AppStorage(RolePresetPreferences.storageKey)
@@ -460,13 +462,36 @@ public struct ChatView: View {
             choice.keepSessionModel = model == nil
         }) {
             selectedModel = model
+            rememberAgentModelChoice()
         }
     }
 
     private func setNextEffort(_ effort: String?) {
         if !rememberPresetChange({ $0.effort = effort }) {
             selectedEffort = effort
+            rememberAgentModelChoice()
         }
+    }
+
+    private func rememberAgentModelChoice() {
+        guard !isWorkspace, let host = activeHost else { return }
+        chatModelChoicesJSON = ChatModelChoicePreferences.setting(
+            .init(modelID: selectedModel, effort: selectedEffort),
+            engineID: engine.sidecarId,
+            hostKey: host.id.uuidString,
+            preferencesJSON: chatModelChoicesJSON
+        )
+    }
+
+    private func restoreAgentModelChoice() {
+        guard !isWorkspace, let host = activeHost else { return }
+        let choice = ChatModelChoicePreferences.choice(
+            engineID: engine.sidecarId,
+            hostKey: host.id.uuidString,
+            preferencesJSON: chatModelChoicesJSON
+        )
+        selectedModel = choice?.modelID
+        selectedEffort = choice?.effort
     }
 
     private func rememberPresetChange(_ edit: (inout RolePresetChoice) -> Void) -> Bool {
@@ -519,21 +544,35 @@ public struct ChatView: View {
     /// resumed thread keeps the model and effort it was created with.
     private func loadCatalog(expectedGeneration: UUID? = nil, for requestedEngine: ChatEngine? = nil) async {
         guard let host = activeHost else { return }
+        let generation = expectedGeneration ?? turnGeneration
         let targetEngine = requestedEngine ?? engine
         let loaded = try? await EngineCatalogClient(host: host).fetch(engine: targetEngine.sidecarId)
         guard activeHost?.id == host.id,
               engine == targetEngine,
-              expectedGeneration == nil || turnGeneration == expectedGeneration else { return }
+              turnGeneration == generation else { return }
         guard let loaded else { return }
         catalog = loaded
-        // A choice that the new host does not offer is dropped rather than
-        // sent and refused.
         let descriptor = loaded.descriptor(engine.sidecarId)
-        if let selectedModel, descriptor?.models.contains(where: { $0.id == selectedModel }) != true {
-            self.selectedModel = nil
-        }
-        if let selectedEffort, descriptor?.effortLevels.contains(selectedEffort) != true {
-            self.selectedEffort = nil
+        if isWorkspace {
+            // Workspace choices belong to the selected thread and are never
+            // restored from Quick Chat preferences.
+            if let selectedModel, descriptor?.models.contains(where: { $0.id == selectedModel }) != true {
+                self.selectedModel = nil
+            }
+            if let selectedEffort, descriptor?.effortLevels.contains(selectedEffort) != true {
+                self.selectedEffort = nil
+            }
+        } else {
+            guard let descriptor else { return }
+            restoreAgentModelChoice()
+            let supportedChoice = ChatModelChoicePreferences.validated(
+                .init(modelID: selectedModel, effort: selectedEffort),
+                models: descriptor.models,
+                efforts: descriptor.effortLevels
+            )
+            selectedModel = supportedChoice?.modelID
+            selectedEffort = supportedChoice?.effort
+            rememberAgentModelChoice()
         }
     }
 
@@ -2170,8 +2209,13 @@ public struct ChatView: View {
         // The agent engines keep their own model names; a model chosen for
         // another engine does not carry over.
         selectedModel = nil
+        selectedEffort = nil
+        restoreAgentModelChoice()
+        let generation = turnGeneration
+        let hostID = activeHost?.id
         Task {
-            await loadCatalog()
+            await loadCatalog(expectedGeneration: generation, for: next)
+            guard turnGeneration == generation, engine == next, activeHost?.id == hostID else { return }
             await prepare(preferredEngine: next)
         }
     }

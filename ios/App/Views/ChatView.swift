@@ -39,6 +39,9 @@ public struct ChatView: View {
     @State private var selectedModel: String?
     /// The picked reasoning effort, by the level the catalog published.
     @State private var selectedEffort: String?
+    @AppStorage(ChatModelChoicePreferences.storageKey)
+    private var modelChoicesJSON = ""
+    @State private var catalogLoadID = UUID()
     /// Why the catalog could not be read, when it could not.
     @State private var catalogError: String?
     @State private var draft: String = ""
@@ -314,15 +317,16 @@ public struct ChatView: View {
                 latestUsage = nil
                 // The engine the owner picked on this host is remembered,
                 // so the chat opens on the engine they were working in.
-                if let remembered = EngineChoicePreferences.engine(
+                let remembered = EngineChoicePreferences.engine(
                     for: host,
                     scope: EngineChoicePreferences.agentScope
-                ), remembered != selectedEngine {
-                    selectedEngine = remembered
-                }
+                )
+                selectedEngine = remembered ?? "deepseek"
+                restoreModelChoice(for: selectedEngine, host: host)
                 // The catalog comes first: the strip is on screen while the
                 // chat connects, and a failed read is worth saying early.
                 await loadCatalog(for: selectedEngine)
+                guard !Task.isCancelled, activeHost?.pairingKey == host.pairingKey else { return }
                 await manager.prepare(host: host)
             }
             .onChange(of: dictation.transcript) { _, text in
@@ -438,7 +442,7 @@ public struct ChatView: View {
             } else {
                 ForEach(engineModels) { entry in
                     Button {
-                        selectedModel = entry.id
+                        selectModel(entry.id)
                     } label: {
                         if entry.id == selectedModel {
                             Label(entry.displayLabel, systemImage: "checkmark")
@@ -462,7 +466,7 @@ public struct ChatView: View {
             Menu {
                 ForEach(engineEfforts, id: \.self) { level in
                     Button {
-                        selectedEffort = level
+                        selectEffort(level)
                     } label: {
                         if level == selectedEffort {
                             Label(level.capitalized, systemImage: "checkmark")
@@ -628,21 +632,59 @@ public struct ChatView: View {
     /// picker that looks normal.
     private func loadCatalog(for engineId: String) async {
         guard let host = activeHost else { return }
+        let loadID = UUID()
+        catalogLoadID = loadID
         do {
             let loaded = try await EngineCatalogClient(host: host).fetch(engine: engineId)
-            guard activeHost?.id == host.id else { return }
+            guard catalogLoadID == loadID, activeHost?.id == host.id, selectedEngine == engineId else { return }
             catalog = loaded
             catalogError = nil
         } catch {
-            guard activeHost?.id == host.id else { return }
+            guard catalogLoadID == loadID, activeHost?.id == host.id, selectedEngine == engineId else { return }
             // The catalog this host published last stays on screen, so a
             // failed read does not empty the pickers.
+            let lastKnownCatalog = catalog == nil
+                ? await EngineCatalogClient(host: host).lastKnownCatalog()
+                : nil
+            guard catalogLoadID == loadID, activeHost?.id == host.id, selectedEngine == engineId else { return }
             if catalog == nil {
-                catalog = await EngineCatalogClient(host: host).lastKnownCatalog()
+                catalog = lastKnownCatalog
             }
             catalogError = error.localizedDescription
         }
+        guard catalog != nil || !engineModels.isEmpty else { return }
+        restoreModelChoice(for: engineId, host: host)
         applyCatalogChoices()
+    }
+
+    private func restoreModelChoice(for engineId: String, host: ClutchHost) {
+        let choice = ChatModelChoicePreferences.choice(
+            engineID: engineId,
+            hostKey: host.id.uuidString,
+            preferencesJSON: modelChoicesJSON
+        )
+        selectedModel = choice?.modelID
+        selectedEffort = choice?.effort
+    }
+
+    private func rememberModelChoice(for engineId: String) {
+        guard let host = activeHost else { return }
+        modelChoicesJSON = ChatModelChoicePreferences.setting(
+            .init(modelID: selectedModel, effort: selectedEffort),
+            engineID: engineId,
+            hostKey: host.id.uuidString,
+            preferencesJSON: modelChoicesJSON
+        )
+    }
+
+    private func selectModel(_ id: String) {
+        selectedModel = id
+        rememberModelChoice(for: selectedEngine)
+    }
+
+    private func selectEffort(_ effort: String) {
+        selectedEffort = effort
+        rememberModelChoice(for: selectedEngine)
     }
 
     /// Keep the picks inside what the host publishes.
@@ -654,36 +696,45 @@ public struct ChatView: View {
         if !pickableEngines.contains(where: { $0.id == selectedEngine }),
            let first = pickableEngines.first {
             selectedEngine = first.id
+            if let host = activeHost {
+                restoreModelChoice(for: first.id, host: host)
+                EngineChoicePreferences.remember(first.id, for: host, scope: EngineChoicePreferences.agentScope)
+            } else {
+                selectedModel = nil
+                selectedEffort = nil
+            }
         }
-        if let selectedModel, !engineModels.contains(where: { $0.id == selectedModel }) {
-            self.selectedModel = nil
-        }
+        let supportedChoice = ChatModelChoicePreferences.validated(
+            .init(modelID: selectedModel, effort: selectedEffort),
+            models: engineModels,
+            efforts: engineEfforts
+        )
+        selectedModel = supportedChoice?.modelID
+        selectedEffort = supportedChoice?.effort
         if selectedModel == nil {
             selectedModel = engineModels.first?.id
         }
-        if let selectedEffort, !engineEfforts.contains(selectedEffort) {
-            self.selectedEffort = nil
-        }
+        rememberModelChoice(for: selectedEngine)
     }
 
     /// Show another engine's models and effort levels.
     ///
-    /// The model and the effort belong to the engine that was picked, so the
-    /// new engine starts on its own first model.
+    /// Each engine restores its own choices before its catalog is refreshed.
     private func selectEngine(_ id: String) {
         guard id != selectedEngine else { return }
         selectedEngine = id
         // The engine the owner picked is remembered for this host.
         if let host = activeHost {
             EngineChoicePreferences.remember(id, for: host, scope: EngineChoicePreferences.agentScope)
+            restoreModelChoice(for: id, host: host)
+        } else {
+            selectedModel = nil
+            selectedEffort = nil
         }
-        selectedModel = nil
-        selectedEffort = nil
         if !sending {
             latestMetrics = nil
             latestUsage = nil
         }
-        applyCatalogChoices()
         Task { await loadCatalog(for: id) }
     }
 
