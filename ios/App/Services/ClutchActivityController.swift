@@ -122,6 +122,10 @@ public final class ClutchActivityController {
     private var isForeground = false
     /// When the last poll ran.
     private var lastPollAt: Date?
+    /// Whether a handoff request is already in flight.
+    private var isFetchingHandoff = false
+    /// When the last request for a waiting handoff went out.
+    private var lastHandoffFetchAt: Date?
     /// The task that polls the host while the app is in the foreground.
     private var pollTask: Task<Void, Never>?
     /// The task that watches the activity's push tokens.
@@ -139,6 +143,11 @@ public final class ClutchActivityController {
     /// that often, and the host should not be asked at the rate a turn
     /// talks.
     private static let hostFetchInterval: TimeInterval = 2
+    /// The shortest interval between two requests for a waiting handoff.
+    ///
+    /// A handoff is rare, and this phone is the one device that has to
+    /// hear about it, so the host is not asked more often than this.
+    private static let handoffFetchInterval: TimeInterval = 5
 
 
     /// The keychain account one activity's push token sits under.
@@ -202,6 +211,7 @@ public final class ClutchActivityController {
         write(ClutchApprovalSnapshot(waitingCount: state.waitingCount, runningCount: state.runningCount))
         publish(state)
         fetchHostState()
+        fetchPendingHandoff()
     }
 
     /// The state the island shows, and the counts the Lock Screen
@@ -274,6 +284,46 @@ public final class ClutchActivityController {
             self.hostStateHostID = host.id
             self.write(ClutchApprovalSnapshot(waitingCount: state.waitingCount, runningCount: state.runningCount))
             self.publish(state)
+        }
+    }
+
+    /// Asks the host whether a conversation is waiting for this phone.
+    ///
+    /// The handoff rides the host:  the other device leaves it there and
+    /// this phone looks at it on its next poll.  A handoff that names a
+    /// host this phone has not paired is left on the shelf, because it
+    /// belongs to a host this device cannot open, and the host keeps it
+    /// for the device that can.  Only a handoff this phone has routed is
+    /// acknowledged, and the acknowledgement is what takes it off.
+    private func fetchPendingHandoff() {
+        guard !isFetchingHandoff else { return }
+        guard let host = HostStore.shared.activeHost, host.chatToken?.isEmpty == false else { return }
+        let now = Date()
+        if let last = lastHandoffFetchAt, now.timeIntervalSince(last) < Self.handoffFetchInterval { return }
+        isFetchingHandoff = true
+        lastHandoffFetchAt = now
+        Task { @MainActor in
+            defer { self.isFetchingHandoff = false }
+            let inbox: PhoneHandoffInbox?
+            do {
+                inbox = try await PhoneHandoffClient.pending(host: host)
+            } catch {
+                ClutchLog.host.error("handoff fetch failed: \(PhoneHandoffClient.failureReason(error))")
+                return
+            }
+            guard let inbox, let origin = inbox.payload.origin else { return }
+            // The origin is the name both devices agreed on;  the host id
+            // is this device’s own, and the link carries that one.
+            guard let local = HostStore.shared.hosts.first(where: { $0.isSameOrigin(origin) }) else { return }
+            HostStore.shared.activate(local)
+            ThreadLinkRouter.shared.request(inbox.payload.threadLink(hostID: local.id))
+            // The thread is routed, so the handoff has reached the phone:
+            // say so, and the host takes it off the shelf.  A failed
+            // acknowledgement loses nothing — the handoff is still on
+            // the shelf, and a later poll routes it again.
+            if let pendingId = inbox.pendingId {
+                try? await PhoneHandoffClient.acknowledge(pendingId: pendingId, on: host)
+            }
         }
     }
 
