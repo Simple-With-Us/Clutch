@@ -1168,6 +1168,28 @@ final class SessionListPageTests: XCTestCase {
         XCTAssertEqual(merged.map(\.sessionId), ["s-1", "s-2", "s-3"])
     }
 
+    func testWiderPageKeepsTiesStableWhileUpdatingAndSortingDatedRows() {
+        let existing = [
+            AcpSessionInfo(sessionId: "s-1", title: "Old Title", updatedAt: "2026-12-01T11:00:00.000Z"),
+            AcpSessionInfo(sessionId: "s-2", title: "Equal Time", updatedAt: "2026-12-01T11:00:00.000Z"),
+            AcpSessionInfo(sessionId: "s-undated-1", title: "First Undated"),
+        ]
+        let wider = SessionsClient.SessionListPage(
+            sessions: [
+                AcpSessionInfo(sessionId: "s-1", title: "Fresh Title", updatedAt: "2026-12-01T12:00:00.000Z"),
+                AcpSessionInfo(sessionId: "s-3", title: "Same New Time", updatedAt: "2026-12-01T12:00:00.000Z"),
+                AcpSessionInfo(sessionId: "s-undated-2", title: "Second Undated"),
+            ],
+            hasMore: false,
+            limit: 300
+        )
+
+        let merged = wider.merging(into: existing)
+
+        XCTAssertEqual(merged.map(\.sessionId), ["s-1", "s-3", "s-2", "s-undated-1", "s-undated-2"])
+        XCTAssertEqual(merged.first?.title, "Fresh Title")
+    }
+
     func testTheThreadListStepsThroughThePagesTheSidecarServes() throws {
         // The sidecar caps a page at a thousand threads, so the steps stop
         // there:  asking for more asks for the same page again.
@@ -1255,6 +1277,90 @@ final class EngineChoicePreferencesTests: XCTestCase {
             hostKey: "host-1",
             preferencesJSON: json
         ), "deepseek")
+    }
+}
+
+final class ChatModelChoicePreferencesTests: XCTestCase {
+    private let models = [
+        EngineModel(id: "a-model", label: "A Model", value: "provider-a/a-model"),
+        EngineModel(id: "b-model", label: "B Model", value: "provider-b/b-model"),
+    ]
+
+    func testChoicesReturnWhenSwitchingFromEngineAToBAndBack() {
+        var json = ChatModelChoicePreferences.setting(
+            .init(modelID: "a-model", effort: "high"),
+            engineID: "provider-a",
+            hostKey: "host-1",
+            preferencesJSON: nil
+        )
+        json = ChatModelChoicePreferences.setting(
+            .init(modelID: "b-model", effort: "low"),
+            engineID: "provider-b",
+            hostKey: "host-1",
+            preferencesJSON: json
+        )
+
+        XCTAssertEqual(
+            ChatModelChoicePreferences.choice(engineID: "provider-b", hostKey: "host-1", preferencesJSON: json),
+            .init(modelID: "b-model", effort: "low")
+        )
+        XCTAssertEqual(
+            ChatModelChoicePreferences.choice(engineID: "provider-a", hostKey: "host-1", preferencesJSON: json),
+            .init(modelID: "a-model", effort: "high")
+        )
+    }
+
+    func testChoicesDoNotCrossHostsEnginesOrScopes() {
+        let json = ChatModelChoicePreferences.setting(
+            .init(modelID: "a-model", effort: "high"),
+            engineID: "provider-a",
+            hostKey: "host-1",
+            preferencesJSON: nil
+        )
+
+        XCTAssertNil(ChatModelChoicePreferences.choice(engineID: "provider-a", hostKey: "host-2", preferencesJSON: json))
+        XCTAssertNil(ChatModelChoicePreferences.choice(engineID: "provider-b", hostKey: "host-1", preferencesJSON: json))
+        XCTAssertNil(ChatModelChoicePreferences.choice(
+            engineID: "provider-a", hostKey: "host-1", scope: EngineChoicePreferences.threadsScope,
+            preferencesJSON: json
+        ))
+    }
+
+    func testUnsupportedSavedModelAndEffortFallBackToDefaults() {
+        let saved = ChatModelChoicePreferences.Choice(modelID: "removed-model", effort: "removed-effort")
+        let valid = ChatModelChoicePreferences.validated(saved, models: models, efforts: ["low", "high"])
+
+        XCTAssertEqual(valid, .init(modelID: nil, effort: nil))
+        XCTAssertEqual(
+            ChatModelChoicePreferences.validated(
+                .init(modelID: "a-model", effort: "removed-effort"), models: models, efforts: ["low"]
+            ),
+            .init(modelID: "a-model", effort: nil)
+        )
+    }
+
+    func testMissingAndMalformedPreferencesAreEmptyAndLegacyEngineStoreStillWorks() {
+        XCTAssertNil(ChatModelChoicePreferences.choice(engineID: "provider-a", hostKey: "host-1", preferencesJSON: nil))
+        XCTAssertNil(ChatModelChoicePreferences.choice(engineID: "provider-a", hostKey: "host-1", preferencesJSON: "not-json"))
+
+        let legacy = EngineChoicePreferences.setting(
+            "muse", scope: EngineChoicePreferences.agentScope, hostKey: "host-1", preferencesJSON: nil
+        )
+        XCTAssertEqual(
+            EngineChoicePreferences.engine(scope: EngineChoicePreferences.agentScope, hostKey: "host-1", preferencesJSON: legacy),
+            "muse"
+        )
+        XCTAssertNil(ChatModelChoicePreferences.choice(engineID: "muse", hostKey: "host-1", preferencesJSON: legacy))
+        XCTAssertEqual(
+            ChatModelChoicePreferences.choice(
+                engineID: "provider-a", hostKey: "host-1",
+                preferencesJSON: ChatModelChoicePreferences.setting(
+                    .init(modelID: "a-model", effort: "high"), engineID: "provider-a",
+                    hostKey: "host-1", preferencesJSON: "not-json"
+                )
+            ),
+            .init(modelID: "a-model", effort: "high")
+        )
     }
 }
 

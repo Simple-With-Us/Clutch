@@ -93,6 +93,49 @@ final class ClutchChatTabUITests: XCTestCase {
         )
     }
 
+    func testQuickChatRestoresEachEnginesModelAndEffort() throws {
+        stub.stop()
+        stub = StubSidecar(modelChoiceFixture: true)
+        try stub.start()
+        let suite = "codes.clutch.uitest.engine-choices.\(UUID().uuidString)"
+        app.launchArguments = ["-ClutchResetHosts", "-ClutchDefaultsSuite", suite]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Pair With Clutch"].waitForExistence(timeout: 30))
+        let link = try XCTUnwrap(URL(string:
+            "clutch://pair?host=127.0.0.1&port=3180&chat=\(StubSidecar.chatToken)&chatPort=\(stub.port)"))
+        app.open(link)
+        let quickChat = app.descendants(matching: .any).matching(identifier: "quick-chat-row").firstMatch
+        XCTAssertTrue(quickChat.waitForExistence(timeout: 30))
+        quickChat.tap()
+
+        let firstModel = app.buttons["Model: DS Alpha"]
+        XCTAssertTrue(firstModel.waitForExistence(timeout: 20))
+        firstModel.tap()
+        app.buttons["DS Beta"].tap()
+        app.buttons["Reasoning Effort: Default"].tap()
+        app.buttons["High"].tap()
+
+        app.buttons["Engine: Fixture DeepSeek"].tap()
+        app.buttons["Fixture MiniMax"].tap()
+        let secondModel = app.buttons["Model: MM Alpha"]
+        XCTAssertTrue(secondModel.waitForExistence(timeout: 20))
+        secondModel.tap()
+        app.buttons["MM Beta"].tap()
+        app.buttons["Reasoning Effort: Default"].tap()
+        app.buttons["Low"].tap()
+
+        app.buttons["Engine: Fixture MiniMax"].tap()
+        app.buttons["Fixture DeepSeek"].tap()
+        XCTAssertTrue(app.buttons["Model: DS Beta"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Reasoning Effort: High"].exists)
+        snap("ios-quick-chat-engine-choices-restored")
+
+        app.buttons["Engine: Fixture DeepSeek"].tap()
+        app.buttons["Fixture MiniMax"].tap()
+        XCTAssertTrue(app.buttons["Model: MM Beta"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Reasoning Effort: Low"].exists)
+    }
+
     func testOfflineHostShowsItsLastOnlineConfirmationAfterRelaunch() throws {
         app.launchArguments = ["-ClutchDefaultsSuite", "codes.clutch.uitest.host-status.\(UUID().uuidString)"]
         app.launch()
