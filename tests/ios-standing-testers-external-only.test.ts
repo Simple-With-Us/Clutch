@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { deleteInternalGroups, externalBuildReadiness } from "../scripts/ios-fleet/asc-api.mjs";
+import { deleteInternalGroups, externalBuildReadiness, readExactBuildBetaDetail } from "../scripts/ios-fleet/asc-api.mjs";
 
 const ROOT = join(__dirname, "..");
 const read = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
@@ -134,6 +134,19 @@ describe("deleteInternalGroups behavior", () => {
     const out = await deleteInternalGroups({ api, appId: "6817951255", log, warn });
     expect(out).toEqual({ deleted: 0, failed: 1 });
   });
+});
+
+it("binds exact external approval to the requested build and its beta-detail relationship", () => {
+  const included = { type: "buildBetaDetails", id: "detail-target", attributes: { externalBuildState: "IN_BETA_TESTING" } };
+  const old = { ...included, id: "detail-old", attributes: { externalBuildState: "WAITING_FOR_BETA_REVIEW" } };
+  const primary = { type: "builds", id: "target", attributes: {}, relationships: { buildBetaDetail: { data: { type: included.type, id: included.id } } } };
+  const response = (data: typeof primary | Omit<typeof primary, "relationships"> & { relationships: object }, rows: Array<typeof included>, ok = true) => ({ ok, parsed: { data, included: rows } });
+  expect(readExactBuildBetaDetail(response(primary, [old, included]), "target")).toEqual(included.attributes);
+  expect(readExactBuildBetaDetail(response({ ...primary, id: "older" }, [included]), "target")).toBeNull();
+  expect(readExactBuildBetaDetail(response({ ...primary, relationships: {} }, [included]), "target")).toBeNull();
+  expect(readExactBuildBetaDetail(response(primary, [old]), "target")).toBeNull();
+  expect(readExactBuildBetaDetail(response(primary, [included, included]), "target")).toBeNull();
+  expect(readExactBuildBetaDetail(response(primary, [included], false), "target")).toBeNull();
 });
 
 describe("exact external build readiness", () => {

@@ -521,6 +521,16 @@ const DELETE_INTERNAL_GROUPS_APP_IDS = new Set([
   "6820881005", // UM Client
 ]);
 
+// Treat unrelated or ambiguous included beta details as unverified evidence.
+export function readExactBuildBetaDetail(response, buildId) {
+  const primary = response?.parsed?.data;
+  if (!response?.ok || primary?.type !== "builds" || primary.id !== buildId || !isAscRow(primary)) return null;
+  const link = primary.relationships?.buildBetaDetail?.data;
+  if (link?.type !== "buildBetaDetails" || typeof link.id !== "string" || !link.id || !Array.isArray(response.parsed.included)) return null;
+  const matches = response.parsed.included.filter(row => row?.type === link.type && row.id === link.id);
+  return matches.length === 1 && isAscRow(matches[0]) ? matches[0].attributes : null;
+}
+
 // External approval and reachability are independent. Read assignment from the
 // group side (Apple does not allow GET on the build's betaGroups relationship).
 // A reachable group only counts if it contains this exact valid, unexpired build.
@@ -1971,11 +1981,17 @@ async function main() {
     while (pollNo === 0 || Date.now() < deadline) {
       pollNo++;
       const again = await api("GET", `/v1/builds/${buildId}?include=buildBetaDetail`);
-      const attrs = again.ok && again.parsed?.data?.id === buildId ? again.parsed.data.attributes || {} : {};
-      const detailId = again.parsed?.data?.relationships?.buildBetaDetail?.data?.id;
-      const details = again.ok && again.parsed?.data?.id === buildId && Array.isArray(again.parsed.included)
-        ? again.parsed.included.filter(row => row.type === "buildBetaDetails" && (!detailId || row.id === detailId)) : [];
-      const detail = details.length === 1 ? details[0].attributes || {} : {};
+      const attrs = again.parsed?.data?.attributes || {};
+      const detail = readExactBuildBetaDetail(again, buildId);
+      if (!detail) {
+        if (again.ok && again.parsed?.data?.type === "builds" && again.parsed.data.id === buildId && attrs.processingState === "PROCESSING") {
+          await sleep(POLL_MS);
+          continue;
+        }
+        console.error("ensure-tf-ready: exact build beta detail could not be verified");
+        console.log(JSON.stringify({ ok: false, buildId, version, externalInstallPath: null }));
+        process.exit(6);
+      }
       const state = detail.internalBuildState || "";
       console.error(`ensure-tf-ready: poll ${pollNo} enc=${attrs.usesNonExemptEncryption} internal=${state}`);
       if (state === "IN_BETA_TESTING" || state === "READY_FOR_BETA_TESTING") {
