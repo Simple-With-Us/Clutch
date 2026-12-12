@@ -547,8 +547,14 @@ public struct SessionsView: View {
     private var sidebar: some View {
         Group {
             if isInitialLoad && model.sessions.isEmpty && !hasActivity {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ClutchSkeletonList(
+                    label: "Loading Threads",
+                    titleRole: ClutchFont.body,
+                    metaRole: ClutchFont.caption
+                )
+                    .padding(.horizontal, ClutchSpacing.gutter)
+                    .padding(.top, ClutchSpacing.gutter)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 homeList
             }
@@ -1613,7 +1619,7 @@ struct NewThreadSheet: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(Color.clutchSecondaryBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                        .clipShape(RoundedRectangle(cornerRadius: ClutchRadius.composer))
                         .disabled(model.isSending)
                     if model.isSending {
                         Button {
@@ -1649,7 +1655,7 @@ struct NewThreadSheet: View {
                 }
                 .overlay {
                     if isDropTargeted {
-                        RoundedRectangle(cornerRadius: 14)
+                        RoundedRectangle(cornerRadius: ClutchRadius.composer)
                             .stroke(Color.accentColor, lineWidth: 2)
                     }
                 }
@@ -1688,9 +1694,7 @@ struct NewThreadSheet: View {
                     Text(reply)
                         .font(.callout)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(Color.clutchSecondaryBackground)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .clutchCard(padding: ClutchSpacing.cozy)
                 }
 
                 Spacer(minLength: 0)

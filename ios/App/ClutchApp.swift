@@ -89,10 +89,6 @@ struct ClutchApp: App {
                 commands.refresh?()
             }
             .keyboardShortcut("r", modifiers: .command)
-            Button("Send to Phone") {
-                commands.sendToPhone?()
-            }
-            .keyboardShortcut("p", modifiers: [.command, .shift])
         }
     }
     #endif

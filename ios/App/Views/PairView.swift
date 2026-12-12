@@ -64,9 +64,12 @@ struct PairingActions: View {
                     #endif
                     .autocorrectionDisabled()
                     .onSubmit(connectManual)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .background(Color.clutchSecondaryBackground, in: RoundedRectangle(cornerRadius: 10))
+                    .clutchCard(insets: EdgeInsets(
+                        top: ClutchSpacing.cozy,
+                        leading: ClutchSpacing.gutter,
+                        bottom: ClutchSpacing.cozy,
+                        trailing: ClutchSpacing.gutter
+                    ))
                 Button("Connect", action: connectManual)
                     .buttonStyle(.bordered)
                     .disabled(manualEntry.trimmingCharacters(in: .whitespaces).isEmpty)

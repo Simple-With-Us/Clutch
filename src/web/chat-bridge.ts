@@ -62,7 +62,6 @@ import { readTailnetStatus } from "./tailnet-status.ts";
 import { handleQuotasRequest } from "./quotas-route.ts";
 import { handleInfisicalSettingsRequest } from "./infisical-route.ts";
 import { handleActivityStateRequest } from "./activity-state-route.ts";
-import { handlePhoneHandoffRequest, PhoneHandoffStore } from "./phone-handoff-route.ts";
 import {
   ActivityPushRelay,
   ActivityTokenStore,
@@ -156,7 +155,6 @@ const DSH_HOME = process.env.CLUTCH_DSH_HOME ?? join(CLUTCH_HOME, "dsh");
 const SESSION_META_FILE = process.env.CLUTCH_SESSION_META_FILE ?? sessionMetaPath(CLUTCH_HOME);
 /** Where the phone's Live Activity push registrations live. */
 const ACTIVITY_TOKEN_FILE = process.env.CLUTCH_ACTIVITY_TOKEN_FILE ?? join(CLUTCH_HOME, "activity-tokens.json");
-const PHONE_HANDOFF_FILE = process.env.CLUTCH_PHONE_HANDOFF_FILE ?? join(CLUTCH_HOME, "phone-handoff.json");
 
 /**
  * The folder a thread works in when the client did not name one.
@@ -3033,13 +3031,6 @@ async function main(): Promise<void> {
    * key was in place is ready when it is.
    */
   const activityTokens = new ActivityTokenStore(ACTIVITY_TOKEN_FILE);
-  /**
-   * The shelf the handoffs wait on.
-   *
-   * It is one conversation deep:  the newest handoff is the one the phone
-   * opens, and an older one is not worth a shelf of its own.
-   */
-  const phoneHandoff = new PhoneHandoffStore(PHONE_HANDOFF_FILE);
   const apnsKeyId = settings.get("APNS_KEY_ID").trim();
   const apnsTeamId = settings.get("APNS_TEAM_ID").trim();
   const apnsKeyP8 = settings.get("APNS_KEY_P8_BASE64").trim();
@@ -3667,9 +3658,6 @@ async function main(): Promise<void> {
     // same shape the Live Activity's pushed content-state carries, read
     // from the host's own knowledge and not from the push relay.
     if (await handleActivityStateRequest(req, res, url.pathname, token, () => activitySnapshot())) return;
-    // A conversation handed to another device:  the host keeps it, and the
-    // phone takes it off the shelf on its next poll.
-    if (await handlePhoneHandoffRequest(req, res, url.pathname, token, phoneHandoff)) return;
 
     if (req.method === "GET" && url.pathname === "/clutch/v1/sessions") {
       const requestedEngine = url.searchParams.get("engine");

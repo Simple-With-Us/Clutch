@@ -877,7 +877,14 @@ private struct ProjectThreadPicker: View {
                 Text(status).foregroundStyle(.secondary)
                 if !engine.isEmpty { Button("Retry") { retry += 1 } }
             } else if !canShowRows {
-                ProgressView()
+                ClutchSkeletonList(
+                    label: "Loading Threads",
+                    titleRole: ClutchFont.body,
+                    metaRole: ClutchFont.caption
+                )
+                    .padding(.horizontal, ClutchSpacing.gutter)
+                    .padding(.top, ClutchSpacing.gutter)
+                    .frame(maxWidth: .infinity, alignment: .top)
             }
         }
         .navigationTitle(host.name)

@@ -7,6 +7,15 @@ import SwiftUI
 /// shows rather than adding to it.
 struct PlanPanel: View {
     let entries: [AcpPlanEntry]
+    /// A request to open the panel, from outside.
+    ///
+    /// The find bar asks for it when the plan holds a match, so the
+    /// owner can see the match they found.
+    var expansionRequest: Int = 0
+    /// The id of the entry that matched, so it can be marked.
+    var highlightedEntryID: String? = nil
+    /// The words to mark inside the entry.
+    var highlightNeedle: String? = nil
     @State private var expanded = false
 
     private var done: Int { entries.filter(\.isDone).count }
@@ -70,6 +79,21 @@ struct PlanPanel: View {
         .background(ClutchColor.surface)
         .clipShape(RoundedRectangle(cornerRadius: ClutchRadius.card))
         .clutchAnimation(ClutchMotion.quick, value: expanded)
+        .onChange(of: expansionRequest) { _, _ in
+            expanded = true
+        }
+    }
+
+    /// The entry's words, with the find match marked inside them.
+    ///
+    /// The plan is not a row of the transcript, so a match in it is
+    /// marked here rather than jumped to:  the owner is shown the words
+    /// that matched instead of a row that never existed.
+    private func marked(_ entry: AcpPlanEntry) -> AttributedString {
+        guard entry.id == highlightedEntryID, let needle = highlightNeedle, !needle.isEmpty else {
+            return AttributedString(entry.content)
+        }
+        return ThreadFindHighlight.mark(needle, in: AttributedString(entry.content))
     }
 
     private var steps: some View {
@@ -80,7 +104,7 @@ struct PlanPanel: View {
                         .font(ClutchFont.sectionLabel)
                         .foregroundStyle(color(for: entry))
                         .frame(width: 12)
-                    Text(entry.content)
+                    Text(marked(entry))
                         .font(ClutchFont.caption)
                         .foregroundStyle(entry.isDone ? ClutchColor.textSecondary : ClutchColor.textPrimary)
                         .strikethrough(entry.isDone, color: .secondary)

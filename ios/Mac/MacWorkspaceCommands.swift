@@ -26,8 +26,6 @@ final class MacWorkspaceCommands {
         var refresh: (() -> Void)?
         /// Opens the open thread in a window of its own.
         var newWindow: (() -> Void)?
-        /// Hands the open thread to the phone.
-        var sendToPhone: (() -> Void)?
         /// The name of the open thread, for the window title.
         var threadName: String = ""
     }
@@ -67,9 +65,6 @@ final class MacWorkspaceCommands {
 
     /// Opens the thread in the window in front in a window of its own.
     var newWindow: (() -> Void)? { active?.newWindow }
-
-    /// Hands the thread in the window in front to the phone.
-    var sendToPhone: (() -> Void)? { active?.sendToPhone }
 
     /// The name of the thread in the window in front.
     var threadName: String { active?.threadName ?? "" }

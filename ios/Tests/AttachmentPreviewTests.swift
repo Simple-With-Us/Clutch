@@ -174,18 +174,34 @@ final class AttachmentPreviewTests: XCTestCase {
 
     // MARK: - The local preview
 
-    /// A PDF made here, so the test carries no document and reads no file
-    /// from the disk.
-    private func aPDF() -> Data {
+    /// A PDF made here with the given number of pages, so the test carries
+    /// no document and reads no file from the disk.
+    private func aPDF(pageCount: Int) -> Data {
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
         return renderer.pdfData { context in
-            context.beginPage()
+            for _ in 0..<max(pageCount, 1) {
+                context.beginPage()
+            }
         }
+    }
+
+    /// A PDF made here with one page.
+    private func aPDF() -> Data {
+        aPDF(pageCount: 1)
     }
 
     /// A PDF attachment.
     private func aPDFAttachment() -> ChatAttachment {
-        ChatAttachment(mimeType: "application/pdf", data: aPDF().base64EncodedString(), name: "notes.pdf")
+        aPDFAttachment(pageCount: 1)
+    }
+
+    /// A PDF attachment with the given number of pages.
+    private func aPDFAttachment(pageCount: Int) -> ChatAttachment {
+        ChatAttachment(
+            mimeType: "application/pdf",
+            data: aPDF(pageCount: pageCount).base64EncodedString(),
+            name: "notes.pdf"
+        )
     }
 
     /// The phone preview directory the app owns.
@@ -429,6 +445,97 @@ final class AttachmentPreviewTests: XCTestCase {
         XCTAssertGreaterThan(decoded.picture.size.width, 0)
         XCTAssertGreaterThan(decoded.picture.size.height, 0)
         session.close()
+    }
+
+    /// A document with several pages hands back every one of them.
+    func testTheDecoderReadsEveryPageOfAMultiPageDocument() throws {
+        let session = AttachmentPreviewSession()
+        session.open(aPDFAttachment(pageCount: 3))
+        let url = try XCTUnwrap(session.file?.url, "the open wrote no file")
+        let decoded = try XCTUnwrap(AttachmentPreviewDecoder.decode(url), "the decoder read no page")
+        XCTAssertEqual(decoded.document.pageCount, 3, "the document did not report its pages")
+        for page in 1...3 {
+            let one = try XCTUnwrap(
+                AttachmentPreviewDecoder.decode(url, page: page),
+                "the decoder read no page \(page)"
+            )
+            XCTAssertEqual(one.document.page, page)
+            XCTAssertEqual(one.document.pageCount, 3)
+            XCTAssertGreaterThan(one.picture.size.width, 0)
+            XCTAssertGreaterThan(one.picture.size.height, 0)
+        }
+        session.close()
+    }
+
+    /// A document opens on its first page.
+    func testAMultiPageDocumentOpensOnItsFirstPage() throws {
+        let session = AttachmentPreviewSession()
+        session.open(aPDFAttachment(pageCount: 4))
+        let url = try XCTUnwrap(session.file?.url, "the open wrote no file")
+        let decoded = try XCTUnwrap(AttachmentPreviewDecoder.decode(url), "the decoder read no page")
+        XCTAssertEqual(decoded.document.page, 1)
+        XCTAssertEqual(decoded.document.pageCount, 4)
+        session.close()
+    }
+
+    /// A page past the end of the document lands on the last page.
+    func testAPagePastTheEndOfTheDocumentLandsOnTheLastPage() throws {
+        let session = AttachmentPreviewSession()
+        session.open(aPDFAttachment(pageCount: 2))
+        let url = try XCTUnwrap(session.file?.url, "the open wrote no file")
+        let decoded = try XCTUnwrap(
+            AttachmentPreviewDecoder.decode(url, page: 9),
+            "the decoder read no page"
+        )
+        XCTAssertEqual(decoded.document.page, 2)
+        session.close()
+    }
+
+    /// A picture is still one page, so it carries no page control.
+    func testAPictureIsStillOnePage() throws {
+        let session = AttachmentPreviewSession()
+        session.open(anImage())
+        let url = try XCTUnwrap(session.file?.url, "the open wrote no file")
+        let decoded = try XCTUnwrap(AttachmentPreviewDecoder.decode(url), "the decoder read no picture")
+        XCTAssertEqual(decoded.document.pageCount, 1)
+        XCTAssertFalse(decoded.document.hasPages)
+        session.close()
+    }
+
+    /// The page on screen can be moved, and it never leaves the document.
+    func testThePageOnScreenCanBeMoved() {
+        let document = AttachmentPreviewDocument(pageCount: 12, page: 3)
+        XCTAssertTrue(document.canGoBack)
+        XCTAssertTrue(document.canGoForward)
+        XCTAssertEqual(document.movingForward().page, 4)
+        XCTAssertEqual(document.movingBack().page, 2)
+        XCTAssertEqual(document.moving(to: 12).page, 12)
+        XCTAssertEqual(document.moving(to: 99).page, 12)
+        XCTAssertEqual(document.moving(to: 0).page, 1)
+        XCTAssertEqual(document.indicator, "3 of 12")
+        XCTAssertEqual(document.label, "Page 3 of 12")
+        XCTAssertFalse(AttachmentPreviewDocument(pageCount: 12, page: 1).canGoBack)
+        XCTAssertFalse(AttachmentPreviewDocument(pageCount: 12, page: 12).canGoForward)
+    }
+
+    /// The sheet carries the page control, and both ways through the
+    /// pages.
+    func testTheSheetOffersThePageControlAndBothWaysThroughThePages() throws {
+        let root = try XCTUnwrap(Self.iosSourceRoot(), "the ios source tree is not reachable")
+        let source = try String(
+            contentsOf: root.appendingPathComponent("App/Views/AttachmentPreviewSheet.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(source.contains("AttachmentPreviewPageControl"), "the sheet has no page control")
+        XCTAssertTrue(source.contains("Previous Page"), "the control does not name the page before")
+        XCTAssertTrue(source.contains("Next Page"), "the control does not name the page after")
+        XCTAssertTrue(
+            source.contains("accessibilityLabel(document.label)"),
+            "the page number is not in the accessibility label"
+        )
+        XCTAssertTrue(source.contains(".leftArrow"), "the mac has no keyboard navigation")
+        XCTAssertTrue(source.contains(".rightArrow"), "the mac has no keyboard navigation")
+        XCTAssertTrue(source.contains("DragGesture"), "the phone has no swipe navigation")
     }
 
     /// The source of the block that starts at a marker, up to the brace

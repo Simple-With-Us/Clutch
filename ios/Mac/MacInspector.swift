@@ -10,6 +10,12 @@ import SwiftUI
 struct MacInspector: View {
     /// The plan the engine last reported.
     var plan: [AcpPlanEntry]
+    /// True while the thread is still being read.
+    ///
+    /// The engine has not been asked for a plan yet while the thread
+    /// loads, so the section says the plan is on its way rather than that
+    /// the engine has not reported one.
+    var isLoading: Bool = false
     /// The newest usage record the sidecar sent.
     var usage: AcpSessionUsage?
     var lastTurn: AcpTurnMetrics?
@@ -33,7 +39,9 @@ struct MacInspector: View {
                     }
                 }
                 section("Plan") {
-                    if plan.isEmpty {
+                    if isLoading {
+                        ClutchSkeletonPlan(label: "Loading Plan")
+                    } else if plan.isEmpty {
                         empty("The engine has not reported a plan.")
                     } else {
                         ForEach(plan) { entry in

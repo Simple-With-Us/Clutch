@@ -1,37 +1,15 @@
 {
   "ios/App/Views/ChatView.swift": {
-    "cornerRadius: 8": 1,
-    "cornerRadius: 10": 1,
-    "cornerRadius: 14": 1,
     ".system(size: 36, weight: .regular)": 1
   },
   "ios/App/Views/HostGateView.swift": {
     ".system(size: 44, weight: .regular)": 1
-  },
-  "ios/App/Views/PairView.swift": {
-    "cornerRadius: 10": 1
-  },
-  "ios/App/Views/PairingScannerSheet.swift": {
-    "cornerRadius: 16": 1
-  },
-  "ios/App/Views/SessionThreadView.swift": {
-    "cornerRadius: 14": 2,
-    "cornerRadius: 10": 1
-  },
-  "ios/App/Views/SessionsView.swift": {
-    "cornerRadius: 14": 2,
-    "cornerRadius: 10": 1
-  },
-  "ios/App/Views/ThreadSidebar.swift": {
-    "cornerRadius: 6": 2,
-    "cornerRadius: 7": 1
   },
   "ios/Mac/ChatViewMac.swift": {
     ".system(size: 36, weight: .regular)": 1
   },
   "ios/Mac/MacChatInputBar.swift": {
     ".system(size: 20)": 1,
-    ".system(size: 24)": 2,
-    "cornerRadius: 10": 1
+    ".system(size: 24)": 2
   }
 }
