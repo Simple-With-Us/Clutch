@@ -289,6 +289,7 @@ public struct ChatView: View {
     /// How many answers were dropped because the request they named was no
     /// longer the one on screen.
     @State private var permissionStaleAnswers = 0
+    @State private var approvalActivityThread: TurnThreadKey?
 
     /// The request on screen.
     private var pendingPermission: AcpPermissionRequest? { pendingPermissions.first }
@@ -2179,6 +2180,7 @@ public struct ChatView: View {
     private func statusHelp(for host: ClutchHost) -> String {
         switch hostWatch.health(of: host.id) {
         case .reachable: return "\(host.name): sidecar reachable"
+        case .needsPairing: return "Pair \(host.name) again using a fresh pairing code."
         case .notServing: return "\(host.name): sidecar answered but is not serving this device — check that the chat bridge is running there"
         case .unreachable: return "\(host.name): sidecar unreachable — check Tailscale and that the chat bridge is running there"
         case .unknown: return host.name
@@ -2187,10 +2189,7 @@ public struct ChatView: View {
 
     /// Asks the host whether its chat bridge is still there.
     ///
-    /// The answer is the surface's own, not the store's:  the store probes
-    /// the web origin, and the Mac talks to the sidecar, so the sidecar is
-    /// what the surface asks.  The answer is held rather than assumed, so
-    /// the header says what the surface knows and not what it hoped.
+    /// The surface keeps its latest native health answer for the header.
     private func checkSidecar() async -> MacHostWatch? {
         guard let host = activeHost else { return nil }
         var probe = MacHostProbe.silent
@@ -2200,14 +2199,15 @@ public struct ChatView: View {
             guard activeHost?.id == host.id else { return nil }
             probe = health.ok ? .serving : .notServing
             available = health.mcodeAvailable
-        } catch ChatClientError.http(let code) where code == 401 || code == 403 {
+        } catch ChatClientError.http(401) {
+            guard activeHost?.id == host.id else { return nil }
+            probe = .needsPairing
+        } catch ChatClientError.http(403) {
             guard activeHost?.id == host.id else { return nil }
             probe = .notServing
         } catch ChatClientError.missingToken {
-            // The surface never asked, so it knows nothing:  the host reads
-            // as grey rather than red, because nothing answered.
             guard activeHost?.id == host.id else { return nil }
-            probe = .notAsked
+            probe = .needsPairing
         } catch {
             guard activeHost?.id == host.id else { return nil }
             probe = .silent
@@ -3074,6 +3074,7 @@ public struct ChatView: View {
     }
 
     private func resetTurnState() {
+        clearApprovalActivity()
         turnGeneration = UUID()
         runningSessionRegistry.release(owner: runningRegistryOwner)
         setContextControls(nil)
@@ -3480,6 +3481,15 @@ public struct ChatView: View {
                         // The engine is blocked on this request until the
                         // answer goes back, so it is held on screen.
                         pendingPermissions.arrive(request)
+                        if isWorkspace, pendingPermissions.request(for: request.requestId) != nil,
+                           let threadID = codeRemoteId ?? codeChatId {
+                            let key = TurnThreadKey(hostId: host.id, engine: engine.sidecarId, sessionId: threadID)
+                            approvalActivityThread = key
+                            TurnActivity.shared.approvalArrived(
+                                hostId: key.hostId, engine: key.engine, sessionId: key.sessionId,
+                                requestId: request.requestId, title: threadName
+                            )
+                        }
                     case .plan(let entries):
                         plan = entries
                     case .contextControls(let controls):
@@ -3585,6 +3595,7 @@ public struct ChatView: View {
 
     private func retainTurnOutput(finishing: Bool = true, includeInHandoff: Bool = true) {
         if finishing {
+            clearApprovalActivity()
             runningSessionRegistry.release(owner: runningRegistryOwner)
         }
         let output: ChatTurnBuffer.Snapshot
@@ -3688,6 +3699,8 @@ public struct ChatView: View {
             permissionStaleAnswers += 1
             return
         }
+        let generation = turnGeneration
+        let activityThread = approvalActivityThread
         Task {
             let answered = await ChatSessionClient.answerPermission(
                 host: host,
@@ -3695,6 +3708,7 @@ public struct ChatView: View {
                 requestId: answer.requestId,
                 optionId: answer.optionId
             )
+            guard turnGeneration == generation else { return }
             if answered {
                 // The card only goes away once the answer is on its way, so a
                 // failed answer can be tried again instead of stranding the
@@ -3705,10 +3719,22 @@ public struct ChatView: View {
                 // both are the same request:  the request id says which one
                 // it is.
                 pendingPermissions.acknowledge(requestId: answer.requestId)
+                if let activityThread {
+                    TurnActivity.shared.approvalAcknowledged(
+                        hostId: activityThread.hostId, engine: activityThread.engine,
+                        sessionId: activityThread.sessionId, requestId: answer.requestId
+                    )
+                }
             } else {
                 sendError = "The permission answer did not reach the engine."
             }
         }
+    }
+
+    private func clearApprovalActivity() {
+        guard let key = approvalActivityThread else { return }
+        TurnActivity.shared.approvalsCleared(hostId: key.hostId, engine: key.engine, sessionId: key.sessionId)
+        approvalActivityThread = nil
     }
 
     private func stop() {

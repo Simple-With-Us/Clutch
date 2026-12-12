@@ -98,7 +98,7 @@ final class ClutchChatTabUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["Pair With Clutch"].waitForExistence(timeout: 30))
         let link = try XCTUnwrap(URL(string:
-            "clutch://pair?h=127.0.0.1&tls=0&kind=mcode&name=FixtureHost&chat=\(StubSidecar.chatToken)&chatPort=\(stub.port)"))
+            "clutch://pair?h=127.0.0.1&p=1&tls=0&name=FixtureHost&chat=\(StubSidecar.chatToken)&chatPort=\(stub.port)"))
         app.open(link)
 
         let host = app.buttons["Host: FixtureHost"]
@@ -114,6 +114,13 @@ final class ClutchChatTabUITests: XCTestCase {
         let showsOnlineHost = NSPredicate(format: "exists == true AND value == %@", "Online")
         let online = XCTNSPredicateExpectation(predicate: showsOnlineHost, object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [online], timeout: 15), .completed)
+        XCTAssertTrue(row.label.contains("http://127.0.0.1:\(stub.port)"))
+        snap("ios-native-host-online-without-web")
+        assertSnapshot(
+            "ios-native-host-online-without-web",
+            of: app.windows.firstMatch,
+            expects: ["FixtureHost", "Online"]
+        )
 
         stub.stop()
         app.terminate()

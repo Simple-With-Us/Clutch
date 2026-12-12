@@ -102,6 +102,8 @@ public enum MacHostHealth: Equatable, Sendable {
     case unknown
     /// The host answered and is serving this device.
     case reachable
+    /// The native service requires a current pairing for this device.
+    case needsPairing
     /// The host answered, but it is not serving this device.
     case notServing
     /// The host did not answer.
@@ -116,6 +118,7 @@ public enum MacHostHealth: Equatable, Sendable {
         switch self {
         case .unknown: return .unknown
         case .reachable: return .online
+        case .needsPairing: return .needsPairing
         case .notServing: return .notClutch
         case .unreachable: return .offline
         }
@@ -126,6 +129,8 @@ public enum MacHostHealth: Equatable, Sendable {
 public enum MacHostProbe: Equatable, Sendable {
     /// The bridge answered and is serving this device.
     case serving
+    /// The bridge refused or has no pairing token for this device.
+    case needsPairing
     /// The bridge answered, but it is not serving this device.
     case notServing
     /// Nothing answered.
@@ -143,6 +148,7 @@ extension MacHostHealth {
     public init(probe: MacHostProbe) {
         switch probe {
         case .serving: self = .reachable
+        case .needsPairing: self = .needsPairing
         case .notServing: self = .notServing
         case .silent: self = .unreachable
         case .notAsked: self = .unknown
@@ -221,7 +227,7 @@ public struct MacHostWatch: Equatable, Sendable {
     public var probeInterval: TimeInterval {
         switch health {
         case .reachable: return Self.healthyInterval
-        case .unknown, .notServing, .unreachable: return Self.failingInterval
+        case .unknown, .needsPairing, .notServing, .unreachable: return Self.failingInterval
         }
     }
 

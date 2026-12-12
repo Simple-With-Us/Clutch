@@ -150,7 +150,7 @@ extension HostStatus {
     public var statusColor: Color {
         switch self {
         case .online: return ClutchColor.success
-        case .notClutch: return ClutchColor.warning
+        case .notClutch, .needsPairing: return ClutchColor.warning
         case .offline: return ClutchColor.danger
         case .unknown: return ClutchColor.textSecondary
         }

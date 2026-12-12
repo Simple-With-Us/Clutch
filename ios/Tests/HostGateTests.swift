@@ -23,12 +23,52 @@ final class StubbedHostURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        guard let host = request.url?.host,
-              let failure = Self.failures[host] else {
+        guard let host = request.url?.host else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        client?.urlProtocol(self, didFailWithError: failure)
+        if let failure = Self.failures[host] {
+            client?.urlProtocol(self, didFailWithError: failure)
+            return
+        }
+        guard request.url?.port == 4242,
+              request.url?.path == "/clutch/v1/health",
+              request.value(forHTTPHeaderField: "Authorization") == "Bearer chat-one" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let status: Int
+        let body: String
+        switch host {
+        case "native.example":
+            status = 200
+            body = #"{"ok":true,"engines":["mcode"]}"#
+        case "pairing.example":
+            status = 401
+            body = #"{"error":"unauthorized"}"#
+        case "html.example":
+            status = 200
+            body = "<html>Web sign-in</html>"
+        case "web-auth.example":
+            status = 401
+            body = "dsh web authentication required"
+        case "untrusted.example":
+            status = 403
+            body = #"{"error":"untrusted host"}"#
+        case "wrong-port.example":
+            status = 404
+            body = #"{"error":"not found"}"#
+        case "broken.example":
+            status = 502
+            body = "Bad Gateway"
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 
     override func stopLoading() {}
@@ -53,13 +93,21 @@ final class HostGateTests: XCTestCase {
 
     func testRefusedTokenNeedsPairing() {
         XCTAssertEqual(HostGate.classify(status: 401), .needsPairing)
-        XCTAssertEqual(HostGate.classify(status: 403), .needsPairing)
     }
 
-    func testAnyOtherAnswerIsLeftToTheSurfaces() {
-        // The sidecar answered, so the app shows what went wrong there
-        // rather than a gate card over it.
-        XCTAssertEqual(HostGate.classify(status: 404), .ready)
+    func testUntrustedHostIsAnAddressProblem() {
+        guard case .unreachable(let reason) = HostGate.classify(status: 403) else {
+            return XCTFail("a refused host address cannot be repaired by replacing the token")
+        }
+        XCTAssertTrue(reason.contains("trusted address"))
+    }
+
+    func testMissingHealthRouteExplainsTheNativeAddressProblem() {
+        guard case .unreachable(let reason) = HostGate.classify(status: 404) else {
+            return XCTFail("a missing health route cannot be ready")
+        }
+        XCTAssertTrue(reason.contains("404"))
+        XCTAssertTrue(reason.contains("address and port"))
     }
 
     func testABrokenSidecarReadsAsUnreachableNotReady() {
@@ -77,11 +125,8 @@ final class HostGateTests: XCTestCase {
     }
 
     func testThePickerFollowsTheGateRatherThanTheProbe() {
-        // The probe reads an auth wall as "online", so a host that is
-        // running but has dropped this device's token would say green.  The
-        // gate knows better, and the picker has to show it.
-        XCTAssertNil(HostGateState.ready.pickerStatus)
-        XCTAssertEqual(HostGateState.needsPairing.pickerStatus, .notClutch)
+        XCTAssertEqual(HostGateState.ready.pickerStatus, .online)
+        XCTAssertEqual(HostGateState.needsPairing.pickerStatus, .needsPairing)
         XCTAssertEqual(HostGateState.unreachable("no route to host").pickerStatus, .offline)
     }
 
@@ -213,7 +258,7 @@ final class HostGateDegradationTests: XCTestCase {
 /// status that arrived without a mark would put the bare swatch back, and
 /// the swatch is what this item removed.
 final class HostStatusVocabularyTests: XCTestCase {
-    private let statuses: [HostStatus] = [.online, .notClutch, .offline, .unknown]
+    private let statuses: [HostStatus] = [.online, .needsPairing, .notClutch, .offline, .unknown]
 
     func testEveryHostStatusHasItsOwnMarkAndWord() {
         for status in statuses {
