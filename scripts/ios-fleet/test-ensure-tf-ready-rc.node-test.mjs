@@ -17,10 +17,10 @@ function branchAfter(rc) {
 }
 
 test("ensure-tf-ready rc codes map to distinct handler branches", () => {
-  for (const rc of [0, 2, 3, 4, 5, 6]) {
+  for (const rc of [0, 2, 3, 4, 5, 6, 7, 8]) {
     assert.ok(branchAfter(rc).length > 10, `rc=${rc} branch is empty`);
   }
-  const bodies = [0, 2, 3, 4, 5, 6].map((rc) => branchAfter(rc));
+  const bodies = [0, 2, 3, 4, 5, 6, 7, 8].map((rc) => branchAfter(rc));
   const uniq = new Set(bodies);
   assert.equal(uniq.size, bodies.length, "each rc branch must be distinct");
 });
@@ -34,6 +34,12 @@ test("rc=5 and rc=6 use external installability wording", () => {
   assert.match(rc5, /::warning title=TestFlight has no reachable external tester::/);
   assert.match(rc6, /external TestFlight installability could not be read/);
   assert.match(rc6, /::warning title=TestFlight installability unverified::/);
+});
+
+test("rc=7 and rc=8 report advisory pending or attention, not upload failure", () => {
+  assert.match(branchAfter(7), /upload succeeded.*pending external Beta App Review/);
+  assert.match(branchAfter(8), /upload succeeded.*no verified external assignment/);
+  for (const rc of [7, 8]) assert.match(branchAfter(rc), /return 0/);
 });
 
 test("ship-testflight ensure_tf_ready delegates to handle_ensure_tf_ready_rc", () => {

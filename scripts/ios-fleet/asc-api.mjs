@@ -521,59 +521,61 @@ const DELETE_INTERNAL_GROUPS_APP_IDS = new Set([
   "6820881005", // UM Client
 ]);
 
-// Whether an app's builds can reach anyone through external testing: the app
-// has at least one external group that has testers or an enabled public link.
-// This is APP-LEVEL on purpose: Apple forbids GET on a build's betaGroups
-// relationship (403 FORBIDDEN_ERROR, observed live 2026-10-26), and the ship
-// assigns the build to the group in the sync step anyway - the same app-level
-// semantics the internal-tester count had.  Under the owner's external-only
-// policy (2026-10-18/19) this replaces that count as the installability
-// check; approval is still Apple's gate after that.  Never throws; { ok:false }
-// means the read failed, which is not the same as uninstallable.
-export async function externalInstallability({ api, appId }) {
-  let groupsRes;
+// External approval and reachability are independent. Read assignment from the
+// group side (Apple does not allow GET on the build's betaGroups relationship).
+// A reachable group only counts if it contains this exact valid, unexpired build.
+export async function externalBuildReadiness({ api, appId, buildId, externalBuildState }) {
+  if (!buildId) return { rc: 6, reason: "exact build ID is unknown" };
+  if (externalBuildState !== "IN_BETA_TESTING") {
+    if (["WAITING_FOR_BETA_REVIEW", "IN_BETA_REVIEW"].includes(externalBuildState)) {
+      return { rc: 7, reason: "external Beta App Review pending" };
+    }
+    const known = ["READY_FOR_BETA_SUBMISSION", "BETA_REJECTED", "EXPIRED", "PROCESSING_EXCEPTION",
+      "MISSING_EXPORT_COMPLIANCE", "READY_FOR_BETA_TESTING", "PROCESSING"];
+    return known.includes(externalBuildState)
+      ? { rc: 8, reason: "external state requires attention" }
+      : { rc: 6, reason: "external approval state unverified" };
+  }
   try {
-    groupsRes = await ascAllRows({ api, url: `/v1/apps/${appId}/betaGroups?limit=200&fields[betaGroups]=name,isInternalGroup,publicLinkEnabled` });
-  } catch (e) {
-    return { ok: false, error: String((e && e.message) || e), installable: false };
-  }
-  if (!groupsRes.ok) return { ok: false, error: groupsRes.error, installable: false };
-  // A group with a missing flag is not known to be internal, so it counts as
-  // external here; only isInternalGroup === true is excluded.
-  const external = groupsRes.rows.filter((g) => g.attributes?.isInternalGroup !== true);
-  // Public link first: one shareable group settles installability even when a
-  // tester read on another group fails transiently.
-  const linked = external.find((g) => g.attributes?.publicLinkEnabled === true);
-  if (linked) return { ok: true, installable: true, detail: `public link on "${linked.attributes?.name}"` };
-  // Existence only: one page of one row proves a tester, so no full-roster
-  // pagination.  Probes run in small batches with an early return on the
-  // first hit: unbounded concurrency wastes quota and risks 429s flipping
-  // readiness to unreadable.  A failed or thrown read is deferred: it only
-  // decides the outcome when no group proved installable.  Never throws.
-  const PROBE_BATCH = 4;
-  let firstError = null;
-  for (let i = 0; i < external.length; i += PROBE_BATCH) {
-    const probes = await Promise.all(external.slice(i, i + PROBE_BATCH).map(async (g) => {
+    const groups = await ascAllRows({ api, url: `/v1/apps/${appId}/betaGroups?limit=200&fields[betaGroups]=isInternalGroup,publicLinkEnabled` });
+    if (!groups.ok) return { rc: 6, reason: "external groups unreadable" };
+    let unknown = groups.rows.some(group => typeof group.attributes?.isInternalGroup !== "boolean");
+    let foundAssigned = false;
+    for (const group of groups.rows.filter(group => group.attributes?.isInternalGroup === false)) {
       try {
-        const res = await api("GET", `/v1/betaGroups/${g.id}/betaTesters?limit=1&fields[betaTesters]=email`);
-        if (!res.ok) return { g, error: ascErrorText(res) };
-        return { g, testers: ascRows(res).length };
-      } catch (e) {
-        return { g, error: String((e && e.message) || e) };
+        const builds = await ascAllRows({ api, url: `/v1/betaGroups/${group.id}/builds?limit=200&fields[builds]=expired,processingState` });
+        if (!builds.ok) { unknown = true; continue; }
+        const assigned = builds.rows.find(build => build.id === buildId);
+        if (!assigned) continue;
+        if (assigned.attributes?.expired === true ||
+            (assigned.attributes?.processingState && assigned.attributes.processingState !== "VALID")) {
+          return { rc: 8, reason: "assigned build is expired or not valid" };
+        }
+        if (assigned.attributes?.expired !== false || assigned.attributes?.processingState !== "VALID") {
+          unknown = true;
+          continue;
+        }
+        foundAssigned = true;
+        if (group.attributes?.publicLinkEnabled === true) {
+          return { rc: 0, reason: "exact build verified in a reachable external group", groupId: group.id };
+        }
+        const testers = await api("GET", `/v1/betaGroups/${group.id}/betaTesters?limit=1&fields[betaTesters]=email`);
+        if (!testers.ok || !Array.isArray(testers.parsed?.data)) { unknown = true; continue; }
+        if (ascRows(testers).length) {
+          return { rc: 0, reason: "exact build verified in a reachable external group", groupId: group.id };
+        }
+        if (group.attributes?.publicLinkEnabled !== false) unknown = true;
+      } catch {
+        unknown = true;
       }
-    }));
-    const hit = probes.find((p) => p.testers > 0);
-    if (hit) return { ok: true, installable: true, detail: `tester(s) in "${hit.g.attributes?.name}"` };
-    firstError = firstError || (probes.find((p) => p.error) || {}).error || null;
+    }
+    if (unknown) return { rc: 6, reason: "external assignment, validity, or reachability unverified" };
+    return foundAssigned
+      ? { rc: 5, reason: "assigned external groups have neither testers nor a public link" }
+      : { rc: 8, reason: "exact build is not assigned to an external group" };
+  } catch {
+    return { rc: 6, reason: "external readiness unreadable" };
   }
-  if (firstError) return { ok: false, error: firstError, installable: false };
-  return {
-    ok: true,
-    installable: false,
-    detail: external.length
-      ? "external groups have neither testers nor a public link"
-      : "app has no external group"
-  };
 }
 
 // Delete the app's internal beta groups.  Owner directive 2026-10-18 ("delete
@@ -1460,11 +1462,9 @@ async function main() {
   //
   // Exit codes: 0 ready | 2 usage/API error | 3 readiness timeout (build found,
   // still processing) | 4 the uploaded build never appeared within the discovery
-  // budget, so compliance was NOT declared on it | 5 the build is ready but no
-  // external group with testers or a public link can install it (see
-  // externalInstallability) | 6 the build is ready but the external
-  // installability could not be read, so whether anyone can install it is
-  // unverified.
+  // budget, so compliance was NOT declared | 5 exact build assigned but no
+  // reachable external group | 6 external readiness unverified | 7 external
+  // review pending | 8 missing assignment or build state needs attention.
   if (method === "ensure-appstore-profiles") {
     const mapPath = path;
     if (!mapPath) {
@@ -1971,33 +1971,28 @@ async function main() {
     while (pollNo === 0 || Date.now() < deadline) {
       pollNo++;
       const again = await api("GET", `/v1/builds/${buildId}?include=buildBetaDetail`);
-      const attrs = again.parsed.data?.attributes || {};
-      const detail = (again.parsed.included || []).find((x) => x.type === "buildBetaDetails")?.attributes || {};
+      const attrs = again.ok && again.parsed?.data?.id === buildId ? again.parsed.data.attributes || {} : {};
+      const detailId = again.parsed?.data?.relationships?.buildBetaDetail?.data?.id;
+      const details = again.ok && again.parsed?.data?.id === buildId && Array.isArray(again.parsed.included)
+        ? again.parsed.included.filter(row => row.type === "buildBetaDetails" && (!detailId || row.id === detailId)) : [];
+      const detail = details.length === 1 ? details[0].attributes || {} : {};
       const state = detail.internalBuildState || "";
       console.error(`ensure-tf-ready: poll ${pollNo} enc=${attrs.usesNonExemptEncryption} internal=${state}`);
       if (state === "IN_BETA_TESTING" || state === "READY_FOR_BETA_TESTING") {
-        // READY_FOR_BETA_TESTING only says Apple finished processing.  It does
-        // not say anyone can install the build.  Under the owner's external-only
-        // policy (2026-10-18/19) there is no internal group, so installability
-        // means the build sits in an external group that has testers or an
-        // enabled public link.  This is how 14 green ships reached nobody (GH #1018).
-        const reach = await externalInstallability({ api, appId });
-        if (reach.ok) {
-          console.error(`ensure-tf-ready: external installability=${reach.installable} (${reach.detail})`);
-        } else {
-          console.error(`ensure-tf-ready: could not read external installability (${reach.error})`);
-        }
-        const nobody = reach.ok && !reach.installable;
+        const externalBuildState = detail.externalBuildState || null;
+        const readiness = await externalBuildReadiness({ api, appId, buildId, externalBuildState });
+        console.error(`ensure-tf-ready: external=${externalBuildState || "unknown"} ${readiness.reason}`);
         console.log(JSON.stringify({
-          ok: true,
+          ok: readiness.rc === 0,
           buildId,
           version,
           internalBuildState: state,
+          externalBuildState,
           usesNonExemptEncryption: attrs.usesNonExemptEncryption,
-          externalInstallPath: reach.ok ? reach.installable : null
+          externalInstallPath: readiness.rc === 6 ? null : readiness.rc === 0,
+          readiness
         }));
-        // 5 = read and nobody can install; 6 = could not be read, so installability is unverified.
-        process.exit(nobody ? 5 : reach.ok ? 0 : 6);
+        process.exit(readiness.rc);
       }
       await sleep(POLL_MS);
     }
