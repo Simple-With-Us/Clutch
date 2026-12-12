@@ -2,6 +2,39 @@ import XCTest
 @testable import Clutch
 
 final class ThreadSidebarMetricsTests: XCTestCase {
+    func testReportedRatesAreValidatedWithoutDiscardingRawValues() {
+        let usage = AcpSessionUsage(outputTokensPerSecond: -1, responseTokensPerSecond: .infinity)
+        XCTAssertEqual(usage.outputTokensPerSecond, -1)
+        XCTAssertEqual(usage.responseTokensPerSecond, .infinity)
+        XCTAssertNil(usage.validOutputTokensPerSecond)
+        XCTAssertNil(usage.validResponseTokensPerSecond)
+
+        let zeroUsage = AcpSessionUsage(outputTokensPerSecond: 0, responseTokensPerSecond: 0)
+        XCTAssertEqual(zeroUsage.validOutputTokensPerSecond, 0)
+        XCTAssertEqual(zeroUsage.validResponseTokensPerSecond, 0)
+
+        let positiveUsage = AcpSessionUsage(outputTokensPerSecond: 22, responseTokensPerSecond: 14.26)
+        XCTAssertEqual(positiveUsage.validOutputTokensPerSecond, 22)
+        XCTAssertEqual(positiveUsage.validResponseTokensPerSecond, 14.26)
+    }
+
+    func testTurnRateValidationRejectsNegativeAndNonfiniteValuesButKeepsZero() throws {
+        func metrics(rate: Double) throws -> AcpTurnMetrics {
+            try JSONDecoder().decode(
+                AcpTurnMetrics.self,
+                from: Data("{\"toolCount\":0,\"approvalCount\":0,\"usageProvenance\":\"reported\",\"outputTokensPerSecond\":\(rate)}".utf8)
+            )
+        }
+
+        XCTAssertNil(try metrics(rate: -1).validOutputTokensPerSecond)
+        XCTAssertEqual(try metrics(rate: 0).validOutputTokensPerSecond, 0)
+        XCTAssertEqual(try metrics(rate: 22).validOutputTokensPerSecond, 22)
+
+        var nonfinite = try metrics(rate: 22)
+        nonfinite.outputTokensPerSecond = .infinity
+        XCTAssertNil(nonfinite.validOutputTokensPerSecond)
+    }
+
     func testCumulativeTotalsDoNotBecomeContextOccupancy() {
         let usage = AcpSessionUsage(
             contextWindow: 1_000,
@@ -70,6 +103,13 @@ final class ThreadSidebarMetricsTests: XCTestCase {
         let usage = AcpSessionUsage(outputTokensPerSecond: 22, responseTokensPerSecond: .infinity)
 
         XCTAssertEqual(ThreadMetricPresentation.usageStripRateLabel(engineID: "mcode", usage: usage), "Interval 22.0 tok/s")
+    }
+
+    func testUsageStripFallsBackWhenResponseRateIsNegative() {
+        let usage = AcpSessionUsage(outputTokensPerSecond: 22, responseTokensPerSecond: -1)
+
+        XCTAssertEqual(ThreadMetricPresentation.usageStripRateLabel(engineID: "mcode", usage: usage), "Interval 22.0 tok/s")
+        XCTAssertEqual(ThreadMetricPresentation.responseRateLabel(usage), "Not reported")
     }
 
     func testUsageStripIsShownForZCode() {

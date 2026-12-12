@@ -181,9 +181,9 @@ struct MacInspector: View {
                 if let cached = usage.cachedTokens ?? usage.cacheReadTokens {
                     usageRow("Cached Tokens", cached.formatted())
                 }
-                if let rate = usage.responseTokensPerSecond {
+                if let rate = usage.validResponseTokensPerSecond {
                     usageRow("Completion Rate", String(format: "%.1f tok/s", rate))
-                } else if let rate = usage.outputTokensPerSecond {
+                } else if let rate = usage.validOutputTokensPerSecond {
                     usageRow("Reported Rate", String(format: "%.1f tok/s", rate))
                 }
                 if usage.totalsComplete == false {

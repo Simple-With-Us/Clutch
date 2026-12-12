@@ -141,14 +141,16 @@ function main(): void {
   }
   const launchUrl = readLaunchUrl();
   const simulator = args.has("--simulator");
-  const origin = simulator ? `http://127.0.0.1:${PORT}` : `https://${detectTailnetHost()}:${PORT}`;
-  const name = simulator ? "This Mac" : hostname().replace(/\.local$/, "");
-  // The chat-bridge Bearer token rides along when the sidecar has minted one.
-  // Absent on a first pair before the bridge ever booted; the next pairing
-  // picks it up.  Read, never logged.
   const chatTokenFile = process.env.CLUTCH_CHAT_TOKEN_FILE ?? join(CLUTCH_HOME, "chat-token");
   const chatToken = existsSync(chatTokenFile) ? readFileSync(chatTokenFile, "utf8").trim() : "";
-  const link = pairingLink({ launchUrl, origin, name, chatToken: chatToken || undefined, chatPort: clutchChatPort() });
+  if (!chatToken) {
+    log(`the native chat sidecar token is missing or empty at ${chatTokenFile} — start or restart clutch-web, then run clutch-pair-ios again.`);
+    process.exit(2);
+  }
+  const origin = simulator ? `http://127.0.0.1:${PORT}` : `https://${detectTailnetHost()}:${PORT}`;
+  const name = simulator ? "This Mac" : hostname().replace(/\.local$/, "");
+  // Read the token into the link, but never log it.
+  const link = pairingLink({ launchUrl, origin, name, chatToken, chatPort: clutchChatPort() });
 
   if (args.has("--print")) {
     process.stdout.write(`${link}\n`);

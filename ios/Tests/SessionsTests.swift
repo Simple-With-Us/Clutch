@@ -1034,6 +1034,33 @@ final class PermissionAcknowledgementTests: XCTestCase {
         XCTAssertEqual(listed.map(\.sessionId), ["s-2"])
     }
 
+    func testWorkspaceApprovalCountTracksCurrentHostRequestsAsTheyAreAnswered() {
+        let hostId = UUID()
+        let otherHost = UUID()
+        let activity = TurnActivity()
+        activity.approvalArrived(hostId: hostId, engine: "mcode", sessionId: "s-1", requestId: "perm-1", title: "Fix the test")
+        activity.approvalArrived(hostId: hostId, engine: "mcode", sessionId: "s-1", requestId: "perm-2", title: "Fix the test")
+        activity.approvalArrived(hostId: hostId, engine: "muse", sessionId: "s-1", requestId: "perm-3", title: "Fix the test")
+        activity.approvalArrived(hostId: hostId, engine: "mcode", sessionId: "s-2", requestId: "perm-4", title: "Fix the test")
+        activity.approvalArrived(hostId: otherHost, engine: "mcode", sessionId: "s-3", requestId: "perm-5", title: "Fix the test")
+
+        XCTAssertEqual(RootView.pendingApprovalCount(forHost: hostId, approvals: activity.approvals), 4)
+        XCTAssertEqual(RootView.pendingApprovalCount(forHost: UUID(), approvals: activity.approvals), 0)
+
+        activity.approvalAcknowledged(hostId: hostId, engine: "mcode", sessionId: "s-1", requestId: "perm-1")
+
+        XCTAssertEqual(RootView.pendingApprovalCount(forHost: hostId, approvals: activity.approvals), 3)
+    }
+
+    func testWorkspaceApprovalAccessibilityIncludesTheWaitingCount() {
+        XCTAssertEqual(RootView.workspaceLabel(pendingApprovalCount: 0), "Workspace")
+        XCTAssertEqual(RootView.workspaceLabel(pendingApprovalCount: 1), "Workspace (1)")
+        XCTAssertEqual(RootView.workspaceLabel(pendingApprovalCount: 3), "Workspace (3)")
+        XCTAssertEqual(RootView.workspaceAccessibilityLabel(pendingApprovalCount: 0), "Workspace")
+        XCTAssertEqual(RootView.workspaceAccessibilityLabel(pendingApprovalCount: 1), "Workspace, 1 approval waiting")
+        XCTAssertEqual(RootView.workspaceAccessibilityLabel(pendingApprovalCount: 3), "Workspace, 3 approvals waiting")
+    }
+
     // MARK: - Two engines, one host
 
     func testATurnEndingOnOneEngineLeavesTheOtherEnginesThreadAlone() {
