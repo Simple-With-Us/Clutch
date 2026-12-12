@@ -4,6 +4,7 @@
 import json
 import ipaddress
 import os
+import re
 import shlex
 import stat
 import sys
@@ -147,28 +148,40 @@ def main() -> int:
     if not isinstance(data, dict) or not isinstance(data.get("secrets"), list):
         print("clutch-infisical-env: secrets response was invalid — keeping process environment", file=sys.stderr)
         return 0
-    values = {
-        item.get("secretKey"): item.get("secretValue", "")
-        for item in data["secrets"]
-        if isinstance(item, dict) and isinstance(item.get("secretKey"), str)
-    }
+    # Validate the whole snapshot before emitting any shell statements.
+    values = {}
+    for item in data["secrets"]:
+        if not isinstance(item, dict):
+            print("clutch-infisical-env: invalid snapshot entry — keeping process environment", file=sys.stderr)
+            return 0
+        key, value = item.get("secretKey"), item.get("secretValue")
+        if not isinstance(key, str) or not key or key in values or not isinstance(value, str) or "\0" in value:
+            print("clutch-infisical-env: invalid snapshot entry — keeping process environment", file=sys.stderr)
+            return 0
+        values[key] = value
+    if any(not re.fullmatch(r"[A-Z_][A-Z0-9_]*", key) for key in keys):
+        print("clutch-infisical-env: invalid managed key list — keeping process environment", file=sys.stderr)
+        return 0
     filled = []
+    removed = []
     exports = []
     for key in keys:
-        if os.environ.get(key):
-            continue
-        value = values.get(key)
-        if isinstance(value, str) and value:
-            exports.append(f"export {shlex.quote(key)}={shlex.quote(value)}\n")
+        if key in values:
+            exports.append(f"export {key}={shlex.quote(values[key])}\n")
             filled.append(key)
+        elif key in os.environ:
+            exports.append(f"unset {key}\n")
+            removed.append(key)
     try:
         with open(output, "w", encoding="utf-8") as env_file:
             env_file.writelines(exports)
     except OSError:
         print("clutch-infisical-env: could not write the private output file — keeping process environment", file=sys.stderr)
-        return 0
+        return 1 # The wrapper must not source a partial output file.
     if filled:
         print("clutch-infisical-env: backfilled from Infisical: " + " ".join(filled), file=sys.stderr)
+    if removed:
+        print("clutch-infisical-env: removed managed keys absent from Infisical: " + " ".join(removed), file=sys.stderr)
     return 0
 
 

@@ -10,12 +10,10 @@
 //     in-memory cache.  When a scoped service token is present it loads
 //     from Infisical; otherwise it seeds the cache from process.env with a
 //     loud warning (local dev / offline fallback — never silent).
-//   - After a successful Infisical load, owned keys that are NOT already set
-//     in process.env are backfilled from the cache.  Explicitly-set env vars
-//     always win (local override).  Backfilling is the delivery mechanism:
-//     every downstream reader (ACP driver env params, Python bridges, child
-//     processes via env inheritance) sees Infisical values with zero code
-//     churn, and no path ever fetches from Infisical per-request.
+//   - After a successful Infisical load, project the managed snapshot into
+//     process.env for downstream readers. Blank values stay blank; absent
+//     keys remove stale inherited values. Unmanaged bootstrap and pairing
+//     values are not part of the projection.
 //   - get() reads the cache (falling back to the schema default); it never
 //     touches the network.
 //   - set() is write-through: Infisical FIRST, then cache + process.env.
@@ -113,16 +111,12 @@ function isSecretKey(key: string): boolean {
   return SCHEMA_BY_KEY.get(key)?.kind === "secret";
 }
 
-function isAgentProxyKey(key: string): boolean {
-  return key.startsWith("CLUTCH_AGENT_PROXY_");
-}
 
 /**
  * Agent proxy setting values Clutch itself wrote into process.env (from
  * Infisical or from set()), so a refresh can tell them apart from a value the
  * operator set and keep them current.
  */
-const backfilledAgentProxySettings = new Map<string, string>();
 
 /** Names only — never log values, especially secrets. */
 function describeKeys(keys: Iterable<string>): string {
@@ -157,6 +151,34 @@ class ClutchSettingsImpl implements ClutchSettings {
   readonly client: InfisicalSettings | undefined;
   /** Values seeded from process.env at startup (env-seed mode only). */
   private readonly seed: Map<string, string>;
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private interval = -1;
+  private stopped = false;
+  private updates: Promise<void> = Promise.resolve();
+  private refreshWork: Promise<void> | undefined;
+
+  private enqueue(update: () => Promise<void>): Promise<void> {
+    const pending = this.updates.then(update);
+    this.updates = pending.catch(() => {});
+    return pending;
+  }
+
+  startRefreshTimer(): void {
+    if (!this.client || this.stopped) return;
+    const next = refreshIntervalMs(this.get("CLUTCH_SETTINGS_REFRESH_MS"));
+    if (next === this.interval) return;
+    this.interval = next;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    if (!next) return;
+    this.timer = setInterval(() => {
+      if (this.refreshWork) return;
+      void this.refresh().catch(() => {
+        console.error(`${LOG_PREFIX} Interval refresh failed — keeping last-known-good settings`);
+      });
+    }, next);
+    this.timer.unref?.();
+  }
 
   constructor(client: InfisicalSettings | undefined, seed: Map<string, string>) {
     this.client = client;
@@ -166,18 +188,10 @@ class ClutchSettingsImpl implements ClutchSettings {
 
   get(key: string): string {
     const def = SCHEMA_BY_KEY.get(key);
-    // Explicitly-set env vars always win (local override) — this matches the
-    // backfill rule, so get() and downstream process.env readers agree.
-    const explicit = process.env[key];
-    if (explicit !== undefined && explicit.length > 0) return explicit;
-    if (this.client !== undefined) {
-      const cached = this.client.get(key);
-      if (cached !== undefined) return cached;
-    } else {
-      const seeded = this.seed.get(key);
-      if (seeded !== undefined) return seeded;
+    if (this.client !== undefined && def !== undefined) {
+      return this.client.get(key) ?? def.defaultValue ?? "";
     }
-    return def?.defaultValue ?? "";
+    return process.env[key] ?? this.seed.get(key) ?? def?.defaultValue ?? "";
   }
 
   has(key: string): boolean {
@@ -200,23 +214,34 @@ class ClutchSettingsImpl implements ClutchSettings {
         "Infisical is not configured (no scoped service token); refusing to save to process.env only — configure a service token or edit the Infisical UI directly",
       );
     }
-    // Write-through: Infisical FIRST, then cache (inside client.set), then
-    // the process backfill so child processes inherit the new value.
-    await this.client.set(key, value);
-    process.env[key] = value;
-    if (isAgentProxyKey(key)) {
-      backfilledAgentProxySettings.set(key, value);
-      applyAgentProxyToProcessEnv();
-    }
+    const client = this.client;
+    await this.enqueue(async () => {
+      await client.set(key, value);
+      if (!this.stopped) {
+        projectManagedSnapshot(client);
+        this.startRefreshTimer();
+      }
+    });
   }
 
   async refresh(): Promise<void> {
-    if (this.client === undefined) return; // env-seed mode: nothing to refresh.
-    await this.client.refresh();
-    backfillProcessEnv(this.client);
+    const client = this.client;
+    if (!client || this.stopped) return;
+    if (this.refreshWork) return this.refreshWork;
+    this.refreshWork = this.enqueue(async () => {
+      if (this.stopped) return;
+      await client.refresh();
+      if (!this.stopped) {
+        projectManagedSnapshot(client);
+        this.startRefreshTimer();
+      }
+    }).finally(() => { this.refreshWork = undefined; });
+    return this.refreshWork;
   }
 
   stop(): void {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
     this.client?.stop();
   }
 }
@@ -282,39 +307,19 @@ export function applyAgentProxyToProcessEnv(): void {
   injectProxyEnv(["NODE_EXTRA_CA_CERTS"], caCertPath);
 }
 
-/**
- * Copy Infisical-sourced values into process.env for managed keys that are
- * not already set.  Explicitly-set env vars always win (local override).
- * This is the delivery mechanism: downstream readers — ACP driver env
- * params, Python bridges, spawned child processes — see Infisical values
- * with zero code churn, and nothing fetches per-request.
- *
- * The agent proxy keys are the exception to "fill once": a value Clutch
- * itself wrote follows later Infisical changes (and is removed when the key
- * is deleted there), so a refresh can re-point or switch off the proxy.  A
- * value the operator set is still left alone.
- */
-function backfillProcessEnv(client: InfisicalSettings): void {
+/** Apply only a successfully validated Infisical snapshot to managed env keys. */
+function projectManagedSnapshot(client: InfisicalSettings): void {
   const filled: string[] = [];
   const removed: string[] = [];
   for (const def of CLUTCH_SETTINGS_SCHEMA) {
     const current = process.env[def.key];
-    const cached = client.get(def.key);
-    const next = cached !== undefined && cached.length > 0 ? cached : undefined;
-    if (current !== undefined && current.length > 0) {
-      const wroteIt = isAgentProxyKey(def.key) && backfilledAgentProxySettings.get(def.key) === current;
-      if (!wroteIt) continue; // explicit env wins
-      if (next === current) continue;
-      if (next === undefined) {
-        delete process.env[def.key];
-        backfilledAgentProxySettings.delete(def.key);
-        removed.push(def.key);
-        continue;
-      }
-    }
-    if (next !== undefined) {
+    const next = client.get(def.key);
+    if (next === current) continue;
+    if (next === undefined) {
+      delete process.env[def.key];
+      removed.push(def.key);
+    } else {
       process.env[def.key] = next;
-      if (isAgentProxyKey(def.key)) backfilledAgentProxySettings.set(def.key, next);
       filled.push(def.key);
     }
   }
@@ -337,10 +342,10 @@ function seedFromProcessEnv(): Map<string, string> {
   return seed;
 }
 
-function refreshIntervalMs(): number {
-  const raw = process.env.CLUTCH_SETTINGS_REFRESH_MS?.trim() ?? "";
+function refreshIntervalMs(value: string): number {
+  const raw = value.trim();
   const parsed = Number.parseInt(raw, 10);
-  if (raw.length > 0 && Number.isFinite(parsed) && parsed >= 0) return parsed;
+  if (raw.length > 0 && Number.isFinite(parsed) && parsed >= 0 && parsed <= 2_147_483_647) return parsed;
   const def = SCHEMA_BY_KEY.get("CLUTCH_SETTINGS_REFRESH_MS")?.defaultValue ?? "300000";
   return Number.parseInt(def, 10);
 }
@@ -386,7 +391,7 @@ export async function initClutchSettings(): Promise<ClutchSettings> {
     client = createInfisicalSettings({
       projectId: credentials.projectId,
       environment,
-      refreshIntervalMs: refreshIntervalMs(),
+      refreshIntervalMs: 0, // Clutch refreshes cache and downstream env together.
       readToken: credentials.readToken,
       ...(credentials.writeToken ? { writeToken: credentials.writeToken } : {}),
     });
@@ -402,8 +407,10 @@ export async function initClutchSettings(): Promise<ClutchSettings> {
     return new ClutchSettingsImpl(undefined, seedFromProcessEnv());
   }
   if (!client) return new ClutchSettingsImpl(undefined, seedFromProcessEnv());
-  backfillProcessEnv(client);
-  return new ClutchSettingsImpl(client, new Map());
+  projectManagedSnapshot(client);
+  const settings = new ClutchSettingsImpl(client, new Map());
+  settings.startRefreshTimer();
+  return settings;
 }
 
 /**
