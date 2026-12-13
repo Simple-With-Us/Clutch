@@ -819,13 +819,11 @@ public struct SessionsView: View {
 
             if model.sessions.isEmpty && !hasActivity && failureText == nil {
                 Section {
-                    Label("No Threads Yet", systemImage: "text.bubble")
-                        .foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "No Threads Yet"))
                 }
             } else if visibleSessions.isEmpty && !searchText.isEmpty {
                 Section {
-                    Label("No Matching Threads", systemImage: "magnifyingglass")
-                        .foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "No Matching Threads"))
                 }
             }
 
@@ -1396,11 +1394,11 @@ public struct SessionsView: View {
             } else {
                 // The turn is over and the thread has moved on, so the
                 // scene still names a chat that is not running any more.
-                ContentUnavailableView(
-                    "This Thread Is Not Running",
+                ClutchEmptyState(.surface(
+                    title: "This Thread Is Not Running",
                     systemImage: "text.bubble",
-                    description: Text("Pick a thread from the list, or start one.")
-                )
+                    description: "Pick a thread from the list, or start one."
+                ))
             }
         case .thread(let id, let selectionEngine):
             // Each thread gets its own view, so switching threads starts the
@@ -1447,11 +1445,11 @@ public struct SessionsView: View {
             CronsView(host: host)
                 .id(WorkspaceHostIdentity(host))
         case .none:
-            ContentUnavailableView(
-                "Pick A Thread",
+            ClutchEmptyState(.surface(
+                title: "Pick A Thread",
                 systemImage: "text.bubble",
-                description: Text("Pick a thread from the list, or start one.")
-            )
+                description: "Pick a thread from the list, or start one."
+            ))
         }
     }
 
