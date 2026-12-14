@@ -936,13 +936,11 @@ enum ThreadMetricPresentation {
 
     static func usageStripRateLabel(engineID: String, usage: AcpSessionUsage?) -> String? {
         guard let usage else { return nil }
-        if let rate = usage.responseTokensPerSecond, rate.isFinite, rate >= 0 {
+        if let rate = usage.validResponseTokensPerSecond {
             return String(format: "Response %.1f tok/s", rate)
         }
         guard engineID == "mcode",
-              let rate = usage.outputTokensPerSecond,
-              rate.isFinite,
-              rate >= 0 else { return nil }
+              let rate = usage.validOutputTokensPerSecond else { return nil }
         return String(format: "Interval %.1f tok/s", rate)
     }
 
@@ -953,7 +951,7 @@ enum ThreadMetricPresentation {
     }
 
     static func responseRateLabel(_ usage: AcpSessionUsage) -> String {
-        guard let rate = usage.responseTokensPerSecond, rate.isFinite, rate >= 0 else { return "Not reported" }
+        guard let rate = usage.validResponseTokensPerSecond else { return "Not reported" }
         return String(format: "%.1f tok/s", rate)
     }
 }

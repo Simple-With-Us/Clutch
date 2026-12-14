@@ -1,9 +1,11 @@
 import Foundation
 
-/// Reachability of a host as seen by a cookie-less probe of `/`.
+/// Whether this device can use the host's native service.
 public enum HostStatus: String, Codable, Equatable {
-    /// clutch web answered with its auth wall — it is running.
+    /// The native service accepted this device's pairing.
     case online
+    /// The native service needs a current pairing token.
+    case needsPairing
     /// Something answered, but it is not recognizably clutch web.
     case notClutch
     /// No answer (offline, wrong address, or Tailscale not connected).
@@ -13,6 +15,7 @@ public enum HostStatus: String, Codable, Equatable {
     public var label: String {
         switch self {
         case .online: return "Online"
+        case .needsPairing: return "Pair Again"
         case .notClutch: return "Not Clutch"
         case .offline: return "Offline"
         case .unknown: return "Checking"
@@ -22,6 +25,7 @@ public enum HostStatus: String, Codable, Equatable {
     public var symbol: String {
         switch self {
         case .online: return "checkmark.circle.fill"
+        case .needsPairing: return "key.horizontal"
         case .notClutch: return "exclamationmark.triangle.fill"
         case .offline: return "xmark.circle.fill"
         case .unknown: return "circle.dotted"
@@ -204,6 +208,15 @@ public struct ClutchHost: Identifiable, Codable, Equatable, Hashable {
 
     public var rootURL: URL {
         URL(string: "/", relativeTo: origin)?.absoluteURL ?? origin
+    }
+
+    /// The native endpoint, without pairing credentials or a web port.
+    public var nativeServiceURL: URL? {
+        var components = URLComponents()
+        components.scheme = origin.scheme
+        components.host = origin.host
+        components.port = chatPort
+        return components.url
     }
 
     /// The URL the web view opens: `/?token=…` while a launch token is

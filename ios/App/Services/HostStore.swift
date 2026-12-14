@@ -409,7 +409,7 @@ final class HostCatalog {
 
     static func matchesReachabilityTarget(_ current: ClutchHost, _ previous: ClutchHost) -> Bool {
         current.origin == previous.origin && current.kind == previous.kind
-            && (!current.isMiniMaxCodeOnly || current.chatPort == previous.chatPort)
+            && current.chatPort == previous.chatPort
     }
 
     // MARK: - Persistence

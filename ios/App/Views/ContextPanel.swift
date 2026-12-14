@@ -149,7 +149,7 @@ struct ClutchTurnMetricsDisclosure: View {
                 if let output = metrics.outputTokens {
                     detail("Output Tokens", output.formatted())
                 }
-                if let rate = metrics.outputTokensPerSecond {
+                if let rate = metrics.validOutputTokensPerSecond {
                     detail("Output Rate", "\(rate.formatted(.number.precision(.fractionLength(0...1)))) tokens/s")
                 }
                 if metrics.inputTokens == nil, metrics.outputTokens == nil {

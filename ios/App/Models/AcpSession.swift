@@ -453,6 +453,12 @@ public struct AcpTurnMetrics: Decodable, Equatable, Sendable {
     public var inputTokens: Int?
     public var outputTokens: Int?
     public var outputTokensPerSecond: Double?
+
+    /// A rate suitable for display, when the host reported a finite nonnegative value.
+    public var validOutputTokensPerSecond: Double? {
+        guard let rate = outputTokensPerSecond, rate.isFinite, rate >= 0 else { return nil }
+        return rate
+    }
 }
 
 /// Real token accounting for one session, as reported by the engine.
@@ -482,6 +488,18 @@ public struct AcpSessionUsage: Decodable, Equatable, Sendable {
     public var cacheReadTokens: Int?
     /// Output tokens per second, measured between two real engine records.
     public var outputTokensPerSecond: Double?
+
+    /// A rate suitable for display, when the engine reported a finite nonnegative value.
+    public var validOutputTokensPerSecond: Double? {
+        guard let rate = outputTokensPerSecond, rate.isFinite, rate >= 0 else { return nil }
+        return rate
+    }
+
+    /// A completion rate suitable for display, when the engine reported a finite nonnegative value.
+    public var validResponseTokensPerSecond: Double? {
+        guard let rate = responseTokensPerSecond, rate.isFinite, rate >= 0 else { return nil }
+        return rate
+    }
 
     public init(
         provider: String? = nil,
@@ -572,7 +590,7 @@ public struct AcpSessionUsage: Decodable, Equatable, Sendable {
     /// `4.2k tok/s`, or nil when the engine has not produced two dated records
     /// yet.  A rate needs two real samples, so it is absent for a fresh thread.
     public var rateLabel: String? {
-        guard let rate = outputTokensPerSecond, rate.isFinite, rate >= 0 else { return nil }
+        guard let rate = validOutputTokensPerSecond else { return nil }
         if rate >= 1000 { return String(format: "%.1fk tok/s", rate / 1000) }
         return String(format: "%.0f tok/s", rate)
     }

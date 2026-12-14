@@ -269,6 +269,12 @@ final class ClutchMacFixtureUITests: XCTestCase {
                 .waitForExistence(timeout: 30),
             "the permission card did not offer the engine's own options"
         )
+        let countedWorkspace = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label IN %@ OR value IN %@",
+                        ["Workspace (1)", "Workspace, 1 approval waiting"],
+                        ["Workspace (1)", "Workspace, 1 approval waiting"])
+        ).firstMatch
+        XCTAssertTrue(countedWorkspace.waitForExistence(timeout: 15), "Workspace did not show its waiting approval count")
         setup.bringToFront()
         setup.snap("mac-fixture-permission")
 
@@ -282,6 +288,7 @@ final class ClutchMacFixtureUITests: XCTestCase {
             XCTFail("the fixture turn did not end in its transcript")
             return
         }
+        XCTAssertTrue(setup.waitForGone(countedWorkspace, timeout: 15), "Workspace kept an approval count after the turn ended")
         // The tool call is asked for by name too, and for the same reason:  a
         // word match over every button in the window asks the app for every
         // button's label and value, and that read does not come back on a

@@ -56,14 +56,11 @@ public enum HostGateState: Equatable, Sendable {
     /// The host state the picker shows, when the gate knows better than the
     /// probe does.
     ///
-    /// The probe answers for the host's own web origin: a host that is
-    /// running but has dropped this device's token still answers with its
-    /// auth wall, which the probe reads as "online".  The gate asks the
-    /// sidecar instead, so it knows the difference, and a green dot beside a
-    /// "Pair This Device" card would be a lie.
+    /// Both checks use the native service; the gate has the active surface's
+    /// most recent answer, which takes precedence over a saved result.
     public var pickerStatus: HostStatus? {
         switch self {
-        case .ready: return nil
+        case .ready: return .online
         case .timedOut: return .unknown
         case .needsPairing, .unreachable: return card?.pickerStatus
         }
@@ -83,7 +80,7 @@ public enum HostGateCardState: Equatable, Sendable {
     /// The host state the picker shows beside the card.
     public var pickerStatus: HostStatus? {
         switch self {
-        case .needsPairing: return .notClutch
+        case .needsPairing: return .needsPairing
         case .unreachable: return .offline
         }
     }
@@ -97,14 +94,14 @@ public enum HostGate {
     /// which is a pairing problem and not a reachability problem.  A `5xx`
     /// means the sidecar spoke but is broken, so the gate says so in one
     /// place instead of showing green here and failing on every surface.
-    /// Any other answer means the sidecar spoke, so the surfaces show their
-    /// own errors rather than a gate card over them.
+    /// Other statuses indicate an incorrect address or unsupported service.
     public static func classify(status: Int) -> HostGateState {
         switch status {
         case 200: return .ready
-        case 401, 403: return .needsPairing
+        case 401: return .needsPairing
+        case 403: return .unreachable("The native service refused this host address.\u{00A0} Check the host's trusted address and routing configuration.")
         case 500...599: return .unreachable("The host answered \(status).")
-        default: return .ready
+        default: return .unreachable("The native health check answered \(status).\u{00A0} Check the host's native service address and port.")
         }
     }
 
@@ -161,12 +158,7 @@ public enum HostGate {
         session: URLSession
     ) async -> HostGateState {
         guard let token = host.chatToken, !token.isEmpty else { return .needsPairing }
-        var comps = URLComponents()
-        comps.scheme = host.origin.scheme
-        comps.host = host.origin.host
-        comps.port = host.chatPort
-        comps.path = "/clutch/v1/health"
-        guard let url = comps.url else {
+        guard let url = host.nativeServiceURL?.appendingPathComponent("clutch/v1/health") else {
             return .unreachable("This host has no usable chat address.")
         }
         var request = URLRequest(url: url)
@@ -174,13 +166,24 @@ public enum HostGate {
         request.timeoutInterval = timeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (_, response) = try await session.data(for: request)
+            let (data, response) = try await session.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status != 0 else {
                 ClutchLog.host.notice("gate unreachable (no answer)")
                 return .unreachable("The host did not answer.")
             }
             let state = classify(status: status)
+            if state == .needsPairing {
+                guard let failure = try? JSONDecoder().decode(NativeFailure.self, from: data),
+                      failure.error == "unauthorized" else {
+                    return .unreachable("This address returned a different sign-in service.\u{00A0} Check the host's native service address and port.")
+                }
+            }
+            if state == .ready {
+                guard let health = try? JSONDecoder().decode(NativeHealth.self, from: data), health.ok else {
+                    return .unreachable("This address did not return a Clutch native health response.\u{00A0} Check the host's native service address and port.")
+                }
+            }
             switch state {
             case .ready: ClutchLog.host.debug("gate ready")
             case .needsPairing: ClutchLog.host.notice("gate needs pairing")
@@ -199,6 +202,15 @@ public enum HostGate {
             ClutchLog.host.error("gate unreachable (transport)")
             return .unreachable(error.localizedDescription)
         }
+    }
+
+    private struct NativeHealth: Decodable {
+        let ok: Bool
+        let engines: [String]
+    }
+
+    private struct NativeFailure: Decodable {
+        let error: String
     }
 }
 
