@@ -94,7 +94,7 @@ GitHub Actions on `xcode-27` runners build the iOS TestFlight ship (`.github/wor
 
 ## Icons
 
-The public catalog uses the plain [Clutch wordmark](assets/clutch-wordmark.svg), without a provider logo.  Older MiniMax and DeepSeek variants remain in `assets/` for existing installations; those variants identify provider-specific artwork rather than the public app identity.
+The public catalog uses the light-background [Clutch mark](assets/clutch-wordmark.svg), showing a brain inside a mechanical C.  Older MiniMax and DeepSeek variants remain in `assets/` for existing installations; those variants identify provider-specific artwork rather than the public app identity.
 
 ## Package
 
