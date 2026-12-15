@@ -97,10 +97,11 @@ public struct HostSwitcher: View {
                     .accessibilityHidden(true)
                 Text(host.name)
                     .font(compact ? ClutchFont.captionStrong : .subheadline.weight(.semibold))
+                    .foregroundStyle(ClutchColor.textPrimary)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(ClutchFont.microStrong)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ClutchColor.textPrimary)
             }
         }
         #if os(macOS)
