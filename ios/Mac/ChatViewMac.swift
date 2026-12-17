@@ -939,71 +939,7 @@ public struct ChatView: View {
 
                 HStack(spacing: 0) {
                     if isWorkspace && showingSidebar {
-                        ThreadSidebar(
-                            sessions: sidebarSessions,
-                            selectedId: previewTarget?.sessionId ?? previewSession?.remoteSessionId ?? codeRemoteId,
-                            loading: sidebarLoading,
-                            loadingId: previewLoadingId ?? sidebarLoadingId,
-                            errorText: sidebarError,
-                            projects: sidebarProjects,
-                            onLoadDetails: engine == .muse ? { session in
-                                guard let host = activeHost else { throw ChatClientError.badHost }
-                                return try await SessionsClient(host: host).details(
-                                    sessionId: session.sessionId,
-                                    cwd: session.cwd
-                                )
-                            } : nil,
-                            onSelect: selectSidebarSession,
-                            onNew: { startMcodeThread() },
-                            onOpenHostProject: { hostProject = $0 },
-                            onNewWindow: openNewThreadWindow,
-                            onRefresh: { Task { await loadSidebarSessions() } },
-                            onRetry: {
-                                if let failedSidebarSession {
-                                    openSession(failedSidebarSession, fromSidebar: true)
-                                } else {
-                                    Task { await loadSidebarSessions() }
-                                }
-                            },
-                            onAction: { action, session in handle(action, session) },
-                            allowsLocalTitleOverride: engine != .muse,
-                            showArchived: showArchived,
-                            onToggleArchived: {
-                                showArchived.toggle()
-                                Task { await loadSidebarSessions() }
-                            },
-                            pinnedIds: pinnedIds,
-                            onTogglePin: { session in
-                                guard let host = activeHost else { return }
-                                ThreadPinStore.toggle(session.sessionId, forHost: host.id)
-                                pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
-                            },
-                            folderScope: sidebarFolderScope,
-                            folders: sidebarFolderOptions,
-                            onChooseFolderScope: { folder in
-                                guard folder != sidebarFolderScope else { return }
-                                sidebarFolderScope = folder
-                                sidebarLimit = MacThreadFolderScope.pageSize
-                                sidebarHasMore = false
-                                sidebarLoadMoreCapReached = false
-                                Task { await loadSidebarSessions() }
-                            },
-                            canLoadMore: sidebarHasMore,
-                            isLoadingMore: loadingMoreSidebar,
-                            onLoadMore: loadMoreSidebarSessions,
-                            loadMoreCapReached: sidebarLoadMoreCapReached,
-                            fixedWidth: visibleSidebarWidth,
-                            onResize: { width in
-                                sidebarWidth = min(width, maximumSidebarWidth)
-                            },
-                            onResizeEnd: { width in
-                                // Persist once when the drag finishes; saving on
-                                // every drag event hammered UserDefaults per frame.
-                                let clampedWidth = min(width, maximumSidebarWidth)
-                                sidebarWidth = clampedWidth
-                                MacSidebarWidth.save(clampedWidth)
-                            }
-                        )
+                        threadSidebar(maximumSidebarWidth: maximumSidebarWidth, visibleSidebarWidth: visibleSidebarWidth)
                         Divider()
                     }
                     chatPane
@@ -1026,87 +962,7 @@ public struct ChatView: View {
                 .inspectorColumnWidth(min: 220, ideal: 260, max: 340)
             }
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        showFind.toggle()
-                        if !showFind { findText = ""; findFocusId = nil }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .accessibilityLabel(showFind ? "Hide Find" : "Find In Thread")
-                    .help("Find In Thread (⌘F)")
-                    .keyboardShortcut("f", modifiers: .command)
-                    Menu {
-                        Button("Copy Transcript") { copyTranscript() }
-                        Button("Save Transcript…") { saveTranscript() }
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .accessibilityLabel("Export Transcript")
-                    .help("Export Transcript")
-                    Button {
-                        sendToPhone()
-                    } label: {
-                        Image(systemName: "iphone")
-                    }
-                    .accessibilityLabel("Send To Phone")
-                    .help("Send this thread to the phone")
-                    if isWorkspace {
-                        if store != nil {
-                            Button {
-                                showingProjects = true
-                            } label: {
-                                Label("Projects", systemImage: "folder.badge.plus")
-                                    .labelStyle(.iconOnly)
-                            }
-                            .help("Projects")
-                            .accessibilityIdentifier("clutch-projects")
-                        }
-                        Button {
-                            quickOpenQuery = ""
-                            showingQuickOpen = true
-                        } label: {
-                            Image(systemName: "text.magnifyingglass")
-                        }
-                        .accessibilityLabel("Quick Open Thread")
-                        .help("Quick Open Thread (⌘K)")
-                        .keyboardShortcut("k", modifiers: .command)
-                        Menu {
-                            Button("Continue With…") { handoffMode = .handoff }
-                            Button("Fork As New Thread…") { handoffMode = .fork }
-                        } label: {
-                            Image(systemName: "arrow.triangle.branch")
-                        }
-                        .accessibilityLabel("Conversation Actions")
-                        .disabled(sending || activeHost == nil || handoffEntries.isEmpty)
-                        Button {
-                            filesBrowseRoot = nil
-                            showingFiles = true
-                        } label: {
-                            Image(systemName: "folder")
-                        }
-                        .accessibilityLabel("Browse Files")
-                        .help("Browse the files in the working folder")
-                        .keyboardShortcut("f", modifiers: [.command, .option])
-                        Button {
-                            let showing = !showingSidebar
-                            withAnimation(reduceMotion ? nil : .snappy) { showingSidebar = showing }
-                            // The rail comes back as it was left.
-                            MacWindowPreferences.saveRailVisible(showing)
-                        } label: {
-                            Image(systemName: "sidebar.leading")
-                        }
-                        .accessibilityLabel(showingSidebar ? "Hide Threads" : "Show Threads")
-                        .help(showingSidebar ? "Hide threads" : "Show threads")
-                    }
-                    Button {
-                        showingInspector.toggle()
-                    } label: {
-                        Image(systemName: "sidebar.trailing")
-                    }
-                    .accessibilityLabel(showingInspector ? "Hide Inspector" : "Show Inspector")
-                    .help(showingInspector ? "Hide inspector" : "Show inspector")
-                }
+                mainToolbar
             }
         }
         .onAppear {
@@ -1382,6 +1238,160 @@ public struct ChatView: View {
         followLatest = false
         findFocusId = id
         findNonce += 1
+    }
+
+    @ViewBuilder
+    private func threadSidebar(maximumSidebarWidth: CGFloat, visibleSidebarWidth: CGFloat) -> some View {
+                        ThreadSidebar(
+                            sessions: sidebarSessions,
+                            selectedId: previewTarget?.sessionId ?? previewSession?.remoteSessionId ?? codeRemoteId,
+                            loading: sidebarLoading,
+                            loadingId: previewLoadingId ?? sidebarLoadingId,
+                            errorText: sidebarError,
+                            projects: sidebarProjects,
+                            onLoadDetails: engine == .muse ? { session in
+                                guard let host = activeHost else { throw ChatClientError.badHost }
+                                return try await SessionsClient(host: host).details(
+                                    sessionId: session.sessionId,
+                                    cwd: session.cwd
+                                )
+                            } : nil,
+                            onSelect: selectSidebarSession,
+                            onNew: { startMcodeThread() },
+                            onOpenHostProject: { hostProject = $0 },
+                            onNewWindow: openNewThreadWindow,
+                            onRefresh: { Task { await loadSidebarSessions() } },
+                            onRetry: {
+                                if let failedSidebarSession {
+                                    openSession(failedSidebarSession, fromSidebar: true)
+                                } else {
+                                    Task { await loadSidebarSessions() }
+                                }
+                            },
+                            onAction: { action, session in handle(action, session) },
+                            allowsLocalTitleOverride: engine != .muse,
+                            showArchived: showArchived,
+                            onToggleArchived: {
+                                showArchived.toggle()
+                                Task { await loadSidebarSessions() }
+                            },
+                            pinnedIds: pinnedIds,
+                            onTogglePin: { session in
+                                guard let host = activeHost else { return }
+                                ThreadPinStore.toggle(session.sessionId, forHost: host.id)
+                                pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
+                            },
+                            folderScope: sidebarFolderScope,
+                            folders: sidebarFolderOptions,
+                            onChooseFolderScope: { folder in
+                                guard folder != sidebarFolderScope else { return }
+                                sidebarFolderScope = folder
+                                sidebarLimit = MacThreadFolderScope.pageSize
+                                sidebarHasMore = false
+                                sidebarLoadMoreCapReached = false
+                                Task { await loadSidebarSessions() }
+                            },
+                            canLoadMore: sidebarHasMore,
+                            isLoadingMore: loadingMoreSidebar,
+                            onLoadMore: loadMoreSidebarSessions,
+                            loadMoreCapReached: sidebarLoadMoreCapReached,
+                            fixedWidth: visibleSidebarWidth,
+                            onResize: { width in
+                                sidebarWidth = min(width, maximumSidebarWidth)
+                            },
+                            onResizeEnd: { width in
+                                // Persist once when the drag finishes; saving on
+                                // every drag event hammered UserDefaults per frame.
+                                let clampedWidth = min(width, maximumSidebarWidth)
+                                sidebarWidth = clampedWidth
+                                MacSidebarWidth.save(clampedWidth)
+                            }
+                        )
+    }
+
+    @ToolbarContentBuilder
+    private var mainToolbar: some ToolbarContent {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        showFind.toggle()
+                        if !showFind { findText = ""; findFocusId = nil }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel(showFind ? "Hide Find" : "Find In Thread")
+                    .help("Find In Thread (⌘F)")
+                    .keyboardShortcut("f", modifiers: .command)
+                    Menu {
+                        Button("Copy Transcript") { copyTranscript() }
+                        Button("Save Transcript…") { saveTranscript() }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Export Transcript")
+                    .help("Export Transcript")
+                    Button {
+                        sendToPhone()
+                    } label: {
+                        Image(systemName: "iphone")
+                    }
+                    .accessibilityLabel("Send To Phone")
+                    .help("Send this thread to the phone")
+                    if isWorkspace {
+                        if store != nil {
+                            Button {
+                                showingProjects = true
+                            } label: {
+                                Label("Projects", systemImage: "folder.badge.plus")
+                                    .labelStyle(.iconOnly)
+                            }
+                            .help("Projects")
+                            .accessibilityIdentifier("clutch-projects")
+                        }
+                        Button {
+                            quickOpenQuery = ""
+                            showingQuickOpen = true
+                        } label: {
+                            Image(systemName: "text.magnifyingglass")
+                        }
+                        .accessibilityLabel("Quick Open Thread")
+                        .help("Quick Open Thread (⌘K)")
+                        .keyboardShortcut("k", modifiers: .command)
+                        Menu {
+                            Button("Continue With…") { handoffMode = .handoff }
+                            Button("Fork As New Thread…") { handoffMode = .fork }
+                        } label: {
+                            Image(systemName: "arrow.triangle.branch")
+                        }
+                        .accessibilityLabel("Conversation Actions")
+                        .disabled(sending || activeHost == nil || handoffEntries.isEmpty)
+                        Button {
+                            filesBrowseRoot = nil
+                            showingFiles = true
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .accessibilityLabel("Browse Files")
+                        .help("Browse the files in the working folder")
+                        .keyboardShortcut("f", modifiers: [.command, .option])
+                        Button {
+                            let showing = !showingSidebar
+                            withAnimation(reduceMotion ? nil : .snappy) { showingSidebar = showing }
+                            // The rail comes back as it was left.
+                            MacWindowPreferences.saveRailVisible(showing)
+                        } label: {
+                            Image(systemName: "sidebar.leading")
+                        }
+                        .accessibilityLabel(showingSidebar ? "Hide Threads" : "Show Threads")
+                        .help(showingSidebar ? "Hide threads" : "Show threads")
+                    }
+                    Button {
+                        showingInspector.toggle()
+                    } label: {
+                        Image(systemName: "sidebar.trailing")
+                    }
+                    .accessibilityLabel(showingInspector ? "Hide Inspector" : "Show Inspector")
+                    .help(showingInspector ? "Hide inspector" : "Show inspector")
+                }
     }
 
     private var chatPane: some View {
