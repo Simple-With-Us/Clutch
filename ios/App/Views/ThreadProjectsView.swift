@@ -834,7 +834,29 @@ private struct ProjectThreadPicker: View {
         let request = Request(pairingKey: host.pairingKey, engine: engine, limit: limit, retry: retry)
         let canShowRows = loaded?.matchesRoute(request) == true
         List {
-            if !engines.isEmpty {
+            if engines.count > 1 {
+                Section {
+                    Text("Add a thread from any coding tool.\u{00A0} A project is not limited to the tool you have open.")
+                        .font(ClutchFont.footnote)
+                        .foregroundStyle(ClutchColor.textSecondary)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: ClutchSpacing.tight) {
+                            ForEach(engines, id: \.self) { id in
+                                Button {
+                                    engine = id
+                                } label: {
+                                    EngineChip(id: id, selected: engine == id, label: labels[id])
+                                }
+                                .buttonStyle(.plain)
+                                .clutchFocusRing()
+                                .accessibilityIdentifier("clutch-project-engine-\(id)")
+                            }
+                        }
+                    }
+                } header: {
+                    ClutchSectionHeader("Coding Tool")
+                }
+            } else if !engines.isEmpty {
                 Picker("Coding Tool", selection: $engine) {
                     ForEach(engines, id: \.self) { id in
                         Text(labels[id] ?? EngineLabels.label(for: id)).tag(id)
@@ -892,6 +914,7 @@ private struct ProjectThreadPicker: View {
         .searchable(text: $query, prompt: "Find Threads")
         .task(id: host.pairingKey) { await loadCatalog() }
         .task(id: request) { await load(request) }
+        .onChange(of: engine) { _, _ in limit = SessionsClient.SessionListLimit.initial }
     }
 
     private func loadCatalog() async {
@@ -998,5 +1021,349 @@ private extension View {
         } message: {
             Text("No project changes were saved.")
         }
+    }
+}
+
+/// A short label for one coding tool.
+///
+/// The word is the identity.  The wash only reinforces it, so a tool is never
+/// told by colour alone.
+struct EngineChip: View {
+    var id: String
+    var selected: Bool = false
+    var label: String?
+
+    private var title: String { label ?? EngineLabels.label(for: id) }
+
+    var body: some View {
+        Text(title)
+            .font(ClutchFont.microStrong)
+            .lineLimit(1)
+            .padding(.horizontal, ClutchSpacing.base)
+            .padding(.vertical, ClutchSpacing.tight)
+            .foregroundStyle(selected ? ClutchColor.accent : ClutchColor.textPrimary)
+            .background(selected ? ClutchColor.accentWash : ClutchColor.surfaceSunken, in: Capsule())
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// One host project, with threads from every coding tool that host runs.
+///
+/// The rail and the phone list show one tool at a time.  This surface is
+/// where a project actually lives: add a saved thread from any tool, or
+/// start a new one on the tool you pick, without leaving the project.
+@MainActor
+struct HostProjectWorkspace: View {
+    let host: ClutchHost
+    let project: SessionsClient.Project
+    var onOpen: (String, AcpSessionInfo) -> Void
+    var onStartNew: (String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var members: [SessionsClient.ProjectMember] = []
+    @State private var engines: [String] = []
+    @State private var labels: [String: String] = [:]
+    @State private var engine = ""
+    @State private var sessions: [AcpSessionInfo] = []
+    @State private var loadedEngine: String?
+    @State private var query = ""
+    @State private var memberStatus: String?
+    @State private var sessionStatus: String?
+    @State private var loadingMembers = true
+    @State private var loadingSessions = false
+    @State private var writeFailed = false
+    @State private var reload = 0
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Threads from any coding tool on \(host.name) stay in this project.\u{00A0} The list beside the transcript still shows one tool at a time.")
+                        .font(ClutchFont.footnote)
+                        .foregroundStyle(ClutchColor.textSecondary)
+                    if !memberEngines.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: ClutchSpacing.tight) {
+                                ForEach(memberEngines, id: \.self) { id in
+                                    EngineChip(id: id, label: labels[id])
+                                }
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Tools in this project")
+                    }
+                } header: {
+                    ClutchSectionHeader(project.name, accessibilityIdentifier: "clutch-host-project-title")
+                }
+
+                Section {
+                    if engines.isEmpty && !loadingMembers {
+                        ClutchEmptyState(.inline(text: "No coding tools with saved threads are available on this host."))
+                    } else if !engines.isEmpty {
+                        chipRow(engines, selection: Binding(
+                            get: { engine.isEmpty ? nil : engine },
+                            set: { engine = $0 ?? "" }
+                        ))
+                        .accessibilityIdentifier("clutch-host-project-engines")
+                        Button {
+                            onStartNew(engine)
+                        } label: {
+                            Label("New Thread on \(labels[engine] ?? EngineLabels.label(for: engine))", systemImage: "square.and.pencil")
+                        }
+                        .disabled(engine.isEmpty)
+                        .accessibilityIdentifier("clutch-host-project-new")
+                    }
+                    if loadingSessions || (loadedEngine != engine && !engine.isEmpty) {
+                        ClutchSkeletonList(
+                            label: "Loading Threads",
+                            titleRole: ClutchFont.body,
+                            metaRole: ClutchFont.caption
+                        )
+                    } else if let sessionStatus, sessions.isEmpty {
+                        Text(sessionStatus).foregroundStyle(ClutchColor.textSecondary)
+                    } else if !engine.isEmpty {
+                        let rows = AcpSessionInfo.filtered(sessions, query: query)
+                        if rows.isEmpty && query.isEmpty {
+                            ClutchEmptyState(.inline(text: "No threads found for this tool."))
+                        } else if rows.isEmpty {
+                            ClutchEmptyState(.inline(text: "No threads match."))
+                        }
+                        ForEach(rows) { session in
+                            addRow(session)
+                        }
+                    }
+                } header: {
+                    ClutchSectionHeader("Add a Thread")
+                }
+
+                if let memberStatus, members.isEmpty, !loadingMembers {
+                    Section {
+                        Text(memberStatus)
+                            .font(ClutchFont.footnote)
+                            .foregroundStyle(ClutchColor.textSecondary)
+                    }
+                } else if loadingMembers && members.isEmpty {
+                    Section {
+                        ClutchSkeletonList(
+                            label: "Reading Project",
+                            titleRole: ClutchFont.body,
+                            metaRole: ClutchFont.caption
+                        )
+                    }
+                } else if members.isEmpty {
+                    Section {
+                        ClutchEmptyState(.surface(title: "No Threads Yet", systemImage: "folder", description: "Add a saved thread from any tool, or start a new one."), accessibilityIdentifier: "clutch-host-project-empty")
+                    }
+                } else {
+                    ForEach(groupedMembers, id: \.engine) { group in
+                        Section {
+                            ForEach(group.members) { member in
+                                memberRow(member)
+                            }
+                        } header: {
+                            ClutchSectionHeader(group.title)
+                        }
+                    }
+                }
+            }
+            .navigationTitle(project.name)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .searchable(text: $query, prompt: "Find a Thread to Add")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("clutch-host-project-done")
+                }
+            }
+            .projectWriteFailure(isPresented: $writeFailed)
+            .task(id: host.pairingKey) { await loadCatalog() }
+            .task(id: reload) { await loadMembers() }
+            .task(id: engine) { await loadSessions() }
+        }
+    }
+
+    private var memberEngines: [String] {
+        var seen = Set<String>()
+        return members.compactMap { member -> String? in
+            guard let id = member.engine, seen.insert(id).inserted else { return nil }
+            return id
+        }
+    }
+
+    private var groupedMembers: [MemberGroup] {
+        var groups: [MemberGroup] = []
+        var indexByEngine: [String: Int] = [:]
+        for member in members {
+            let key = member.engine ?? ""
+            if let index = indexByEngine[key] {
+                groups[index].members.append(member)
+            } else {
+                indexByEngine[key] = groups.count
+                let title = member.engine.map { labels[$0] ?? EngineLabels.label(for: $0) } ?? "Tool Not Recorded"
+                groups.append(MemberGroup(engine: key, title: title, members: [member]))
+            }
+        }
+        return groups
+    }
+
+    private func chipRow(_ ids: [String], selection: Binding<String?>) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: ClutchSpacing.tight) {
+                ForEach(ids, id: \.self) { id in
+                    Button {
+                        selection.wrappedValue = id
+                    } label: {
+                        EngineChip(id: id, selected: selection.wrappedValue == id, label: labels[id])
+                    }
+                    .buttonStyle(.plain)
+                    .clutchFocusRing()
+                    .accessibilityIdentifier("clutch-host-project-engine-\(id)")
+                }
+            }
+        }
+    }
+
+    private func addRow(_ session: AcpSessionInfo) -> some View {
+        let added = members.contains { $0.sessionId == session.sessionId && $0.engine == engine }
+        return Button {
+            Task { await add(session) }
+        } label: {
+            HStack(spacing: ClutchSpacing.base) {
+                Image(systemName: added ? "checkmark.circle.fill" : "plus.circle")
+                    .foregroundStyle(added ? ClutchColor.success : ClutchColor.accent)
+                VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                    Text(session.displayTitle)
+                        .font(ClutchFont.body)
+                        .foregroundStyle(ClutchColor.textPrimary)
+                    if let cwd = session.cwd, !cwd.isEmpty {
+                        Text(cwd)
+                            .font(ClutchFont.caption)
+                            .foregroundStyle(ClutchColor.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .buttonStyle(.plain)
+        .clutchFocusRing()
+        .disabled(added)
+        .accessibilityIdentifier("clutch-host-project-add-\(engine)-\(session.sessionId)")
+    }
+
+    private func memberRow(_ member: SessionsClient.ProjectMember) -> some View {
+        Button {
+            let session = sessions.first { $0.sessionId == member.sessionId && engine == (member.engine ?? "") }
+                ?? AcpSessionInfo(sessionId: member.sessionId, title: member.title)
+            onOpen(member.engine ?? engine, session)
+        } label: {
+            HStack(spacing: ClutchSpacing.base) {
+                if let id = member.engine {
+                    EngineChip(id: id, label: labels[id])
+                }
+                VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                    Text(member.title ?? "Thread")
+                        .font(ClutchFont.body)
+                        .foregroundStyle(ClutchColor.textPrimary)
+                    Text(member.engine == nil
+                         ? "Saved before its tool was recorded.\u{00A0} Add it again from that tool to keep them apart."
+                         : EngineLabels.label(for: member.engine ?? ""))
+                        .font(ClutchFont.caption)
+                        .foregroundStyle(ClutchColor.textSecondary)
+                        .lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                if member.archived == true {
+                    Text("Archived")
+                        .font(ClutchFont.microStrong)
+                        .foregroundStyle(ClutchColor.textSecondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .clutchFocusRing()
+        .disabled(member.engine == nil)
+        .accessibilityIdentifier("clutch-host-project-member-\(member.engine ?? "unknown")-\(member.sessionId)")
+    }
+
+    private func loadCatalog() async {
+        do {
+            let catalog = try await EngineCatalogClient(host: host).fetch()
+            guard !Task.isCancelled else { return }
+            let choices = catalog.availableEngines.filter(\.supportsThreads)
+            var seen = Set<String>()
+            engines = choices.compactMap { seen.insert($0.id).inserted ? $0.id : nil }
+            for choice in choices { labels[choice.id] = choice.label }
+            if engine.isEmpty || !engines.contains(engine) { engine = engines.first ?? "" }
+        } catch {
+            guard !Task.isCancelled else { return }
+            engines = host.isMiniMaxCodeOnly ? ["mcode", "muse", "zcode"] : EngineIds.all
+            if engine.isEmpty { engine = engines.first ?? "" }
+        }
+    }
+
+    private func loadMembers() async {
+        loadingMembers = true
+        defer { loadingMembers = false }
+        do {
+            let page = try await SessionsClient(host: host).projectMembers(projectId: project.id)
+            guard !Task.isCancelled else { return }
+            members = page.members
+            memberStatus = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            memberStatus = "Couldn’t read this project’s threads."
+        }
+    }
+
+    private func loadSessions() async {
+        guard !engine.isEmpty else { return }
+        let requested = engine
+        loadingSessions = true
+        defer { if engine == requested { loadingSessions = false } }
+        do {
+            let page = try await SessionsClient(host: host).listPage(engine: requested, limit: SessionsClient.SessionListLimit.initial)
+            guard !Task.isCancelled, engine == requested else { return }
+            sessions = page.sessions
+            loadedEngine = requested
+            sessionStatus = nil
+        } catch {
+            guard !Task.isCancelled, engine == requested else { return }
+            sessions = []
+            loadedEngine = requested
+            sessionStatus = "Couldn’t load threads for this tool."
+        }
+    }
+
+    private func add(_ session: AcpSessionInfo) async {
+        let requested = engine
+        do {
+            let title: String?? = {
+                guard let stored = session.title?.trimmingCharacters(in: .whitespacesAndNewlines), !stored.isEmpty else {
+                    return nil
+                }
+                return .some(stored)
+            }()
+            _ = try await SessionsClient(host: host).updateMeta(
+                sessionId: session.sessionId,
+                projectId: .some(project.id),
+                title: title,
+                engine: requested
+            )
+            guard !Task.isCancelled else { return }
+            reload += 1
+        } catch {
+            guard !Task.isCancelled else { return }
+            writeFailed = true
+        }
+    }
+
+    private struct MemberGroup {
+        var engine: String
+        var title: String
+        var members: [SessionsClient.ProjectMember]
     }
 }

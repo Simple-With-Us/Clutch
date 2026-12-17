@@ -223,7 +223,7 @@ final class EmptyStateTests: XCTestCase {
         "App/Views/ApprovalsView.swift": ["Nothing Waiting"],
         "App/Views/CronsView.swift": ["Reminders Unavailable", "No Reminders"],
         "App/Views/FilesView.swift": ["Cannot Read the Folder", "Cannot Read the File"],
-        "App/Views/ThreadProjectsView.swift": ["No Paired Hosts", "Host Not Paired"],
+        "App/Views/ThreadProjectsView.swift": ["No Paired Hosts", "Host Not Paired", "No Threads Yet"],
         "Mac/MacThreadWindow.swift": ["Host Is Unavailable"],
     ]
 
@@ -236,6 +236,9 @@ final class EmptyStateTests: XCTestCase {
             "No Threads Match These Filters",
             "No threads found for this tool.",
             "No messages in this preview.",
+            "No coding tools with saved threads are available on this host.",
+            "No threads found for this tool.",
+            "No threads match.",
         ],
     ]
 

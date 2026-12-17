@@ -149,19 +149,19 @@ final class SessionsModel {
     /// Archive or restore one thread.  Archiving hides it and is reversible;
     /// nothing the engine owns moves.
     func setArchived(_ session: AcpSessionInfo, archived: Bool) async {
-        await applyMeta(sessionId: session.sessionId, archived: archived)
+        await applyMeta(sessionId: session.sessionId, archived: archived, engine: engine)
     }
 
     /// Rename the Clutch-side title without touching the engine session.
     func rename(_ session: AcpSessionInfo, title: String) async {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        await applyMeta(sessionId: session.sessionId, title: .some(trimmed))
+        await applyMeta(sessionId: session.sessionId, title: .some(trimmed), engine: engine)
     }
 
     /// Move a thread into a Project, or out of all of them when `nil`.
     func assign(_ session: AcpSessionInfo, projectId: String?) async {
-        await applyMeta(sessionId: session.sessionId, projectId: .some(projectId))
+        await applyMeta(sessionId: session.sessionId, projectId: .some(projectId), engine: engine)
     }
 
     /// Create a Project and put the thread in it.
@@ -193,7 +193,8 @@ final class SessionsModel {
         sessionId: String,
         projectId: String?? = nil,
         archived: Bool? = nil,
-        title: String?? = nil
+        title: String?? = nil,
+        engine: String? = nil
     ) async {
         let ticket = generation
         do {
@@ -201,7 +202,8 @@ final class SessionsModel {
                 sessionId: sessionId,
                 projectId: projectId,
                 archived: archived,
-                title: title
+                title: title,
+                engine: engine ?? self.engine
             )
             guard ticket == generation else { return }
             projects = meta.projects
@@ -430,6 +432,10 @@ public struct SessionsView: View {
     /// wrote to since carries an unread mark.
     @State private var seenDates: [String: Date] = [:]
     @State private var projects = ThreadProjectStore.shared
+    /// The host project whose threads from every coding tool are on screen.
+    @State private var hostProject: SessionsClient.Project?
+    /// A new thread that should land in this project once the engine names it.
+    @State private var pendingHostProjectID: String?
     /// The row prompt on screen (rename or new Project), if any.
     @State private var rowPrompt: RowPrompt?
     @State private var promptText = ""
@@ -628,8 +634,13 @@ public struct SessionsView: View {
                 seedFolders: model.sessions.compactMap(\.cwd),
                 model: startingModel,
                 onCreated: { created in
+                    let projectID = pendingHostProjectID
+                    pendingHostProjectID = nil
                     isStartingThread = false
                     Task {
+                        if let projectID {
+                            await model.assign(created, projectId: projectID)
+                        }
                         await model.refresh()
                         selection = .thread(created.sessionId, engine: engine)
                         self.forgetLiveThread(created.sessionId)
@@ -654,6 +665,23 @@ public struct SessionsView: View {
         }
         .sheet(isPresented: $isShowingHosts) {
             HostsSheet(store: HostStore.shared)
+        }
+        .sheet(item: $hostProject, onDismiss: {
+            Task { await model.refresh() }
+        }) { project in
+            HostProjectWorkspace(
+                host: host,
+                project: project,
+                onOpen: { engineID, session in
+                    hostProject = nil
+                    openProjectThread(engineID, session)
+                },
+                onStartNew: { engineID in
+                    let projectID = project.id
+                    hostProject = nil
+                    startProjectThread(engineID, projectID)
+                }
+            )
         }
         .alert(
             Text(rowPrompt?.title ?? ""),
@@ -780,6 +808,24 @@ public struct SessionsView: View {
                 Section("Pinned Threads") {
                     ForEach(pinnedSessions) { session in
                         threadRow(session)
+                    }
+                }
+            }
+            if !model.projects.isEmpty {
+                Section("Projects") {
+                    ForEach(model.projects) { project in
+                        Button {
+                            hostProject = project
+                        } label: {
+                            VStack(alignment: .leading, spacing: ClutchSpacing.hair) {
+                                Text(project.name)
+                                    .font(ClutchFont.body)
+                                Text("Threads from any coding tool")
+                                    .font(ClutchFont.caption)
+                                    .foregroundStyle(ClutchColor.textSecondary)
+                            }
+                        }
+                        .accessibilityIdentifier("clutch-home-project-\(project.id)")
                     }
                 }
             }
@@ -1061,6 +1107,14 @@ public struct SessionsView: View {
                 Label("Rename Thread…", systemImage: "pencil")
             }
             .disabled(failureText != nil)
+            if let projectId = session.projectId,
+               let project = model.projects.first(where: { $0.id == projectId }) {
+                Button {
+                    hostProject = project
+                } label: {
+                    Label("Open Project", systemImage: "rectangle.3.group")
+                }
+            }
             Menu {
                 Button {
                     Task { await model.assign(session, projectId: nil) }
@@ -1283,6 +1337,26 @@ public struct SessionsView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(Color.clutchSecondaryBackground.opacity(0.6))
+    }
+
+    /// Open a project thread, switching tools when it lives on another one.
+    private func openProjectThread(_ engineID: String, _ session: AcpSessionInfo) {
+        if engineID != engine, !engineID.isEmpty {
+            selectEngine(engineID)
+        }
+        selection = .thread(session.sessionId, engine: engineID.isEmpty ? engine : engineID)
+    }
+
+    /// Start a thread on the chosen tool and file it in the project once it exists.
+    private func startProjectThread(_ engineID: String, _ projectID: String) {
+        pendingHostProjectID = projectID
+        if engineID != engine, !engineID.isEmpty {
+            selectEngine(engineID)
+        }
+        newThreadFolder = ""
+        selection = .none
+        startingModel = NewThreadModel(host: host, engine: engineID.isEmpty ? engine : engineID)
+        isStartingThread = true
     }
 
     /// Show another engine's threads.

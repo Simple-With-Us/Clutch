@@ -306,6 +306,10 @@ public struct ChatView: View {
     /// Whether the file browser is open.
     @State private var showingFiles = false
     @State private var showingProjects = false
+    /// The host project open in the cross-tool workspace.
+    @State private var hostProject: SessionsClient.Project?
+    /// Filed onto the next thread this window creates.
+    @State private var pendingHostProjectID: String?
     /// Whether the working-folder picker is open.
     @State private var showingFolderPicker = false
     /// The tree the file browser is rooted at; nil browses the working
@@ -951,6 +955,7 @@ public struct ChatView: View {
                             } : nil,
                             onSelect: selectSidebarSession,
                             onNew: { startMcodeThread() },
+                            onOpenHostProject: { hostProject = $0 },
                             onNewWindow: openNewThreadWindow,
                             onRefresh: { Task { await loadSidebarSessions() } },
                             onRetry: {
@@ -1183,6 +1188,26 @@ public struct ChatView: View {
                 MacSessionsSheet(host: host, engine: engine.sidecarId) { _, chatId, remoteId, cwd, history, contextControls in
                     adopt(chatId: chatId, remoteId: remoteId, cwd: cwd, history: history, for: engine, contextControls: contextControls)
                 }
+            }
+        }
+        .sheet(item: $hostProject, onDismiss: {
+            Task { await loadSidebarSessions() }
+        }) { project in
+            if let host = activeHost {
+                HostProjectWorkspace(
+                    host: host,
+                    project: project,
+                    onOpen: { engineID, session in
+                        hostProject = nil
+                        openHostProjectThread(engineID, session)
+                    },
+                    onStartNew: { engineID in
+                        let projectID = project.id
+                        hostProject = nil
+                        startProjectThread(engineID, projectID)
+                    }
+                )
+                .onExitCommand { hostProject = nil }
             }
         }
         .sheet(isPresented: $showingProjects) {
@@ -2648,6 +2673,26 @@ public struct ChatView: View {
 
     // MARK: - Flow
 
+    /// Open a project thread on its own tool.
+    private func openHostProjectThread(_ engineID: String, _ session: AcpSessionInfo) {
+        if let next = ChatEngine(rawValue: engineID), next != engine {
+            selectEngine(next)
+            guard engine == next else { return }
+        }
+        openSession(session, fromSidebar: true)
+    }
+
+    /// Start a thread on the chosen tool and file it in the project once it exists.
+    private func startProjectThread(_ engineID: String, _ projectID: String) {
+        if let next = ChatEngine(rawValue: engineID), next != engine {
+            selectEngine(next)
+            guard engine == next else { return }
+        }
+        guard queuedMessages.isEmpty, !sending else { return }
+        pendingHostProjectID = projectID
+        startMcodeThread()
+    }
+
     /// Start a fresh thread on the current engine.
     ///
     /// The engine is not changed: the sidebar's New Thread button must not
@@ -3030,21 +3075,21 @@ public struct ChatView: View {
             }
         case let .renameThread(session):
             guard let title = ThreadSidebar.promptForThreadTitle(currentTitle: session.title) else { return }
-            Task { await applyMeta(sessionId: session.sessionId, title: title) }
+            Task { await applyMeta(sessionId: session.sessionId, title: title, engine: engine.sidecarId) }
         case let .openInNewWindow(session):
             openSessionInNewWindow(session)
         case let .assignProject(session, projectId):
             // `.some(projectId)` keeps the key on the wire even when the inner
             // value is nil (unassign sends null); a plain nil would mean
             // "leave the assignment alone".
-            Task { await applyMeta(sessionId: session.sessionId, projectId: .some(projectId), archived: nil) }
+            Task { await applyMeta(sessionId: session.sessionId, projectId: .some(projectId), archived: nil, engine: engine.sidecarId) }
 
         case let .createProject(name, session):
             Task { await createProject(name: name, assigning: session.sessionId) }
 
         case let .setArchived(session, archived):
             // No projectId argument: archiving must not touch the assignment.
-            Task { await applyMeta(sessionId: session.sessionId, archived: archived) }
+            Task { await applyMeta(sessionId: session.sessionId, archived: archived, engine: engine.sidecarId) }
         }
     }
 
@@ -3063,14 +3108,15 @@ public struct ChatView: View {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cwd)])
     }
 
-    private func applyMeta(sessionId: String, projectId: String?? = nil, archived: Bool? = nil, title: String?? = nil) async {
+    private func applyMeta(sessionId: String, projectId: String?? = nil, archived: Bool? = nil, title: String?? = nil, engine: String? = nil) async {
         guard let host = activeHost else { return }
         do {
             let meta = try await SessionsClient(host: host).updateMeta(
                 sessionId: sessionId,
                 projectId: projectId,
                 archived: archived,
-                title: title
+                title: title,
+                engine: engine ?? self.engine.sidecarId
             )
             sidebarProjects = meta.projects
             await loadSidebarSessions()
@@ -3088,7 +3134,7 @@ public struct ChatView: View {
             // created or already existed, and take the sidecar's project list
             // from the response instead of appending locally — appending an
             // already-existing project duplicated it in the sidebar.
-            let meta = try await client.updateMeta(sessionId: sessionId, projectId: result.project.id)
+            let meta = try await client.updateMeta(sessionId: sessionId, projectId: result.project.id, engine: engine.sidecarId)
             sidebarProjects = meta.projects
             await loadSidebarSessions()
         } catch {
@@ -3544,6 +3590,16 @@ public struct ChatView: View {
                             if let remoteId, !remoteId.isEmpty {
                                 codeRemoteId = remoteId
                                 MacMcodeStore.save(remoteId: remoteId, cwd: codeCwd, engine: engine.sidecarId, for: host)
+                                if let projectID = pendingHostProjectID {
+                                    pendingHostProjectID = nil
+                                    Task {
+                                        await applyMeta(
+                                            sessionId: remoteId,
+                                            projectId: .some(projectID),
+                                            engine: engine.sidecarId
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             sessionId = id
