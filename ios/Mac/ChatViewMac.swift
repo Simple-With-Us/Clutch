@@ -1258,7 +1258,6 @@ public struct ChatView: View {
                             } : nil,
                             onSelect: selectSidebarSession,
                             onNew: { startMcodeThread() },
-                            onOpenHostProject: { hostProject = $0 },
                             onNewWindow: openNewThreadWindow,
                             onRefresh: { Task { await loadSidebarSessions() } },
                             onRetry: {
@@ -1305,7 +1304,8 @@ public struct ChatView: View {
                                 let clampedWidth = min(width, maximumSidebarWidth)
                                 sidebarWidth = clampedWidth
                                 MacSidebarWidth.save(clampedWidth)
-                            }
+                            },
+                            onOpenHostProject: { hostProject = $0 }
                         )
     }
 
