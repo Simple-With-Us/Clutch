@@ -125,6 +125,10 @@ public final class TranscriptionService {
         request.httpMethod = "POST"
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(openRouterApiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("https://clutch.codes", forHTTPHeaderField: "HTTP-Referer")
+        request.setValue("Clutch", forHTTPHeaderField: "X-OpenRouter-Title")
+        request.setValue("hidden", forHTTPHeaderField: "X-OpenRouter-App-Visibility")
+        request.setValue("audio-transcription", forHTTPHeaderField: "X-OpenRouter-Trace-Feature")
         request.timeoutInterval = 30
 
         var body = Data()
