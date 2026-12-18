@@ -92,6 +92,29 @@ public struct TurnUsageReport: Equatable, Sendable {
     public var models: [TurnUsageModel]
 }
 
+/// Durations use only observations that reported this particular clock.
+/// Wait for 20 observations before showing a nearest-rank 95th percentile:
+/// on a smaller sample it would just be the single slowest observation.
+public struct TurnLatency: Equatable, Sendable {
+    public let medianMs: Int?
+    public let p95Ms: Int?
+
+    init(_ milliseconds: [Int]) {
+        let sorted = milliseconds.filter { $0 >= 0 }.sorted()
+        let count = sorted.count
+        guard count > 0 else {
+            medianMs = nil
+            p95Ms = nil
+            return
+        }
+        let lower = sorted[(count - 1) / 2]
+        let upper = sorted[count / 2]
+        // Round a half millisecond up without adding two large durations.
+        medianMs = upper - (upper - lower) / 2
+        p95Ms = count >= 20 ? sorted[count - count / 20 - 1] : nil
+    }
+}
+
 public struct TurnUsageMetrics: Equatable, Sendable {
     /// Turns with at least one valid token, rate, or timing observation.
     public var turns: Int
@@ -109,6 +132,8 @@ public struct TurnUsageMetrics: Equatable, Sendable {
     /// Mean end-to-end turn duration for turns with an elapsed time.
     public var meanElapsedMs: Int?
     public var elapsedMeasuredTurns: Int
+    public var firstTextLatency: TurnLatency
+    public var turnLatency: TurnLatency
 }
 
 /// The on-device turn ledger: a bounded JSON store in user defaults, in
@@ -236,7 +261,9 @@ public enum TurnUsageLedger {
             meanFirstVisibleTextMs: roundedAverage(firstTexts),
             firstVisibleTextMeasuredTurns: firstTexts.count,
             meanElapsedMs: roundedAverage(elapsed),
-            elapsedMeasuredTurns: elapsed.count
+            elapsedMeasuredTurns: elapsed.count,
+            firstTextLatency: TurnLatency(firstTexts),
+            turnLatency: TurnLatency(elapsed)
         )
     }
 

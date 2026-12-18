@@ -98,6 +98,40 @@ final class TurnUsageLedgerTests: XCTestCase {
         XCTAssertNil(days.last?.metrics.meanOutputTokensPerSecond)
     }
 
+    func testLatencyUsesValidSamplesAndWaitsForTwentyBeforeReportingP95() {
+        let absent = TurnLatency([-3, -1])
+        XCTAssertNil(absent.medianMs)
+        XCTAssertNil(absent.p95Ms)
+        XCTAssertEqual(TurnLatency([0]).medianMs, 0)
+        XCTAssertEqual(TurnLatency([.max, .max - 1]).medianMs, .max)
+        XCTAssertEqual(TurnLatency([40, 15, 11, 0]).medianMs, 13)
+        XCTAssertNil(TurnLatency(Array(1...19) + [-1]).p95Ms)
+        XCTAssertEqual(TurnLatency(Array((1...20).reversed())).p95Ms, 19)
+        XCTAssertEqual(TurnLatency(Array(1...21)).p95Ms, 20)
+        XCTAssertEqual(TurnLatency(Array(1...40)).p95Ms, 38)
+    }
+
+    func testModelAndDailyLatencyUseIndependentClocksAndDeduplicateReplays() throws {
+        let date = day(2026, 12, 1)
+        var rows = try (1...20).map { index -> TurnUsageRecord in
+            var row = record(prompt: String(index), date: date,
+                             metrics: try metrics(firstText: index == 20 ? nil : index * 10))
+            row.elapsedMs = index * 100
+            return row
+        }
+        rows.append(rows[0])
+        rows.append(record(host: "elsewhere", prompt: "1", date: date, metrics: try metrics(firstText: 5000)))
+        let report = TurnUsageLedger.report(records: rows, routes: [rows[0].route], calendar: utc)
+        let metrics = try XCTUnwrap(report.models.first?.metrics)
+        XCTAssertEqual(report.days.first?.metrics, metrics)
+        XCTAssertEqual(metrics.turns, 20)
+        XCTAssertEqual(metrics.firstVisibleTextMeasuredTurns, 19)
+        XCTAssertEqual(metrics.firstTextLatency.medianMs, 100)
+        XCTAssertNil(metrics.firstTextLatency.p95Ms)
+        XCTAssertEqual(metrics.turnLatency.medianMs, 1050)
+        XCTAssertEqual(metrics.turnLatency.p95Ms, 1900)
+    }
+
     func testSummariesFilterByExactRouteAndRange() throws {
         let rows = [
             record(session: "mine", prompt: "p1", date: day(2026, 12, 2), metrics: try metrics(output: 10)),

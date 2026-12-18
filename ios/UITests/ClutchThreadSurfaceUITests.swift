@@ -217,6 +217,13 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
         tap("clutch-project-usage")
         XCTAssertTrue(app.navigationBars["Project Usage"].waitForExistence(timeout: 20))
         assertOutput("175")
+        tap("clutch-project-usage-thread")
+        tap("Older Muse Thread · FixtureServer · Muse Code")
+        assertOutput("55")
+        snap("ios-project-single-thread-usage")
+        tap("clutch-project-usage-thread")
+        tap("All Threads")
+        assertOutput("175")
         tap("clutch-project-usage-activity")
         tap("Last 7 Days")
         assertOutput("120")
@@ -277,6 +284,7 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
             XCTAssertTrue(app.buttons["clutch-project-member-\(engine)-same"].firstMatch.waitForExistence(timeout: 20))
         }
         recordTurn(engine: "mcode")
+        recordTurn(engine: "mcode")
         recordTurn(engine: "muse")
         tap("clutch-project-usage")
         XCTAssertTrue(app.navigationBars["Project Usage"].waitForExistence(timeout: 20))
@@ -296,6 +304,11 @@ final class ClutchThreadSurfaceUITests: XCTestCase {
             XCTAssertTrue(announced.contains(rate), announced)
             XCTAssertTrue(announced.contains("Average Turn Duration"), announced)
             XCTAssertTrue(announced.contains("2.7 s"), announced)
+            if provider == "fixture-mcode" {
+                XCTAssertTrue(announced.contains("Median Time To First Text"), announced)
+                XCTAssertTrue(announced.contains("300 ms"), announced)
+                XCTAssertFalse(announced.contains("P95"), announced)
+            }
         }
         expectModel(provider: "fixture-mcode", rate: "40 tok/s")
         expectModel(provider: "fixture-muse", rate: "25 tok/s")

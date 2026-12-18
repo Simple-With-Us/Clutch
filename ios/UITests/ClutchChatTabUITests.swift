@@ -153,16 +153,24 @@ final class ClutchChatTabUITests: XCTestCase {
         let settingsTitle = app.navigationBars["Hosts and Settings"]
         XCTAssertTrue(settingsTitle.waitForExistence(timeout: 15))
 
-        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "clutch-host-settings-")).firstMatch
+        // The switcher behind the sheet also contains the host name.
+        // Use the selected host's settings button for both captures.
+        let row = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+            "clutch-host-settings-", "FixtureHost"
+        )).firstMatch
         let showsOnlineHost = NSPredicate(format: "exists == true AND value == %@", "Online")
         let online = XCTNSPredicateExpectation(predicate: showsOnlineHost, object: row)
         XCTAssertEqual(XCTWaiter.wait(for: [online], timeout: 15), .completed)
         XCTAssertTrue(row.label.contains("http://127.0.0.1:\(stub.port)"))
+        XCTAssertTrue(row.isHittable)
+        let settingsRowID = row.identifier
+        XCTAssertTrue(settingsRowID.hasPrefix("clutch-host-settings-"))
         snap("ios-native-host-online-without-web")
         assertSnapshot(
             "ios-native-host-online-without-web",
             of: app.windows.firstMatch,
-            expects: ["FixtureHost", "Online"]
+            expects: ["Add Host", settingsRowID]
         )
 
         stub.stop()
@@ -181,5 +189,6 @@ final class ClutchChatTabUITests: XCTestCase {
         let result = XCTWaiter.wait(for: [offline], timeout: 15)
         snap("ios-offline-host-confirmation")
         XCTAssertEqual(result, .completed)
+        XCTAssertEqual(row.identifier, settingsRowID)
     }
 }
