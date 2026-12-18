@@ -175,6 +175,21 @@ final class EmptyStateTests: XCTestCase {
         }
     }
 
+    func testTheRailGroupHeaderIsTheSharedOne() throws {
+        let text = try source(of: "App/Views/ThreadSidebar.swift")
+        XCTAssertTrue(text.contains("ClutchSectionHeader(group.title.uppercased())"))
+    }
+
+    func testEmptyListsReuseNewThreadActionsAndClearOnlyTheirOwnFilter() throws {
+        let home = try source(of: "App/Views/SessionsView.swift")
+        let sidebar = try source(of: "App/Views/ThreadSidebar.swift")
+        XCTAssertTrue(home.contains(#"Button(action: startNewThread)"#))
+        XCTAssertTrue(home.contains(#"Button("Start First Thread", action: startNewThread)"#))
+        XCTAssertTrue(home.contains(#"Button("Clear Search") { searchText = "" }"#))
+        XCTAssertTrue(sidebar.contains(#"Button("Start First Thread", action: onNew)"#))
+        XCTAssertTrue(sidebar.contains(#"Button("Clear Filter") { query = "" }"#))
+    }
+
     // MARK: - The copy that must not drift
 
     func testEveryEmptyStateKeepsTheWordsItShowedBefore() throws {
@@ -208,7 +223,9 @@ final class EmptyStateTests: XCTestCase {
         "App/Views/ApprovalsView.swift",
         "App/Views/CronsView.swift",
         "App/Views/FilesView.swift",
+        "App/Views/SessionsView.swift",
         "App/Views/ThreadProjectsView.swift",
+        "App/Views/ThreadSidebar.swift",
         "Mac/MacThreadWindow.swift",
     ]
 
@@ -223,12 +240,18 @@ final class EmptyStateTests: XCTestCase {
         "App/Views/ApprovalsView.swift": ["Nothing Waiting"],
         "App/Views/CronsView.swift": ["Reminders Unavailable", "No Reminders"],
         "App/Views/FilesView.swift": ["Cannot Read the Folder", "Cannot Read the File"],
+        "App/Views/SessionsView.swift": ["This Thread Is Not Running", "Pick A Thread"],
         "App/Views/ThreadProjectsView.swift": ["No Paired Hosts", "Host Not Paired"],
+        "App/Views/ThreadSidebar.swift": ["No Threads Match", "No Threads Yet"],
         "Mac/MacThreadWindow.swift": ["Host Is Unavailable"],
     ]
 
     /// The one-line empty states each surface shows.
     private static let inlineEmptyStateLines: [String: [String]] = [
+        "App/Views/SessionsView.swift": [
+            "No Threads Yet",
+            "No Matching Threads",
+        ],
         "App/Views/ThreadProjectsView.swift": [
             "Create a project to group threads from different hosts and coding tools.",
             "No threads added yet.",
@@ -293,6 +316,19 @@ final class EmptyStateTests: XCTestCase {
             "Turn History On This Device",
             "Model Comparison",
             "Recorded Session Totals",
+        ],
+        "App/Views/SessionsView.swift": [
+            "No Threads Yet",
+            "No Matching Threads",
+            "Clear Search",
+            "Start First Thread",
+        ],
+        "App/Views/ThreadSidebar.swift": [
+            "No Threads Yet",
+            "Start a conversation on this host.",
+            "Start First Thread",
+            "No Threads Match",
+            "Clear Filter",
         ],
         "Mac/MacThreadWindow.swift": [
             "Host Is Unavailable",
