@@ -312,6 +312,7 @@ private struct ProjectUsageView: View {
     @State private var isReadingOlderUsage = false
     @State private var selectedEngine: String?
     @State private var selectedHost: UUID?
+    @State private var selectedThread: ProjectThreadID?
     @State private var range: ProjectUsageReport.ActivityRange = .all
     @State private var refreshID = UUID()
     @AppStorage(TurnUsageLedger.storageKey) private var ledgerJSON = ""
@@ -354,11 +355,25 @@ private struct ProjectUsageView: View {
         }
     }
 
+    private var threadChoices: [ProjectThread] {
+        threads.filter {
+            (selectedHost == nil || selectedHost == $0.id.hostID) &&
+            (selectedEngine == nil || selectedEngine == $0.id.engineID)
+        }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    private var scopedThreads: [ProjectThread] {
+        threadChoices.filter { selectedThread == nil || selectedThread == $0.id }
+    }
+
+    private func threadLabel(_ thread: ProjectThread) -> String {
+        let host = thread.pairedHost(in: hosts)?.name ?? thread.hostName
+        return "\(thread.title) · \(host) · \(EngineLabels.label(for: thread.id.engineID))"
+    }
+
     private var turnHistory: TurnUsageReport {
-        let routes = Set(threads.compactMap { thread -> TurnUsageRecord.Route? in
+        let routes = Set(scopedThreads.map { thread -> TurnUsageRecord.Route in
             let id = thread.id
-            guard selectedHost == nil || selectedHost == id.hostID,
-                  selectedEngine == nil || selectedEngine == id.engineID else { return nil }
             return .init(hostKey: id.hostID.uuidString, engine: id.engineID, sessionId: id.sessionID)
         })
         let now = Date.now
@@ -394,7 +409,7 @@ private struct ProjectUsageView: View {
             filters
             if let snapshots {
                 let report = ProjectUsageReport(
-                    threads: threads, snapshots: snapshots, engine: selectedEngine, hostID: selectedHost, range: range
+                    threads: scopedThreads, snapshots: snapshots, range: range
                 )
                 if !report.entries.isEmpty {
                     tokenSummary(report)
@@ -446,6 +461,9 @@ private struct ProjectUsageView: View {
         .task(id: LoadKey(threads: threads, pairings: hosts.map(\.pairingKey), names: hosts.map(\.name), refresh: refreshID)) {
             await load()
         }
+        .onChange(of: threadChoices.map(\.id)) { _, ids in
+            if let selectedThread, !ids.contains(selectedThread) { self.selectedThread = nil }
+        }
         .onChange(of: threads) { _, _ in
             if let selectedEngine, !engines.contains(selectedEngine) { self.selectedEngine = nil }
             if let selectedHost, !hostChoices.contains(where: { $0.id == selectedHost }) { self.selectedHost = nil }
@@ -473,6 +491,16 @@ private struct ProjectUsageView: View {
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("clutch-project-usage-host")
+            }
+            if threadChoices.count > 1 || selectedThread != nil {
+                Picker("Thread", selection: $selectedThread) {
+                    Text("All Threads").tag(ProjectThreadID?.none)
+                    ForEach(threadChoices) { thread in
+                        Text(threadLabel(thread)).tag(Optional(thread.id))
+                    }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("clutch-project-usage-thread")
             }
             Picker("Last Thread Activity", selection: $range) {
                 Text("All Dates").tag(ProjectUsageReport.ActivityRange.all)
@@ -545,7 +573,7 @@ private struct ProjectUsageView: View {
         } header: {
             ClutchSectionHeader("Model Comparison", accessibilityIdentifier: "clutch-project-model-comparison")
         } footer: {
-            Text("Uses the model and provider reported on each measured turn.\u{00A0} Rate uses turns with both an output count and generation timing.")
+            Text("Measured on this device using the reported model and provider.\u{00A0} Rate uses turns with both output and generation timing.\u{00A0} The median shows a typical wait.\u{00A0} P95 shows the time within which 95% of measurements finish and appears after 20 samples.")
         }
     }
 
@@ -574,12 +602,12 @@ private struct ProjectUsageView: View {
         }
         if let firstText = metrics.meanFirstVisibleTextMs {
             historyMetric(
-                "Time To First Text",
+                "Average Time To First Text",
                 value: "\((Double(firstText) / 1000).formatted(.number.precision(.fractionLength(1)))) s",
                 measured: metrics.firstVisibleTextMeasuredTurns, turns: metrics.turns
             )
         } else if showUnavailable {
-            LabeledContent("Time To First Text", value: "Unreported")
+            LabeledContent("Average Time To First Text", value: "Unreported")
         }
         if let elapsed = metrics.meanElapsedMs {
             historyMetric(
@@ -590,6 +618,27 @@ private struct ProjectUsageView: View {
         } else if showUnavailable {
             LabeledContent("Average Turn Duration", value: "Unreported")
         }
+        if showUnavailable {
+            latencyMetrics(metrics.firstTextLatency, label: "Time To First Text",
+                           measured: metrics.firstVisibleTextMeasuredTurns, turns: metrics.turns)
+            latencyMetrics(metrics.turnLatency, label: "Turn Duration",
+                           measured: metrics.elapsedMeasuredTurns, turns: metrics.turns)
+        }
+    }
+
+    @ViewBuilder
+    private func latencyMetrics(_ latency: TurnLatency, label: String, measured: Int, turns: Int) -> some View {
+        if measured > 1, let median = latency.medianMs {
+            historyMetric("Median \(label)", value: durationLabel(median), measured: measured, turns: turns)
+        }
+        if let p95 = latency.p95Ms {
+            historyMetric("P95 \(label)", value: durationLabel(p95), measured: measured, turns: turns)
+        }
+    }
+
+    private func durationLabel(_ milliseconds: Int) -> String {
+        if milliseconds < 1000 { return "\(milliseconds.formatted()) ms" }
+        return "\((Double(milliseconds) / 1000).formatted(.number.precision(.fractionLength(1...2)))) s"
     }
 
     private func historyMetric(_ label: String, value: String, measured: Int, turns: Int) -> some View {
@@ -695,11 +744,10 @@ private struct ProjectUsageView: View {
 
     @ViewBuilder
     private func hostIssues(_ snapshots: [ProjectUsageReport.HostSnapshot]) -> some View {
-        let unavailable = snapshots.filter {
-            $0.availability != .loaded
-                && (selectedHost == nil || selectedHost == $0.route.hostID)
-                && (selectedEngine == nil || selectedEngine == $0.route.engine)
-        }
+        let sources = Set(scopedThreads.map {
+            ProjectUsageReport.Route(hostID: $0.id.hostID, engine: $0.id.engineID)
+        })
+        let unavailable = snapshots.filter { $0.availability != .loaded && sources.contains($0.route) }
         if !unavailable.isEmpty {
             Section {
                 ForEach(unavailable, id: \.route) { snapshot in
