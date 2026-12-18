@@ -597,14 +597,7 @@ public struct SessionsView: View {
                 .accessibilityLabel("Files")
             }
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    newThreadFolder = ""
-                    selection = .none
-                    // The model is the surface's, so the turn it starts
-                    // outlives the sheet it was started in.
-                    startingModel = NewThreadModel(host: host, engine: engine)
-                    isStartingThread = true
-                } label: {
+                Button(action: startNewThread) {
                     Image(systemName: "square.and.pencil")
                 }
                 .clutchTapTarget()
@@ -689,6 +682,14 @@ public struct SessionsView: View {
                     Text(model.actionError ?? "")
                 }
         )
+    }
+
+    private func startNewThread() {
+        newThreadFolder = ""
+        selection = .none
+        // Keep the model alive after its sheet closes.
+        startingModel = NewThreadModel(host: host, engine: engine)
+        isStartingThread = true
     }
 
     /// The home list: what needs the owner first, then the folders their
@@ -819,13 +820,13 @@ public struct SessionsView: View {
 
             if model.sessions.isEmpty && !hasActivity && failureText == nil {
                 Section {
-                    Label("No Threads Yet", systemImage: "text.bubble")
-                        .foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "No Threads Yet"))
+                    Button("Start First Thread", action: startNewThread)
                 }
             } else if visibleSessions.isEmpty && !searchText.isEmpty {
                 Section {
-                    Label("No Matching Threads", systemImage: "magnifyingglass")
-                        .foregroundStyle(.secondary)
+                    ClutchEmptyState(.inline(text: "No Matching Threads"))
+                    Button("Clear Search") { searchText = "" }
                 }
             }
 
@@ -1396,11 +1397,8 @@ public struct SessionsView: View {
             } else {
                 // The turn is over and the thread has moved on, so the
                 // scene still names a chat that is not running any more.
-                ContentUnavailableView(
-                    "This Thread Is Not Running",
-                    systemImage: "text.bubble",
-                    description: Text("Pick a thread from the list, or start one.")
-                )
+                ClutchEmptyState(.surface(title: "This Thread Is Not Running", systemImage: "text.bubble",
+                                          description: "Pick a thread from the list, or start one."))
             }
         case .thread(let id, let selectionEngine):
             // Each thread gets its own view, so switching threads starts the
@@ -1447,11 +1445,8 @@ public struct SessionsView: View {
             CronsView(host: host)
                 .id(WorkspaceHostIdentity(host))
         case .none:
-            ContentUnavailableView(
-                "Pick A Thread",
-                systemImage: "text.bubble",
-                description: Text("Pick a thread from the list, or start one.")
-            )
+            ClutchEmptyState(.surface(title: "Pick A Thread", systemImage: "text.bubble",
+                                      description: "Pick a thread from the list, or start one."))
         }
     }
 

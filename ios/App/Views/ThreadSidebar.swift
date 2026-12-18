@@ -190,28 +190,18 @@ struct ThreadSidebar: View {
                 } else if sessions.isEmpty {
                     emptyState
                 } else if visibleGroups.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(ClutchFont.title)
-                            .foregroundStyle(.tertiary)
-                        Text("No Threads Match")
-                            .font(ClutchFont.captionStrong)
-                        Text("Nothing here matches \u{201C}\(query)\u{201D}.")
-                            .font(ClutchFont.micro)
-                            .foregroundStyle(.secondary)
+                    ClutchEmptyState(
+                        .surface(title: "No Threads Match", systemImage: "magnifyingglass",
+                                 description: "Nothing here matches \u{201C}\(query)\u{201D}.")
+                    ) {
                         Button("Clear Filter") { query = "" }
-                            .font(ClutchFont.microStrong)
                     }
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(visibleGroups) { group in
-                                Text(group.title.uppercased())
-                                    .font(ClutchFont.sectionLabel)
-                                    .foregroundStyle(.tertiary)
+                                ClutchSectionHeader(group.title.uppercased())
                                     .padding(.horizontal, 8)
                                     .padding(.top, 10)
                                     .padding(.bottom, 2)
@@ -433,18 +423,12 @@ struct ThreadSidebar: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "text.bubble")
-                .font(ClutchFont.title)
-                .foregroundStyle(.tertiary)
-            Text("No Threads Yet")
-                .font(ClutchFont.captionStrong)
-            Text("Start one with the button above.")
-                .font(ClutchFont.micro)
-                .foregroundStyle(.secondary)
+        ClutchEmptyState(
+            .surface(title: "No Threads Yet", systemImage: "text.bubble",
+                     description: "Start a conversation on this host.")
+        ) {
+            Button("Start First Thread", action: onNew)
         }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
