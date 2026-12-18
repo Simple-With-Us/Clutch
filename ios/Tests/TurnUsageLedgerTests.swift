@@ -115,21 +115,21 @@ final class TurnUsageLedgerTests: XCTestCase {
         let date = day(2026, 12, 1)
         var rows = try (1...20).map { index -> TurnUsageRecord in
             var row = record(prompt: String(index), date: date,
-                             metrics: try metrics(firstText: index == 20 ? nil : index * 10))
+                             metrics: try self.metrics(firstText: index == 20 ? nil : index * 10))
             row.elapsedMs = index * 100
             return row
         }
         rows.append(rows[0])
-        rows.append(record(host: "elsewhere", prompt: "1", date: date, metrics: try metrics(firstText: 5000)))
+        rows.append(record(host: "elsewhere", prompt: "1", date: date, metrics: try self.metrics(firstText: 5000)))
         let report = TurnUsageLedger.report(records: rows, routes: [rows[0].route], calendar: utc)
-        let metrics = try XCTUnwrap(report.models.first?.metrics)
-        XCTAssertEqual(report.days.first?.metrics, metrics)
-        XCTAssertEqual(metrics.turns, 20)
-        XCTAssertEqual(metrics.firstVisibleTextMeasuredTurns, 19)
-        XCTAssertEqual(metrics.firstTextLatency.medianMs, 100)
-        XCTAssertNil(metrics.firstTextLatency.p95Ms)
-        XCTAssertEqual(metrics.turnLatency.medianMs, 1050)
-        XCTAssertEqual(metrics.turnLatency.p95Ms, 1900)
+        let modelMetrics = try XCTUnwrap(report.models.first?.metrics)
+        XCTAssertEqual(report.days.first?.metrics, modelMetrics)
+        XCTAssertEqual(modelMetrics.turns, 20)
+        XCTAssertEqual(modelMetrics.firstVisibleTextMeasuredTurns, 19)
+        XCTAssertEqual(modelMetrics.firstTextLatency.medianMs, 100)
+        XCTAssertNil(modelMetrics.firstTextLatency.p95Ms)
+        XCTAssertEqual(modelMetrics.turnLatency.medianMs, 1050)
+        XCTAssertEqual(modelMetrics.turnLatency.p95Ms, 1900)
     }
 
     func testSummariesFilterByExactRouteAndRange() throws {
