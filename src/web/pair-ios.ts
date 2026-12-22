@@ -39,7 +39,7 @@ import { fileURLToPath } from "node:url";
 
 import { clutchChatPort, clutchWebPort } from "../shared/ports.ts";
 import { initClutchSettings } from "../shared/clutchSettings.ts";
-import { LEGACY_TAILNET_HOST, minimaxShellUrl, pairingLink, serverPairingLink, tailnetDnsName } from "./pair-link.ts";
+import { minimaxShellUrl, pairingLink, serverPairingLink, tailnetDnsName } from "./pair-link.ts";
 
 // Infisical is the sole source of truth for app settings (see INFISICAL.md).
 await initClutchSettings();
@@ -64,8 +64,9 @@ function detectTailnetHost(): string {
       /* fall through */
     }
   }
-  log(`could not read this Mac's Tailscale name; falling back to ${LEGACY_TAILNET_HOST}`);
-  return LEGACY_TAILNET_HOST;
+  // No name is baked in: a stale literal would pair the phone with a host that no longer answers.
+  log("could not read this Mac's Tailscale name; set CLUTCH_TAILNET_HOST or start Tailscale, then run this again.");
+  process.exit(2);
 }
 
 function readLaunchUrl(): string {
