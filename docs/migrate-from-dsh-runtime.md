@@ -25,7 +25,7 @@ record.
 
 ## What broke (and how it was fixed)
 
-The live web UI at `https://macbook.boa-roygbiv.ts.net:3080` was failing
+The live web UI, served on the Mac's tailnet name at port 3080, was failing
 to boot with the message:
 
 ```
