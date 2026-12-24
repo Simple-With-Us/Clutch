@@ -110,8 +110,9 @@ class InfisicalTransportTests(unittest.TestCase):
         ceiling = backfill._TRANSPORT_CEILING
         backfill._TRANSPORT_CEILING = 64
         self.addCleanup(setattr, backfill, "_TRANSPORT_CEILING", ceiling)
-        with self.assertRaises(urllib.error.URLError):
+        with self.assertRaisesRegex(urllib.error.URLError, "size limit") as caught:
             backfill._infisical_get(base + "/big", "st.test-token")
+        self.assertNotIsInstance(caught.exception, urllib.error.HTTPError)
 
 
 if __name__ == "__main__":
