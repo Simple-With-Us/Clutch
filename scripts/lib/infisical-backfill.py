@@ -1,21 +1,112 @@
 #!/usr/bin/env python3
 """Fetch allowlisted Clutch settings with a scoped service token into a private env file."""
 
+import io
 import json
 import ipaddress
 import os
 import shlex
 import stat
+import subprocess
 import sys
 from datetime import datetime, timezone
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
-class NoRedirectHandler(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise HTTPError(req.full_url, code, "redirects are disabled for Infisical", headers, fp)
+#: Transport ceiling only; callers apply their own parsing on the body.
+_TRANSPORT_CEILING = 64 * 1024 * 1024
+
+
+def _infisical_get(url: str, token: str, timeout: float = 20) -> bytes:
+    """One GET to Infisical through curl, returning the response body.
+
+    Infisical's edge refuses Python-urllib clients (HTTP 403, error code
+    1010, and body reads cut mid-stream), while curl is served, so this
+    script no longer uses urllib for the wire.  The Authorization header
+    travels in a curl config curl reads from a pipe (/dev/fd) — never in
+    argv and never on disk.  Redirects are not followed:  a non-2xx status,
+    a 3xx included, is raised as an HTTPError carrying its code, exactly as
+    the previous no-redirect urllib opener surfaced it.  A response over
+    the transport ceiling is a failure (curl exit 63 becomes a URLError),
+    as is any other curl failure.  Error messages carry only a status or
+    an exit code, never a body or a value.
+    """
+    headers = [
+        ("Authorization", f"Bearer {token}"),
+        ("Accept", "application/json"),
+        ("User-Agent", "Clutch/infisical-backfill/1.0"),
+    ]
+    for _key, value in headers:
+        if any(char in value for char in ('"', "\\", "\n", "\r")):
+            raise URLError("a header value cannot be sent")
+    config = "".join(f'header = "{key}: {value}"\n' for key, value in headers)
+    config_read = None
+    config_write = None
+    try:
+        config_read, config_write = os.pipe()
+        view = memoryview(config.encode("utf-8"))
+        while view:
+            written = os.write(config_write, view)
+            view = view[written:]
+        os.close(config_write)
+        config_write = None
+        argv = [
+            "curl",
+            "-q",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "%g" % timeout,
+            "--max-filesize",
+            "%d" % _TRANSPORT_CEILING,
+            "--request",
+            "GET",
+            "--write-out",
+            "\n__infisical_status__:%{http_code}",
+            "--config",
+            "/dev/fd/%d" % config_read,
+            url,
+        ]
+        try:
+            proc = subprocess.run(
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout + 5,
+                pass_fds=(config_read,),
+            )
+        except subprocess.TimeoutExpired:
+            raise URLError("the curl transport timed out") from None
+        except (FileNotFoundError, PermissionError):
+            raise URLError("curl is not available") from None
+        except OSError:
+            raise URLError("the curl transport failed") from None
+    finally:
+        for fd in (config_write, config_read):
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    if proc.returncode == 63:
+        raise URLError("the response exceeds the size limit")
+    if proc.returncode != 0:
+        raise URLError("curl exited %d" % proc.returncode)
+    marker = b"\n__infisical_status__:"
+    split = proc.stdout.rfind(marker)
+    if split < 0:
+        raise URLError("the curl transport returned no status")
+    try:
+        status = int(proc.stdout[split + len(marker):].decode("ascii").strip())
+    except ValueError:
+        raise URLError("the curl transport returned no status") from None
+    if not 200 <= status < 300:
+        raise HTTPError(url, status, "HTTP %d" % status, {}, io.BytesIO(b""))
+    body = proc.stdout[:split]
+    if len(body) > _TRANSPORT_CEILING:
+        raise URLError("the response exceeds the size limit")
+    return body
 
 
 def validated_site(site: str) -> str:
@@ -78,13 +169,8 @@ def service_token_matches(data: object, project: str, environment: str, secret_p
 
 
 def verify_service_token(site: str, token: str, project: str, environment: str, secret_path: str, permission: str) -> bool:
-    request = Request(
-        f"{site}/api/v2/service-token",
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-    )
     try:
-        with build_opener(NoRedirectHandler).open(request, timeout=20) as response:
-            metadata = json.load(response)
+        metadata = json.loads(_infisical_get(f"{site}/api/v2/service-token", token, timeout=20))
     except Exception:
         return False
     return service_token_matches(metadata, project, environment, secret_path, permission)
@@ -130,13 +216,8 @@ def main() -> int:
         "include_imports": "false",
         "expandSecretReferences": "false",
     })
-    request = Request(
-        f"{site}/api/v3/secrets/raw?{query}",
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-    )
     try:
-        with build_opener(NoRedirectHandler).open(request, timeout=20) as response:
-            data = json.load(response)
+        data = json.loads(_infisical_get(f"{site}/api/v3/secrets/raw?{query}", token, timeout=20))
     except HTTPError as error:
         print(f"clutch-infisical-env: secrets fetch failed (HTTP {error.code}) — keeping process environment", file=sys.stderr)
         return 0
