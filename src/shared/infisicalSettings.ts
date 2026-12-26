@@ -95,7 +95,7 @@ const LOG_PREFIX = "[infisical-settings]";
 const RawSecretsResponseSchema = z.object({
   secrets: z.array(z.object({
     secretKey: z.string().min(1),
-    secretValue: z.string().optional(),
+    secretValue: z.string().refine((value) => !value.includes("\0")),
   }).passthrough()),
 }).passthrough();
 
@@ -417,9 +417,10 @@ class InfisicalSettingsClient implements InfisicalSettings {
     }
     const next = new Map<string, string>();
     for (const secret of data.secrets ?? []) {
-      if (secret.secretKey !== undefined) {
-        next.set(secret.secretKey, secret.secretValue ?? "");
+      if (next.has(secret.secretKey)) {
+        throw new InfisicalLoadError("Infisical secrets response contains duplicate keys");
       }
+      next.set(secret.secretKey, secret.secretValue);
     }
     this.cache = next;
   }

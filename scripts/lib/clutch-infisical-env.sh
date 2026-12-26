@@ -5,8 +5,8 @@
 # Sourced by scripts/lib/clutch-env.sh (which every Clutch launcher sources).
 # When INFISICAL_TOKEN is present, this pulls the Clutch project's settings
 # with the scoped read token (sole source of truth — see
-# INFISICAL.md) and exports each managed key that is NOT already set.
-# Explicitly-set env vars always win (local override).
+# INFISICAL.md) and applies a complete, valid snapshot to the managed keys.
+# A present blank stays blank; an absent managed key unsets an inherited value.
 #
 # Managed keys — keep in sync with src/shared/clutchSettings.ts
 # CLUTCH_SETTINGS_SCHEMA and INFISICAL.md "Key inventory".
