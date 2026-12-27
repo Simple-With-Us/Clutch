@@ -478,3 +478,67 @@ public enum EngineChoicePreferences {
         return try? JSONDecoder().decode(Store.self, from: data)
     }
 }
+
+/// Quick Chat's next-turn model and effort, remembered per host and engine.
+/// The engine-only `EngineChoicePreferences` store remains independently
+/// decodable for installations that predate model and effort memory.
+public enum ChatModelChoicePreferences {
+    public static let storageKey = "chatModelChoicePreferences"
+
+    public struct Choice: Codable, Equatable, Sendable {
+        public var modelID: String?
+        public var effort: String?
+
+        public init(modelID: String?, effort: String?) {
+            self.modelID = modelID
+            self.effort = effort
+        }
+    }
+
+    private struct Store: Codable {
+        var hosts: [String: [String: [String: Choice]]] = [:]
+    }
+
+    public static func choice(
+        engineID: String,
+        hostKey: String,
+        scope: String = EngineChoicePreferences.agentScope,
+        preferencesJSON: String?
+    ) -> Choice? {
+        decode(preferencesJSON)?.hosts[hostKey]?[scope]?[engineID]
+    }
+
+    public static func validated(
+        _ choice: Choice?,
+        models: [EngineModel],
+        efforts: [String]
+    ) -> Choice? {
+        guard let choice else { return nil }
+        return Choice(
+            modelID: choice.modelID.flatMap { id in models.contains { $0.id == id } ? id : nil },
+            effort: choice.effort.flatMap { efforts.contains($0) ? $0 : nil }
+        )
+    }
+
+    public static func setting(
+        _ choice: Choice,
+        engineID: String,
+        hostKey: String,
+        scope: String = EngineChoicePreferences.agentScope,
+        preferencesJSON: String?
+    ) -> String {
+        var store = decode(preferencesJSON) ?? Store()
+        store.hosts[hostKey, default: [:]][scope, default: [:]][engineID] = choice
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(store), let json = String(data: data, encoding: .utf8) else {
+            return preferencesJSON ?? "{}"
+        }
+        return json
+    }
+
+    private static func decode(_ json: String?) -> Store? {
+        guard let json, let data = json.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(Store.self, from: data)
+    }
+}

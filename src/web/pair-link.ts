@@ -10,10 +10,6 @@
  * so the Tailscale name the phone uses has to be in `--trusted-host`.
  */
 
-/** Legacy tailnet name baked into the live install before auto-detection. */
-export const LEGACY_TAILNET_HOST = "macbook.boa-roygbiv.ts.net";
-export const LEGACY_TAILNET_IPV4 = "100.113.106.39";
-
 /**
  * This machine's MagicDNS name from `tailscale status --self --json`
  * (`Self.DNSName`, trailing dot removed, lowercased), or null.

@@ -92,8 +92,10 @@ import { createTurnDiagnostics, type TurnDiagnosticHandle, type TurnOutcome } fr
 import { attachMuseAuthFailure, isMuseAuthAttemptId, MuseAuthController, type MuseAuthBridge, type MuseUrlElicitation } from "./muse-auth.ts";
 import {
   loadSessionMeta,
+  lookupSessionMeta,
   newProjectId,
   normalizeProjectName,
+  projectMembers,
   removeProject,
   saveSessionMeta,
   sessionMetaPath,
@@ -1141,10 +1143,13 @@ export function applySessionMeta(
   meta: SessionMetaFile,
   includeArchived: boolean,
   includeTitleOverrides = true,
+  engine?: string,
 ): AcpSessionInfo[] {
   const out: AcpSessionInfo[] = [];
   for (const session of sessions) {
-    const entry = meta.sessions[session.sessionId];
+    const entry = engine
+      ? lookupSessionMeta(meta, session.sessionId, engine)
+      : meta.sessions[session.sessionId];
     if (entry?.archived && !includeArchived) continue;
     out.push({
       ...session,
@@ -1223,19 +1228,23 @@ export function buildActivityWorkSnapshot(
   for (const [threadId, engines] of enginesByRawId) {
     if (engines.size > 1) ambiguous.add(threadId);
   }
-  const storedTitleFor = (threadId: string): string | undefined =>
-    ambiguous.has(threadId) ? undefined : sources.metaTitles.get(threadId);
+  const storedTitleFor = (engine: Engine, threadId: string): string | undefined => {
+    const scoped = sources.metaTitles.get(`${engine}\u0000${threadId}`);
+    if (scoped) return scoped;
+    return ambiguous.has(threadId) ? undefined : sources.metaTitles.get(threadId);
+  };
   const titleFor = (engine: Engine, threadId: string): string => {
     if (engine === "muse") return sources.museTitles.get(threadId) ?? sources.fallbackTitle;
     // Clutch's stored name is primary when it cannot be another engine's —
     // the thread list shows it, so the island does too — and the engine's
-    // filtered host listing is next.
+    // filtered host listing is next.  A name stored for this tool wins over
+    // a legacy name that two tools might share.
     if (isDshHostedEngine(engine)) {
-      return storedTitleFor(threadId)
+      return storedTitleFor(engine, threadId)
         ?? sources.hostTitles.get(`${engine}\u0000${threadId}`)
         ?? sources.fallbackTitle;
     }
-    return storedTitleFor(threadId) ?? sources.fallbackTitle;
+    return storedTitleFor(engine, threadId) ?? sources.fallbackTitle;
   };
   const approvals: ActivityThreadApproval[] = [];
   const runs: ActivityThreadRun[] = [];
@@ -1257,30 +1266,22 @@ export function buildActivityWorkSnapshot(
 }
 
 /**
- * Muse's names for the activity snapshot:  the session list's names, plus
- * the native log name for a thread the listing has not answered yet.
- *
- * A cold sidecar has not listed Muse, and the listed-name cache resets
- * across restarts, so a named thread resumed before any listing would
- * otherwise show the fallback.  The log read is the snapshot's own lookup —
- * it adds nothing the thread list would not show — and a thread with no
- * name anywhere is left out, for the builder's fallback to carry.
+ * Resolve active Muse titles in the same order as Sessions and Preview:
+ * the saved native name first, then the catalog as a fallback. A cached
+ * catalog title may predate a rename.
  */
 export async function museTitlesForActivity(
   threadIds: readonly string[],
   listed: ReadonlyMap<string, string>,
   readName: (threadId: string) => Promise<string | undefined>,
 ): Promise<Map<string, string>> {
+  const rows = await mapWithConcurrency([...new Set(threadIds)], 4, async (threadId) => {
+    const name = await readName(threadId).catch(() => undefined);
+    return [threadId, museDisplayTitle(name, listed.get(threadId))] as const;
+  });
   const titles = new Map<string, string>();
-  const missing: string[] = [];
-  for (const threadId of threadIds) {
-    const title = listed.get(threadId);
-    if (title) titles.set(threadId, title);
-    else missing.push(threadId);
-  }
-  for (const threadId of missing) {
-    const name = museDisplayTitle(undefined, await readName(threadId));
-    if (name) titles.set(threadId, name);
+  for (const [id, title] of rows) {
+    if (title) titles.set(id, title);
   }
   return titles;
 }
@@ -2537,6 +2538,9 @@ const SessionMetaPatchSchema = z
       .optional(),
     archived: z.boolean({ error: "archived must be a boolean" }).optional(),
     title: z.string().max(512).nullable().optional(),
+    engine: z.enum(ENGINE_ORDER as unknown as [Engine, ...Engine[]], {
+      error: `engine must be one of ${ENGINE_ORDER.join(", ")}`,
+    }).optional(),
   })
   .strict()
   .refine((v) => v.projectId !== undefined || v.archived !== undefined || v.title !== undefined, { message: "nothing to update" });
@@ -3001,11 +3005,14 @@ async function main(): Promise<void> {
         pendingRequestIds: [...session.pendingPermissions.keys()],
       });
     }
-    const museIds = threads.filter((thread) => thread.engine === "muse").map((thread) => thread.threadId);
-    const museTitles = await museTitlesForActivity(museIds, museListedTitles, readMuseSessionName);
-    for (const [id, title] of museTitles) {
-      if (!museListedTitles.has(id)) museListedTitles.set(id, title.slice(0, 512));
-    }
+    // Only visible work rows need titles. The bounded summary reader caches
+    // by journal metadata and also supplies names to the Sessions list.
+    const museIds = threads
+      .filter((thread) => thread.engine === "muse" && (thread.busy || thread.pendingRequestIds.length > 0))
+      .map((thread) => thread.threadId);
+    const museTitles = await museTitlesForActivity(
+      museIds, museListedTitles, async (threadId) => (await readMuseSessionSummary(threadId))?.name,
+    );
     const hostTitles = await dshHostTitles(DSH_HOSTED_ENGINES);
     const metaRaw = loadSessionMeta(SESSION_META_FILE).sessions;
     const metaTitles = new Map<string, string>();
@@ -3696,7 +3703,7 @@ async function main(): Promise<void> {
         const listed = await listSessionsFor(listEngine, folderScope === "tree" ? undefined : requestedCwd, fetchLimit);
         const scoped = requestedCwd ? listed.filter((row) => sessionIsInFolder(row.cwd, requestedCwd, folderScope === "tree")) : listed;
         const sessionMeta = loadSessionMeta(SESSION_META_FILE);
-        const visible = applySessionMeta(scoped, sessionMeta, includeArchived, listEngine !== "muse");
+        const visible = applySessionMeta(scoped, sessionMeta, includeArchived, listEngine !== "muse", listEngine);
         const page = visible.slice(0, limit);
         if (listEngine === "muse") rememberMuseListedTitles(page);
         // Bound list I/O; details for an individual Muse row are read on demand.
@@ -3795,7 +3802,7 @@ async function main(): Promise<void> {
           const metadata = attachSessionModelMetadata([{ sessionId: id }], DSH_HOME)[0];
           res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
             readOnly: true, remoteSessionId: id, cwd: url.searchParams.get("cwd") ?? undefined,
-            title: loadSessionMeta(SESSION_META_FILE).sessions[id]?.title,
+            title: lookupSessionMeta(loadSessionMeta(SESSION_META_FILE), id, engine)?.title,
             model: metadata?.model, provider: metadata?.provider,
             history: sliceThreadHistory(compactToolHistory(history), limit),
             usage: readSessionUsage(DSH_HOME, id) ?? undefined, running, truncated: false,
@@ -4066,7 +4073,7 @@ async function main(): Promise<void> {
         return;
       }
       const meta = loadSessionMeta(SESSION_META_FILE);
-      const patch: { projectId?: string | null; archived?: boolean; title?: string | null } = {};
+      const patch: { projectId?: string | null; archived?: boolean; title?: string | null; engine?: string } = {};
       if (parsed.data.title !== undefined) patch.title = parsed.data.title;
       if (parsed.data.projectId !== undefined) {
         if (parsed.data.projectId === null || parsed.data.projectId === "") {
@@ -4084,6 +4091,7 @@ async function main(): Promise<void> {
       if (parsed.data.archived !== undefined) {
         patch.archived = parsed.data.archived;
       }
+      if (parsed.data.engine !== undefined) patch.engine = parsed.data.engine;
       const entry = upsertSession(meta, parsed.data.sessionId, patch);
       try {
         saveSessionMeta(SESSION_META_FILE, meta);
@@ -4091,7 +4099,16 @@ async function main(): Promise<void> {
         res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ error: (err as Error).message.slice(0, 200) }));
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entry, projects: meta.projects, sessions: meta.sessions }));
+      // A tool-scoped row is stored under the tool, but the client that just
+      // wrote it still looks the thread up by the session id it sent.  The
+      // alias is only in this answer.  The file keeps the scoped key.
+      const sessions = { ...meta.sessions };
+      if (parsed.data.engine) {
+        const stored = lookupSessionMeta(meta, parsed.data.sessionId, parsed.data.engine);
+        if (stored) sessions[parsed.data.sessionId] = stored;
+        else delete sessions[parsed.data.sessionId];
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ entry, projects: meta.projects, sessions }));
       return;
     }
 
@@ -4128,6 +4145,32 @@ async function main(): Promise<void> {
         return;
       }
       res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ project, created: true }));
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname.startsWith("/clutch/v1/projects/") && url.pathname.endsWith("/members")) {
+      let projectId: string;
+      try {
+        projectId = decodeURIComponent(
+          url.pathname.slice("/clutch/v1/projects/".length, -"/members".length),
+        ).trim();
+      } catch {
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "invalid project id encoding" }));
+        return;
+      }
+      if (!projectId || projectId.includes("/")) {
+        res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "project id is required" }));
+        return;
+      }
+      const meta = loadSessionMeta(SESSION_META_FILE);
+      const project = meta.projects.find((item) => item.id === projectId);
+      if (!project) {
+        res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "unknown project" }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(
+        JSON.stringify({ project, members: projectMembers(meta, projectId) }),
+      );
       return;
     }
 

@@ -96,6 +96,8 @@ struct ThreadSidebar: View {
     /// belongs here, not in `onResize`, so UserDefaults is written once per
     /// drag instead of once per frame.
     var onResizeEnd: ((CGFloat) -> Void)? = nil
+    /// Open the project workspace, where threads from every coding tool are listed.
+    var onOpenHostProject: ((SessionsClient.Project) -> Void)? = nil
     /// Width the current drag started from; translation-based resizing needs
     /// it because the gesture's `location` is in the 5pt handle's own
     /// coordinate space, not the rail's.
@@ -114,7 +116,7 @@ struct ThreadSidebar: View {
     static func promptForProjectName() -> String? {
         let alert = NSAlert()
         alert.messageText = "New Project"
-        alert.informativeText = "Threads you assign to it are grouped together."
+        alert.informativeText = "A project can hold threads from any coding tool."
         alert.addButton(withTitle: "Create")
         alert.addButton(withTitle: "Cancel")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
@@ -190,31 +192,18 @@ struct ThreadSidebar: View {
                 } else if sessions.isEmpty {
                     emptyState
                 } else if visibleGroups.isEmpty {
-                    VStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(ClutchFont.title)
-                            .foregroundStyle(.tertiary)
-                        Text("No Threads Match")
-                            .font(ClutchFont.captionStrong)
-                        Text("Nothing here matches \u{201C}\(query)\u{201D}.")
-                            .font(ClutchFont.micro)
-                            .foregroundStyle(.secondary)
+                    ClutchEmptyState(
+                        .surface(title: "No Threads Match", systemImage: "magnifyingglass",
+                                 description: "Nothing here matches \u{201C}\(query)\u{201D}.")
+                    ) {
                         Button("Clear Filter") { query = "" }
-                            .font(ClutchFont.microStrong)
                     }
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 12)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(visibleGroups) { group in
-                                Text(group.title.uppercased())
-                                    .font(ClutchFont.sectionLabel)
-                                    .foregroundStyle(.tertiary)
-                                    .padding(.horizontal, 8)
-                                    .padding(.top, 10)
-                                    .padding(.bottom, 2)
+                                groupHeader(group)
                                 ForEach(group.sessions) { session in
                                     row(session)
                                 }
@@ -236,6 +225,40 @@ struct ThreadSidebar: View {
                 resizeHandle
             }
             #endif
+        }
+    }
+
+    @ViewBuilder
+    private func groupHeader(_ group: ThreadSidebarGroup) -> some View {
+        let project = group.id.hasPrefix("project:")
+            ? projects.first { group.id == "project:\($0.id)" }
+            : nil
+        if let project, let onOpenHostProject {
+            Button {
+                onOpenHostProject(project)
+            } label: {
+                HStack(spacing: ClutchSpacing.tight) {
+                    Text(group.title.uppercased())
+                        .font(ClutchFont.sectionLabel)
+                        .foregroundStyle(ClutchColor.textTertiary)
+                    Spacer(minLength: ClutchSpacing.tight)
+                    Text("All Tools")
+                        .font(ClutchFont.microStrong)
+                        .foregroundStyle(ClutchColor.accent)
+                }
+                .padding(.horizontal, ClutchSpacing.base)
+                .padding(.top, ClutchSpacing.cozy)
+                .padding(.bottom, ClutchSpacing.hair)
+            }
+            .buttonStyle(.plain)
+            .clutchFocusRing()
+            .accessibilityLabel("\(group.title), all coding tools")
+            .accessibilityIdentifier("clutch-sidebar-project-\(project.id)")
+        } else {
+            ClutchSectionHeader(group.title.uppercased())
+                .padding(.horizontal, 8)
+                .padding(.top, 10)
+                .padding(.bottom, 2)
         }
     }
 
@@ -301,6 +324,20 @@ struct ThreadSidebar: View {
                 .help("New Thread In New Window")
             }
             #endif
+
+            if let onOpenHostProject, !projects.isEmpty {
+                Menu {
+                    ForEach(projects) { project in
+                        Button(project.name) { onOpenHostProject(project) }
+                    }
+                } label: {
+                    Image(systemName: "folder")
+                        .font(ClutchFont.microStrong)
+                }
+                .clutchTapTarget()
+                .accessibilityLabel("Projects")
+                .help("Projects, including threads from other coding tools")
+            }
 
             Text("Threads")
                 .font(ClutchFont.captionStrong)
@@ -433,18 +470,12 @@ struct ThreadSidebar: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "text.bubble")
-                .font(ClutchFont.title)
-                .foregroundStyle(.tertiary)
-            Text("No Threads Yet")
-                .font(ClutchFont.captionStrong)
-            Text("Start one with the button above.")
-                .font(ClutchFont.micro)
-                .foregroundStyle(.secondary)
+        ClutchEmptyState(
+            .surface(title: "No Threads Yet", systemImage: "text.bubble",
+                     description: "Start a conversation on this host.")
+        ) {
+            Button("Start First Thread", action: onNew)
         }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -936,13 +967,11 @@ enum ThreadMetricPresentation {
 
     static func usageStripRateLabel(engineID: String, usage: AcpSessionUsage?) -> String? {
         guard let usage else { return nil }
-        if let rate = usage.responseTokensPerSecond, rate.isFinite, rate >= 0 {
+        if let rate = usage.validResponseTokensPerSecond {
             return String(format: "Response %.1f tok/s", rate)
         }
         guard engineID == "mcode",
-              let rate = usage.outputTokensPerSecond,
-              rate.isFinite,
-              rate >= 0 else { return nil }
+              let rate = usage.validOutputTokensPerSecond else { return nil }
         return String(format: "Interval %.1f tok/s", rate)
     }
 
@@ -953,7 +982,7 @@ enum ThreadMetricPresentation {
     }
 
     static func responseRateLabel(_ usage: AcpSessionUsage) -> String {
-        guard let rate = usage.responseTokensPerSecond, rate.isFinite, rate >= 0 else { return "Not reported" }
+        guard let rate = usage.validResponseTokensPerSecond else { return "Not reported" }
         return String(format: "%.1f tok/s", rate)
     }
 }

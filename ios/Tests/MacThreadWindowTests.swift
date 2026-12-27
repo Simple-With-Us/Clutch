@@ -97,6 +97,7 @@ final class MacRunningSessionRegistryTests: XCTestCase {
 final class MacHostWatchTests: XCTestCase {
     func testProbeAnswersBecomeHealth() {
         XCTAssertEqual(MacHostHealth(probe: .serving), .reachable)
+        XCTAssertEqual(MacHostHealth(probe: .needsPairing), .needsPairing)
         XCTAssertEqual(MacHostHealth(probe: .notServing), .notServing)
         XCTAssertEqual(MacHostHealth(probe: .silent), .unreachable)
         XCTAssertEqual(MacHostHealth(probe: .notAsked), .unknown)
@@ -105,6 +106,7 @@ final class MacHostWatchTests: XCTestCase {
     func testHealthDrawsOnlyTheStatusItHasEarned() {
         XCTAssertEqual(MacHostHealth.unknown.pickerStatus, .unknown)
         XCTAssertEqual(MacHostHealth.reachable.pickerStatus, .online)
+        XCTAssertEqual(MacHostHealth.needsPairing.pickerStatus, .needsPairing)
         XCTAssertEqual(MacHostHealth.notServing.pickerStatus, .notClutch)
         XCTAssertEqual(MacHostHealth.unreachable.pickerStatus, .offline)
     }
@@ -112,6 +114,7 @@ final class MacHostWatchTests: XCTestCase {
     func testAHostThatAnsweredIsProbedSlowlyAndOneThatDidNotIsProbedSoon() {
         XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .reachable).probeInterval, 30)
         XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .unknown).probeInterval, 5)
+        XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .needsPairing).probeInterval, 5)
         XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .notServing).probeInterval, 5)
         XCTAssertEqual(MacHostWatch(hostID: UUID(), health: .unreachable).probeInterval, 5)
     }

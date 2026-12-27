@@ -289,6 +289,7 @@ public struct ChatView: View {
     /// How many answers were dropped because the request they named was no
     /// longer the one on screen.
     @State private var permissionStaleAnswers = 0
+    @State private var approvalActivityThread: TurnThreadKey?
 
     /// The request on screen.
     private var pendingPermission: AcpPermissionRequest? { pendingPermissions.first }
@@ -305,6 +306,10 @@ public struct ChatView: View {
     /// Whether the file browser is open.
     @State private var showingFiles = false
     @State private var showingProjects = false
+    /// The host project open in the cross-tool workspace.
+    @State private var hostProject: SessionsClient.Project?
+    /// Filed onto the next thread this window creates.
+    @State private var pendingHostProjectID: String?
     /// Whether the working-folder picker is open.
     @State private var showingFolderPicker = false
     /// The tree the file browser is rooted at; nil browses the working
@@ -342,6 +347,8 @@ public struct ChatView: View {
     @State private var selectedModel: String?
     /// The reasoning effort the owner picked, if any.
     @State private var selectedEffort: String?
+    @AppStorage(ChatModelChoicePreferences.storageKey)
+    private var chatModelChoicesJSON = ""
     @State private var showingModelVisibility = false
     @State private var selectedPreset: ThreadRolePreset?
     @AppStorage(RolePresetPreferences.storageKey)
@@ -460,13 +467,36 @@ public struct ChatView: View {
             choice.keepSessionModel = model == nil
         }) {
             selectedModel = model
+            rememberAgentModelChoice()
         }
     }
 
     private func setNextEffort(_ effort: String?) {
         if !rememberPresetChange({ $0.effort = effort }) {
             selectedEffort = effort
+            rememberAgentModelChoice()
         }
+    }
+
+    private func rememberAgentModelChoice() {
+        guard !isWorkspace, let host = activeHost else { return }
+        chatModelChoicesJSON = ChatModelChoicePreferences.setting(
+            .init(modelID: selectedModel, effort: selectedEffort),
+            engineID: engine.sidecarId,
+            hostKey: host.id.uuidString,
+            preferencesJSON: chatModelChoicesJSON
+        )
+    }
+
+    private func restoreAgentModelChoice() {
+        guard !isWorkspace, let host = activeHost else { return }
+        let choice = ChatModelChoicePreferences.choice(
+            engineID: engine.sidecarId,
+            hostKey: host.id.uuidString,
+            preferencesJSON: chatModelChoicesJSON
+        )
+        selectedModel = choice?.modelID
+        selectedEffort = choice?.effort
     }
 
     private func rememberPresetChange(_ edit: (inout RolePresetChoice) -> Void) -> Bool {
@@ -519,21 +549,35 @@ public struct ChatView: View {
     /// resumed thread keeps the model and effort it was created with.
     private func loadCatalog(expectedGeneration: UUID? = nil, for requestedEngine: ChatEngine? = nil) async {
         guard let host = activeHost else { return }
+        let generation = expectedGeneration ?? turnGeneration
         let targetEngine = requestedEngine ?? engine
         let loaded = try? await EngineCatalogClient(host: host).fetch(engine: targetEngine.sidecarId)
         guard activeHost?.id == host.id,
               engine == targetEngine,
-              expectedGeneration == nil || turnGeneration == expectedGeneration else { return }
+              turnGeneration == generation else { return }
         guard let loaded else { return }
         catalog = loaded
-        // A choice that the new host does not offer is dropped rather than
-        // sent and refused.
         let descriptor = loaded.descriptor(engine.sidecarId)
-        if let selectedModel, descriptor?.models.contains(where: { $0.id == selectedModel }) != true {
-            self.selectedModel = nil
-        }
-        if let selectedEffort, descriptor?.effortLevels.contains(selectedEffort) != true {
-            self.selectedEffort = nil
+        if isWorkspace {
+            // Workspace choices belong to the selected thread and are never
+            // restored from Quick Chat preferences.
+            if let selectedModel, descriptor?.models.contains(where: { $0.id == selectedModel }) != true {
+                self.selectedModel = nil
+            }
+            if let selectedEffort, descriptor?.effortLevels.contains(selectedEffort) != true {
+                self.selectedEffort = nil
+            }
+        } else {
+            guard let descriptor else { return }
+            restoreAgentModelChoice()
+            let supportedChoice = ChatModelChoicePreferences.validated(
+                .init(modelID: selectedModel, effort: selectedEffort),
+                models: descriptor.models,
+                efforts: descriptor.effortLevels
+            )
+            selectedModel = supportedChoice?.modelID
+            selectedEffort = supportedChoice?.effort
+            rememberAgentModelChoice()
         }
     }
 
@@ -895,70 +939,7 @@ public struct ChatView: View {
 
                 HStack(spacing: 0) {
                     if isWorkspace && showingSidebar {
-                        ThreadSidebar(
-                            sessions: sidebarSessions,
-                            selectedId: previewTarget?.sessionId ?? previewSession?.remoteSessionId ?? codeRemoteId,
-                            loading: sidebarLoading,
-                            loadingId: previewLoadingId ?? sidebarLoadingId,
-                            errorText: sidebarError,
-                            projects: sidebarProjects,
-                            onLoadDetails: engine == .muse ? { session in
-                                guard let host = activeHost else { throw ChatClientError.badHost }
-                                return try await SessionsClient(host: host).details(
-                                    sessionId: session.sessionId,
-                                    cwd: session.cwd
-                                )
-                            } : nil,
-                            onSelect: selectSidebarSession,
-                            onNew: { startMcodeThread() },
-                            onNewWindow: openNewThreadWindow,
-                            onRefresh: { Task { await loadSidebarSessions() } },
-                            onRetry: {
-                                if let failedSidebarSession {
-                                    openSession(failedSidebarSession, fromSidebar: true)
-                                } else {
-                                    Task { await loadSidebarSessions() }
-                                }
-                            },
-                            onAction: { action, session in handle(action, session) },
-                            allowsLocalTitleOverride: engine != .muse,
-                            showArchived: showArchived,
-                            onToggleArchived: {
-                                showArchived.toggle()
-                                Task { await loadSidebarSessions() }
-                            },
-                            pinnedIds: pinnedIds,
-                            onTogglePin: { session in
-                                guard let host = activeHost else { return }
-                                ThreadPinStore.toggle(session.sessionId, forHost: host.id)
-                                pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
-                            },
-                            folderScope: sidebarFolderScope,
-                            folders: sidebarFolderOptions,
-                            onChooseFolderScope: { folder in
-                                guard folder != sidebarFolderScope else { return }
-                                sidebarFolderScope = folder
-                                sidebarLimit = MacThreadFolderScope.pageSize
-                                sidebarHasMore = false
-                                sidebarLoadMoreCapReached = false
-                                Task { await loadSidebarSessions() }
-                            },
-                            canLoadMore: sidebarHasMore,
-                            isLoadingMore: loadingMoreSidebar,
-                            onLoadMore: loadMoreSidebarSessions,
-                            loadMoreCapReached: sidebarLoadMoreCapReached,
-                            fixedWidth: visibleSidebarWidth,
-                            onResize: { width in
-                                sidebarWidth = min(width, maximumSidebarWidth)
-                            },
-                            onResizeEnd: { width in
-                                // Persist once when the drag finishes; saving on
-                                // every drag event hammered UserDefaults per frame.
-                                let clampedWidth = min(width, maximumSidebarWidth)
-                                sidebarWidth = clampedWidth
-                                MacSidebarWidth.save(clampedWidth)
-                            }
-                        )
+                        threadSidebar(maximumSidebarWidth: maximumSidebarWidth, visibleSidebarWidth: visibleSidebarWidth)
                         Divider()
                     }
                     chatPane
@@ -981,87 +962,7 @@ public struct ChatView: View {
                 .inspectorColumnWidth(min: 220, ideal: 260, max: 340)
             }
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        showFind.toggle()
-                        if !showFind { findText = ""; findFocusId = nil }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .accessibilityLabel(showFind ? "Hide Find" : "Find In Thread")
-                    .help("Find In Thread (⌘F)")
-                    .keyboardShortcut("f", modifiers: .command)
-                    Menu {
-                        Button("Copy Transcript") { copyTranscript() }
-                        Button("Save Transcript…") { saveTranscript() }
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .accessibilityLabel("Export Transcript")
-                    .help("Export Transcript")
-                    Button {
-                        sendToPhone()
-                    } label: {
-                        Image(systemName: "iphone")
-                    }
-                    .accessibilityLabel("Send To Phone")
-                    .help("Send this thread to the phone")
-                    if isWorkspace {
-                        if store != nil {
-                            Button {
-                                showingProjects = true
-                            } label: {
-                                Label("Projects", systemImage: "folder.badge.plus")
-                                    .labelStyle(.iconOnly)
-                            }
-                            .help("Projects")
-                            .accessibilityIdentifier("clutch-projects")
-                        }
-                        Button {
-                            quickOpenQuery = ""
-                            showingQuickOpen = true
-                        } label: {
-                            Image(systemName: "text.magnifyingglass")
-                        }
-                        .accessibilityLabel("Quick Open Thread")
-                        .help("Quick Open Thread (⌘K)")
-                        .keyboardShortcut("k", modifiers: .command)
-                        Menu {
-                            Button("Continue With…") { handoffMode = .handoff }
-                            Button("Fork As New Thread…") { handoffMode = .fork }
-                        } label: {
-                            Image(systemName: "arrow.triangle.branch")
-                        }
-                        .accessibilityLabel("Conversation Actions")
-                        .disabled(sending || activeHost == nil || handoffEntries.isEmpty)
-                        Button {
-                            filesBrowseRoot = nil
-                            showingFiles = true
-                        } label: {
-                            Image(systemName: "folder")
-                        }
-                        .accessibilityLabel("Browse Files")
-                        .help("Browse the files in the working folder")
-                        .keyboardShortcut("f", modifiers: [.command, .option])
-                        Button {
-                            let showing = !showingSidebar
-                            withAnimation(reduceMotion ? nil : .snappy) { showingSidebar = showing }
-                            // The rail comes back as it was left.
-                            MacWindowPreferences.saveRailVisible(showing)
-                        } label: {
-                            Image(systemName: "sidebar.leading")
-                        }
-                        .accessibilityLabel(showingSidebar ? "Hide Threads" : "Show Threads")
-                        .help(showingSidebar ? "Hide threads" : "Show threads")
-                    }
-                    Button {
-                        showingInspector.toggle()
-                    } label: {
-                        Image(systemName: "sidebar.trailing")
-                    }
-                    .accessibilityLabel(showingInspector ? "Hide Inspector" : "Show Inspector")
-                    .help(showingInspector ? "Hide inspector" : "Show inspector")
-                }
+                mainToolbar
             }
         }
         .onAppear {
@@ -1143,6 +1044,26 @@ public struct ChatView: View {
                 MacSessionsSheet(host: host, engine: engine.sidecarId) { _, chatId, remoteId, cwd, history, contextControls in
                     adopt(chatId: chatId, remoteId: remoteId, cwd: cwd, history: history, for: engine, contextControls: contextControls)
                 }
+            }
+        }
+        .sheet(item: $hostProject, onDismiss: {
+            Task { await loadSidebarSessions() }
+        }) { project in
+            if let host = activeHost {
+                HostProjectWorkspace(
+                    host: host,
+                    project: project,
+                    onOpen: { engineID, session in
+                        hostProject = nil
+                        openHostProjectThread(engineID, session)
+                    },
+                    onStartNew: { engineID in
+                        let projectID = project.id
+                        hostProject = nil
+                        startProjectThread(engineID, projectID)
+                    }
+                )
+                .onExitCommand { hostProject = nil }
             }
         }
         .sheet(isPresented: $showingProjects) {
@@ -1317,6 +1238,160 @@ public struct ChatView: View {
         followLatest = false
         findFocusId = id
         findNonce += 1
+    }
+
+    @ViewBuilder
+    private func threadSidebar(maximumSidebarWidth: CGFloat, visibleSidebarWidth: CGFloat) -> some View {
+                        ThreadSidebar(
+                            sessions: sidebarSessions,
+                            selectedId: previewTarget?.sessionId ?? previewSession?.remoteSessionId ?? codeRemoteId,
+                            loading: sidebarLoading,
+                            loadingId: previewLoadingId ?? sidebarLoadingId,
+                            errorText: sidebarError,
+                            projects: sidebarProjects,
+                            onLoadDetails: engine == .muse ? { session in
+                                guard let host = activeHost else { throw ChatClientError.badHost }
+                                return try await SessionsClient(host: host).details(
+                                    sessionId: session.sessionId,
+                                    cwd: session.cwd
+                                )
+                            } : nil,
+                            onSelect: selectSidebarSession,
+                            onNew: { startMcodeThread() },
+                            onNewWindow: openNewThreadWindow,
+                            onRefresh: { Task { await loadSidebarSessions() } },
+                            onRetry: {
+                                if let failedSidebarSession {
+                                    openSession(failedSidebarSession, fromSidebar: true)
+                                } else {
+                                    Task { await loadSidebarSessions() }
+                                }
+                            },
+                            onAction: { action, session in handle(action, session) },
+                            allowsLocalTitleOverride: engine != .muse,
+                            showArchived: showArchived,
+                            onToggleArchived: {
+                                showArchived.toggle()
+                                Task { await loadSidebarSessions() }
+                            },
+                            pinnedIds: pinnedIds,
+                            onTogglePin: { session in
+                                guard let host = activeHost else { return }
+                                ThreadPinStore.toggle(session.sessionId, forHost: host.id)
+                                pinnedIds = ThreadPinStore.pinnedIDs(forHost: host.id)
+                            },
+                            folderScope: sidebarFolderScope,
+                            folders: sidebarFolderOptions,
+                            onChooseFolderScope: { folder in
+                                guard folder != sidebarFolderScope else { return }
+                                sidebarFolderScope = folder
+                                sidebarLimit = MacThreadFolderScope.pageSize
+                                sidebarHasMore = false
+                                sidebarLoadMoreCapReached = false
+                                Task { await loadSidebarSessions() }
+                            },
+                            canLoadMore: sidebarHasMore,
+                            isLoadingMore: loadingMoreSidebar,
+                            onLoadMore: loadMoreSidebarSessions,
+                            loadMoreCapReached: sidebarLoadMoreCapReached,
+                            fixedWidth: visibleSidebarWidth,
+                            onResize: { width in
+                                sidebarWidth = min(width, maximumSidebarWidth)
+                            },
+                            onResizeEnd: { width in
+                                // Persist once when the drag finishes; saving on
+                                // every drag event hammered UserDefaults per frame.
+                                let clampedWidth = min(width, maximumSidebarWidth)
+                                sidebarWidth = clampedWidth
+                                MacSidebarWidth.save(clampedWidth)
+                            },
+                            onOpenHostProject: { hostProject = $0 }
+                        )
+    }
+
+    @ToolbarContentBuilder
+    private var mainToolbar: some ToolbarContent {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        showFind.toggle()
+                        if !showFind { findText = ""; findFocusId = nil }
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                    }
+                    .accessibilityLabel(showFind ? "Hide Find" : "Find In Thread")
+                    .help("Find In Thread (⌘F)")
+                    .keyboardShortcut("f", modifiers: .command)
+                    Menu {
+                        Button("Copy Transcript") { copyTranscript() }
+                        Button("Save Transcript…") { saveTranscript() }
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Export Transcript")
+                    .help("Export Transcript")
+                    Button {
+                        sendToPhone()
+                    } label: {
+                        Image(systemName: "iphone")
+                    }
+                    .accessibilityLabel("Send To Phone")
+                    .help("Send this thread to the phone")
+                    if isWorkspace {
+                        if store != nil {
+                            Button {
+                                showingProjects = true
+                            } label: {
+                                Label("Projects", systemImage: "folder.badge.plus")
+                                    .labelStyle(.iconOnly)
+                            }
+                            .help("Projects")
+                            .accessibilityIdentifier("clutch-projects")
+                        }
+                        Button {
+                            quickOpenQuery = ""
+                            showingQuickOpen = true
+                        } label: {
+                            Image(systemName: "text.magnifyingglass")
+                        }
+                        .accessibilityLabel("Quick Open Thread")
+                        .help("Quick Open Thread (⌘K)")
+                        .keyboardShortcut("k", modifiers: .command)
+                        Menu {
+                            Button("Continue With…") { handoffMode = .handoff }
+                            Button("Fork As New Thread…") { handoffMode = .fork }
+                        } label: {
+                            Image(systemName: "arrow.triangle.branch")
+                        }
+                        .accessibilityLabel("Conversation Actions")
+                        .disabled(sending || activeHost == nil || handoffEntries.isEmpty)
+                        Button {
+                            filesBrowseRoot = nil
+                            showingFiles = true
+                        } label: {
+                            Image(systemName: "folder")
+                        }
+                        .accessibilityLabel("Browse Files")
+                        .help("Browse the files in the working folder")
+                        .keyboardShortcut("f", modifiers: [.command, .option])
+                        Button {
+                            let showing = !showingSidebar
+                            withAnimation(reduceMotion ? nil : .snappy) { showingSidebar = showing }
+                            // The rail comes back as it was left.
+                            MacWindowPreferences.saveRailVisible(showing)
+                        } label: {
+                            Image(systemName: "sidebar.leading")
+                        }
+                        .accessibilityLabel(showingSidebar ? "Hide Threads" : "Show Threads")
+                        .help(showingSidebar ? "Hide threads" : "Show threads")
+                    }
+                    Button {
+                        showingInspector.toggle()
+                    } label: {
+                        Image(systemName: "sidebar.trailing")
+                    }
+                    .accessibilityLabel(showingInspector ? "Hide Inspector" : "Show Inspector")
+                    .help(showingInspector ? "Hide inspector" : "Show inspector")
+                }
     }
 
     private var chatPane: some View {
@@ -2170,8 +2245,13 @@ public struct ChatView: View {
         // The agent engines keep their own model names; a model chosen for
         // another engine does not carry over.
         selectedModel = nil
+        selectedEffort = nil
+        restoreAgentModelChoice()
+        let generation = turnGeneration
+        let hostID = activeHost?.id
         Task {
-            await loadCatalog()
+            await loadCatalog(expectedGeneration: generation, for: next)
+            guard turnGeneration == generation, engine == next, activeHost?.id == hostID else { return }
             await prepare(preferredEngine: next)
         }
     }
@@ -2179,6 +2259,7 @@ public struct ChatView: View {
     private func statusHelp(for host: ClutchHost) -> String {
         switch hostWatch.health(of: host.id) {
         case .reachable: return "\(host.name): sidecar reachable"
+        case .needsPairing: return "Pair \(host.name) again using a fresh pairing code."
         case .notServing: return "\(host.name): sidecar answered but is not serving this device — check that the chat bridge is running there"
         case .unreachable: return "\(host.name): sidecar unreachable — check Tailscale and that the chat bridge is running there"
         case .unknown: return host.name
@@ -2187,10 +2268,7 @@ public struct ChatView: View {
 
     /// Asks the host whether its chat bridge is still there.
     ///
-    /// The answer is the surface's own, not the store's:  the store probes
-    /// the web origin, and the Mac talks to the sidecar, so the sidecar is
-    /// what the surface asks.  The answer is held rather than assumed, so
-    /// the header says what the surface knows and not what it hoped.
+    /// The surface keeps its latest native health answer for the header.
     private func checkSidecar() async -> MacHostWatch? {
         guard let host = activeHost else { return nil }
         var probe = MacHostProbe.silent
@@ -2200,14 +2278,15 @@ public struct ChatView: View {
             guard activeHost?.id == host.id else { return nil }
             probe = health.ok ? .serving : .notServing
             available = health.mcodeAvailable
-        } catch ChatClientError.http(let code) where code == 401 || code == 403 {
+        } catch ChatClientError.http(401) {
+            guard activeHost?.id == host.id else { return nil }
+            probe = .needsPairing
+        } catch ChatClientError.http(403) {
             guard activeHost?.id == host.id else { return nil }
             probe = .notServing
         } catch ChatClientError.missingToken {
-            // The surface never asked, so it knows nothing:  the host reads
-            // as grey rather than red, because nothing answered.
             guard activeHost?.id == host.id else { return nil }
-            probe = .notAsked
+            probe = .needsPairing
         } catch {
             guard activeHost?.id == host.id else { return nil }
             probe = .silent
@@ -2604,6 +2683,26 @@ public struct ChatView: View {
 
     // MARK: - Flow
 
+    /// Open a project thread on its own tool.
+    private func openHostProjectThread(_ engineID: String, _ session: AcpSessionInfo) {
+        if let next = ChatEngine(rawValue: engineID), next != engine {
+            selectEngine(next)
+            guard engine == next else { return }
+        }
+        openSession(session, fromSidebar: true)
+    }
+
+    /// Start a thread on the chosen tool and file it in the project once it exists.
+    private func startProjectThread(_ engineID: String, _ projectID: String) {
+        if let next = ChatEngine(rawValue: engineID), next != engine {
+            selectEngine(next)
+            guard engine == next else { return }
+        }
+        guard queuedMessages.isEmpty, !sending else { return }
+        pendingHostProjectID = projectID
+        startMcodeThread()
+    }
+
     /// Start a fresh thread on the current engine.
     ///
     /// The engine is not changed: the sidebar's New Thread button must not
@@ -2986,21 +3085,21 @@ public struct ChatView: View {
             }
         case let .renameThread(session):
             guard let title = ThreadSidebar.promptForThreadTitle(currentTitle: session.title) else { return }
-            Task { await applyMeta(sessionId: session.sessionId, title: title) }
+            Task { await applyMeta(sessionId: session.sessionId, title: title, engine: engine.sidecarId) }
         case let .openInNewWindow(session):
             openSessionInNewWindow(session)
         case let .assignProject(session, projectId):
             // `.some(projectId)` keeps the key on the wire even when the inner
             // value is nil (unassign sends null); a plain nil would mean
             // "leave the assignment alone".
-            Task { await applyMeta(sessionId: session.sessionId, projectId: .some(projectId), archived: nil) }
+            Task { await applyMeta(sessionId: session.sessionId, projectId: .some(projectId), archived: nil, engine: engine.sidecarId) }
 
         case let .createProject(name, session):
             Task { await createProject(name: name, assigning: session.sessionId) }
 
         case let .setArchived(session, archived):
             // No projectId argument: archiving must not touch the assignment.
-            Task { await applyMeta(sessionId: session.sessionId, archived: archived) }
+            Task { await applyMeta(sessionId: session.sessionId, archived: archived, engine: engine.sidecarId) }
         }
     }
 
@@ -3019,14 +3118,15 @@ public struct ChatView: View {
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: cwd)])
     }
 
-    private func applyMeta(sessionId: String, projectId: String?? = nil, archived: Bool? = nil, title: String?? = nil) async {
+    private func applyMeta(sessionId: String, projectId: String?? = nil, archived: Bool? = nil, title: String?? = nil, engine: String? = nil) async {
         guard let host = activeHost else { return }
         do {
             let meta = try await SessionsClient(host: host).updateMeta(
                 sessionId: sessionId,
                 projectId: projectId,
                 archived: archived,
-                title: title
+                title: title,
+                engine: engine ?? self.engine.sidecarId
             )
             sidebarProjects = meta.projects
             await loadSidebarSessions()
@@ -3044,7 +3144,7 @@ public struct ChatView: View {
             // created or already existed, and take the sidecar's project list
             // from the response instead of appending locally — appending an
             // already-existing project duplicated it in the sidebar.
-            let meta = try await client.updateMeta(sessionId: sessionId, projectId: result.project.id)
+            let meta = try await client.updateMeta(sessionId: sessionId, projectId: result.project.id, engine: engine.sidecarId)
             sidebarProjects = meta.projects
             await loadSidebarSessions()
         } catch {
@@ -3074,6 +3174,7 @@ public struct ChatView: View {
     }
 
     private func resetTurnState() {
+        clearApprovalActivity()
         turnGeneration = UUID()
         runningSessionRegistry.release(owner: runningRegistryOwner)
         setContextControls(nil)
@@ -3480,6 +3581,15 @@ public struct ChatView: View {
                         // The engine is blocked on this request until the
                         // answer goes back, so it is held on screen.
                         pendingPermissions.arrive(request)
+                        if isWorkspace, pendingPermissions.request(for: request.requestId) != nil,
+                           let threadID = codeRemoteId ?? codeChatId {
+                            let key = TurnThreadKey(hostId: host.id, engine: engine.sidecarId, sessionId: threadID)
+                            approvalActivityThread = key
+                            TurnActivity.shared.approvalArrived(
+                                hostId: key.hostId, engine: key.engine, sessionId: key.sessionId,
+                                requestId: request.requestId, title: threadName
+                            )
+                        }
                     case .plan(let entries):
                         plan = entries
                     case .contextControls(let controls):
@@ -3490,6 +3600,16 @@ public struct ChatView: View {
                             if let remoteId, !remoteId.isEmpty {
                                 codeRemoteId = remoteId
                                 MacMcodeStore.save(remoteId: remoteId, cwd: codeCwd, engine: engine.sidecarId, for: host)
+                                if let projectID = pendingHostProjectID {
+                                    pendingHostProjectID = nil
+                                    Task {
+                                        await applyMeta(
+                                            sessionId: remoteId,
+                                            projectId: .some(projectID),
+                                            engine: engine.sidecarId
+                                        )
+                                    }
+                                }
                             }
                         } else {
                             sessionId = id
@@ -3585,6 +3705,7 @@ public struct ChatView: View {
 
     private func retainTurnOutput(finishing: Bool = true, includeInHandoff: Bool = true) {
         if finishing {
+            clearApprovalActivity()
             runningSessionRegistry.release(owner: runningRegistryOwner)
         }
         let output: ChatTurnBuffer.Snapshot
@@ -3688,6 +3809,8 @@ public struct ChatView: View {
             permissionStaleAnswers += 1
             return
         }
+        let generation = turnGeneration
+        let activityThread = approvalActivityThread
         Task {
             let answered = await ChatSessionClient.answerPermission(
                 host: host,
@@ -3695,6 +3818,7 @@ public struct ChatView: View {
                 requestId: answer.requestId,
                 optionId: answer.optionId
             )
+            guard turnGeneration == generation else { return }
             if answered {
                 // The card only goes away once the answer is on its way, so a
                 // failed answer can be tried again instead of stranding the
@@ -3705,10 +3829,22 @@ public struct ChatView: View {
                 // both are the same request:  the request id says which one
                 // it is.
                 pendingPermissions.acknowledge(requestId: answer.requestId)
+                if let activityThread {
+                    TurnActivity.shared.approvalAcknowledged(
+                        hostId: activityThread.hostId, engine: activityThread.engine,
+                        sessionId: activityThread.sessionId, requestId: answer.requestId
+                    )
+                }
             } else {
                 sendError = "The permission answer did not reach the engine."
             }
         }
+    }
+
+    private func clearApprovalActivity() {
+        guard let key = approvalActivityThread else { return }
+        TurnActivity.shared.approvalsCleared(hostId: key.hostId, engine: key.engine, sessionId: key.sessionId)
+        approvalActivityThread = nil
     }
 
     private func stop() {

@@ -52,6 +52,20 @@ struct RootView: View {
     /// shortening it.
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    static func pendingApprovalCount(forHost hostId: UUID, approvals: [TurnActivityApproval]) -> Int {
+        approvals.filter { $0.hostId == hostId }.count
+    }
+
+    static func workspaceAccessibilityLabel(pendingApprovalCount: Int) -> String {
+        guard pendingApprovalCount > 0 else { return "Workspace" }
+        let approvalWord = pendingApprovalCount == 1 ? "approval" : "approvals"
+        return "Workspace, \(pendingApprovalCount) \(approvalWord) waiting"
+    }
+
+    static func workspaceLabel(pendingApprovalCount: Int) -> String {
+        pendingApprovalCount > 0 ? "Workspace (\(pendingApprovalCount))" : "Workspace"
+    }
+
     var body: some View {
         Group {
             if let host = store.activeHost {
@@ -74,9 +88,8 @@ struct RootView: View {
                         // kind is watched as well as the id.
                         selectedTab = HostTabs.clamp(selectedTab, for: host)
                     }
-                    // The statuses and the gate are read separately: the
-                    // probe of the web origin can take seconds, and the gate
-                    // must not wait for it.
+                    // The active gate and the saved-host status refresh
+                    // independently, so one slow host does not delay the gate.
                     .task(id: WorkspaceHostIdentity(host)) {
                         await store.refreshStatuses()
                     }
@@ -240,11 +253,16 @@ struct RootView: View {
 
     @ViewBuilder
     private func tabs(for host: ClutchHost) -> some View {
+        let pendingApprovalCount = Self.pendingApprovalCount(
+            forHost: host.id,
+            approvals: TurnActivity.shared.approvals
+        )
         TabView(selection: $selectedTab) {
             #if os(macOS)
             gated(ChatView(activeHost: host, store: store, initialSurface: .workspace), host: host)
                 .tabItem {
-                    Label("Workspace", systemImage: "terminal.fill")
+                    Label(Self.workspaceLabel(pendingApprovalCount: pendingApprovalCount), systemImage: "terminal.fill")
+                        .accessibilityLabel(Self.workspaceAccessibilityLabel(pendingApprovalCount: pendingApprovalCount))
                 }
                 .tag(0)
 

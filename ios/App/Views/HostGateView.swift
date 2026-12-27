@@ -62,14 +62,20 @@ struct HostGateView: View {
         case .needsPairing:
             return Copy.gap(
                 "\(host.name) needs a fresh pairing code.",
-                "On the Mac, run \(Copy.pairCommand) and scan the code, or paste the link it copies."
+                "On the Mac or server, run \(Copy.pairCommand) and scan the code, or paste the link it copies.",
+                nativeAddress
             )
         case .unreachable(let reason):
             return Copy.gap(
                 "Make sure Tailscale is connected on this device and clutch is running on the Mac.",
+                nativeAddress,
                 reason
             )
         }
+    }
+
+    private var nativeAddress: String {
+        "Native service \(host.nativeServiceURL?.absoluteString ?? host.address)."
     }
 
     @ViewBuilder

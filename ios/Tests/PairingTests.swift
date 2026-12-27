@@ -151,21 +151,56 @@ final class ClutchHostTests: XCTestCase {
 }
 
 final class HostProbeTests: XCTestCase {
-    func testAuthWallMeansClutchIsOnline() {
-        XCTAssertEqual(HostProbe.classify(statusCode: 401, body: "dsh web authentication required; reopen the URL printed by dsh web.\n"), .online)
+    func testBothHostKindsCheckTheAuthenticatedNativePort() async {
+        for kind in [HostKind.web, .codeServer] {
+            let host = ClutchHost(
+                name: "Fixture",
+                origin: URL(string: "https://native.example:3180")!,
+                kind: kind,
+                chatToken: "chat-one",
+                chatPort: 4242
+            )
+            let status = await HostProbe.probe(host, timeout: 1, session: makeStubbedHostSession())
+            XCTAssertEqual(status, .online)
+        }
     }
 
-    func testMiniMaxCodeProbeTrustsTheSidecarHealthAnswers() {
-        XCTAssertEqual(HostProbe.classifyMiniMaxCode(statusCode: 200), .online)
-        XCTAssertEqual(HostProbe.classifyMiniMaxCode(statusCode: 401), .online)
-        XCTAssertEqual(HostProbe.classifyMiniMaxCode(statusCode: 404), .notClutch)
-        XCTAssertEqual(HostProbe.classifyMiniMaxCode(statusCode: 0), .offline)
+    func testRejectedPairingIsDistinctFromAnOfflineHost() async {
+        let host = ClutchHost(
+            name: "Fixture",
+            origin: URL(string: "https://pairing.example:3180")!,
+            chatToken: "chat-one",
+            chatPort: 4242
+        )
+        let status = await HostProbe.probe(host, timeout: 1, session: makeStubbedHostSession())
+        XCTAssertEqual(status, .needsPairing)
+        XCTAssertEqual(status.label, "Pair Again")
     }
 
-    func testOtherResponsesAreNotClutch() {
-        XCTAssertEqual(HostProbe.classify(statusCode: 401, body: "Unauthorized"), .notClutch)
-        XCTAssertEqual(HostProbe.classify(statusCode: 200, body: "<html>"), .notClutch)
-        XCTAssertEqual(HostProbe.classify(statusCode: 0, body: ""), .offline)
+    func testHTMLAndMissingHealthRoutesCannotReportOnline() async {
+        for address in ["html.example", "web-auth.example", "untrusted.example", "wrong-port.example", "broken.example", "slow.example"] {
+            let host = ClutchHost(
+                name: "Fixture",
+                origin: URL(string: "https://\(address):3180")!,
+                chatToken: "chat-one",
+                chatPort: 4242
+            )
+            let status = await HostProbe.probe(host, timeout: 1, session: makeStubbedHostSession())
+            XCTAssertEqual(status, .offline, address)
+        }
+    }
+
+    func testMissingNativeCredentialsRequirePairingWithoutARequest() async {
+        let host = ClutchHost(name: "Fixture", origin: URL(string: "https://unused.example:3180")!)
+        let status = await HostProbe.probe(host, timeout: 1, session: makeStubbedHostSession())
+        XCTAssertEqual(status, .needsPairing)
+    }
+
+    func testPairingStatusSurvivesAnArchiveRoundTrip() throws {
+        let host = ClutchHost(name: "Fixture", origin: URL(string: "https://native.example:3180")!, status: .needsPairing)
+        let decoded = try JSONDecoder().decode(ClutchHost.self, from: JSONEncoder().encode(host))
+        XCTAssertEqual(decoded.status, .needsPairing)
+        XCTAssertEqual(decoded.nativeServiceURL?.absoluteString, "https://native.example:3181")
     }
 }
 
@@ -367,6 +402,21 @@ final class HostStoreTests: XCTestCase {
 
         XCTAssertEqual(try decode(.online).lastConfirmedOnlineAt, Date(timeIntervalSinceReferenceDate: 123))
         XCTAssertNil(try decode(.offline).lastConfirmedOnlineAt)
+    }
+
+    func testWebHostNativePortChangeClearsTheOldOnlineConfirmation() throws {
+        let store = HostStore(defaults: freshDefaults())
+        var pairing = PairingPayload(name: "Fixture Mac", origin: URL(string: "https://fixture.example:3180")!, launchToken: nil)
+        let host = store.pair(pairing)
+        store.setStatus(.online, for: host.id)
+        XCTAssertNotNil(store.activeHost?.lastConfirmedOnlineAt)
+
+        pairing.chatPort = 4381
+        let repaired = store.pair(pairing)
+        XCTAssertEqual(repaired.id, host.id)
+        XCTAssertEqual(repaired.chatPort, 4381)
+        XCTAssertEqual(repaired.status, .unknown)
+        XCTAssertNil(repaired.lastConfirmedOnlineAt)
     }
 
     func testTheFirstRunResetHappensOnceForEachSetOfPreferences() {

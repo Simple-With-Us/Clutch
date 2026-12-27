@@ -421,7 +421,7 @@ public struct SessionsClient {
     // session id.  Archiving hides a thread from the default list and is fully
     // reversible; nothing the engine owns is moved or deleted.
 
-    public struct Project: Decodable, Equatable, Identifiable, Sendable {
+    public struct Project: Decodable, Equatable, Hashable, Identifiable, Sendable {
         public var id: String
         public var name: String
         public var createdAt: String?
@@ -438,11 +438,29 @@ public struct SessionsClient {
         public var projectId: String?
         public var archived: Bool?
         public var archivedAt: String?
-        public init(projectId: String? = nil, archived: Bool? = nil, archivedAt: String? = nil, title: String? = nil) {
+        public var engine: String?
+        public init(projectId: String? = nil, archived: Bool? = nil, archivedAt: String? = nil, title: String? = nil, engine: String? = nil) {
             self.projectId = projectId
             self.archived = archived
             self.archivedAt = archivedAt
             self.title = title
+            self.engine = engine
+        }
+    }
+
+    /// One thread a host project holds, on one coding tool.
+    public struct ProjectMember: Decodable, Equatable, Identifiable, Sendable {
+        public var sessionId: String
+        public var engine: String?
+        public var title: String?
+        public var archived: Bool?
+        public var id: String { "\(engine ?? "unknown")|\(sessionId)" }
+
+        public init(sessionId: String, engine: String? = nil, title: String? = nil, archived: Bool? = nil) {
+            self.sessionId = sessionId
+            self.engine = engine
+            self.title = title
+            self.archived = archived
         }
     }
 
@@ -473,7 +491,8 @@ public struct SessionsClient {
         sessionId: String,
         projectId: String?? = nil,
         archived: Bool? = nil,
-        title: String?? = nil
+        title: String?? = nil,
+        engine: String? = nil
     ) async throws -> SessionMeta {
         var comps = try base()
         comps.path = "/clutch/v1/session-meta"
@@ -487,19 +506,47 @@ public struct SessionsClient {
         if let projectId { body["projectId"] = projectId as Any? ?? NSNull() }
         if let archived { body["archived"] = archived }
         if let title { body["title"] = title as Any? ?? NSNull() }
+        if let engine, !engine.isEmpty { body["engine"] = engine }
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
             throw ChatClientError.http((resp as? HTTPURLResponse)?.statusCode ?? -1)
         }
         struct Payload: Decodable {
+            var entry: SessionMetaEntry?
             var projects: [Project]
             var sessions: [String: SessionMetaEntry]
         }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else {
             throw ChatClientError.http(200)
         }
-        return SessionMeta(projects: payload.projects, sessions: payload.sessions)
+        var sessions = payload.sessions
+        if let entry = payload.entry {
+            sessions[sessionId] = entry
+        } else {
+            sessions[sessionId] = nil
+        }
+        return SessionMeta(projects: payload.projects, sessions: sessions)
+    }
+
+    /// The threads a project holds on every coding tool, including ones the
+    /// current list does not show.
+    public func projectMembers(projectId: String) async throws -> (project: Project, members: [ProjectMember]) {
+        var comps = try base()
+        let encoded = projectId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? projectId
+        comps.path = "/clutch/v1/projects/\(encoded)/members"
+        guard let url = comps.url else { throw ChatClientError.badHost }
+        let (data, resp) = try await URLSession.shared.data(for: authorized(url))
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else { throw ChatClientError.http(status) }
+        struct Payload: Decodable {
+            var project: Project
+            var members: [ProjectMember]
+        }
+        guard let payload = try? JSONDecoder().decode(Payload.self, from: data) else {
+            throw ChatClientError.http(200)
+        }
+        return (payload.project, payload.members)
     }
 
     /// Create a Project, or return the existing one when the name already

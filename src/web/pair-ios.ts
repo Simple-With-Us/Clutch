@@ -39,7 +39,7 @@ import { fileURLToPath } from "node:url";
 
 import { clutchChatPort, clutchWebPort } from "../shared/ports.ts";
 import { initClutchSettings } from "../shared/clutchSettings.ts";
-import { LEGACY_TAILNET_HOST, minimaxShellUrl, pairingLink, serverPairingLink, tailnetDnsName } from "./pair-link.ts";
+import { minimaxShellUrl, pairingLink, serverPairingLink, tailnetDnsName } from "./pair-link.ts";
 
 // Infisical is the sole source of truth for app settings (see INFISICAL.md).
 await initClutchSettings();
@@ -64,8 +64,9 @@ function detectTailnetHost(): string {
       /* fall through */
     }
   }
-  log(`could not read this Mac's Tailscale name; falling back to ${LEGACY_TAILNET_HOST}`);
-  return LEGACY_TAILNET_HOST;
+  // No name is baked in: a stale literal would pair the phone with a host that no longer answers.
+  log("could not read this Mac's Tailscale name; set CLUTCH_TAILNET_HOST or start Tailscale, then run this again.");
+  process.exit(2);
 }
 
 function readLaunchUrl(): string {
@@ -141,14 +142,16 @@ function main(): void {
   }
   const launchUrl = readLaunchUrl();
   const simulator = args.has("--simulator");
-  const origin = simulator ? `http://127.0.0.1:${PORT}` : `https://${detectTailnetHost()}:${PORT}`;
-  const name = simulator ? "This Mac" : hostname().replace(/\.local$/, "");
-  // The chat-bridge Bearer token rides along when the sidecar has minted one.
-  // Absent on a first pair before the bridge ever booted; the next pairing
-  // picks it up.  Read, never logged.
   const chatTokenFile = process.env.CLUTCH_CHAT_TOKEN_FILE ?? join(CLUTCH_HOME, "chat-token");
   const chatToken = existsSync(chatTokenFile) ? readFileSync(chatTokenFile, "utf8").trim() : "";
-  const link = pairingLink({ launchUrl, origin, name, chatToken: chatToken || undefined, chatPort: clutchChatPort() });
+  if (!chatToken) {
+    log(`the native chat sidecar token is missing or empty at ${chatTokenFile} — start or restart clutch-web, then run clutch-pair-ios again.`);
+    process.exit(2);
+  }
+  const origin = simulator ? `http://127.0.0.1:${PORT}` : `https://${detectTailnetHost()}:${PORT}`;
+  const name = simulator ? "This Mac" : hostname().replace(/\.local$/, "");
+  // Read the token into the link, but never log it.
+  const link = pairingLink({ launchUrl, origin, name, chatToken, chatPort: clutchChatPort() });
 
   if (args.has("--print")) {
     process.stdout.write(`${link}\n`);

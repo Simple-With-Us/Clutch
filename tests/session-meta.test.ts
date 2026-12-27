@@ -5,11 +5,14 @@ import { describe, expect, it } from "vitest";
 
 import {
   loadSessionMeta,
+  lookupSessionMeta,
   newProjectId,
   normalizeProjectName,
   parseSessionMeta,
+  projectMembers,
   removeProject,
   saveSessionMeta,
+  scopedSessionMetaKey,
   upsertSession,
   type SessionMetaFile,
 } from "../src/web/session-meta.ts";
@@ -100,6 +103,44 @@ describe("upsertSession", () => {
 
     upsertSession(data, "session-a", { archived: false });
     expect(data.sessions["session-a"]).toBeUndefined();
+  });
+
+  it("keeps two tools' assignments apart when they share a session id", () => {
+    const data = empty();
+    upsertSession(data, "same", { projectId: "prj_muse", engine: "muse", title: "Muse thread" });
+    upsertSession(data, "same", { projectId: "prj_mcode", engine: "mcode", title: "Code thread" });
+
+    expect(data.sessions[scopedSessionMetaKey("muse", "same")]?.projectId).toBe("prj_muse");
+    expect(data.sessions[scopedSessionMetaKey("mcode", "same")]?.projectId).toBe("prj_mcode");
+    expect(data.sessions.same).toBeUndefined();
+    expect(lookupSessionMeta(data, "same", "muse")?.title).toBe("Muse thread");
+    expect(lookupSessionMeta(data, "same", "mcode")?.title).toBe("Code thread");
+    expect(applySessionMeta([{ sessionId: "same", title: "Listed" }], data, false, true, "muse")[0]?.projectId).toBe("prj_muse");
+    expect(applySessionMeta([{ sessionId: "same", title: "Listed" }], data, false, true, "zcode")[0]?.projectId).toBeUndefined();
+  });
+
+  it("lists a project's threads from every tool and keeps an older unscoped row", () => {
+    const data = empty();
+    upsertSession(data, "legacy", { projectId: "prj_1", title: "Before" });
+    upsertSession(data, "muse-1", { projectId: "prj_1", engine: "muse", title: "Review" });
+    upsertSession(data, "z-1", { projectId: "prj_1", engine: "zcode" });
+    upsertSession(data, "other", { projectId: "prj_2", engine: "mcode" });
+
+    expect(projectMembers(data, "prj_1").map((member) => [member.engine, member.sessionId])).toEqual([
+      ["muse", "muse-1"],
+      ["zcode", "z-1"],
+      [null, "legacy"],
+    ]);
+  });
+
+  it("moves an older unscoped row onto the tool that first names it", () => {
+    const data = empty();
+    upsertSession(data, "same", { projectId: "prj_1", title: "Shared" });
+    upsertSession(data, "same", { projectId: "prj_1", engine: "muse" });
+
+    expect(data.sessions.same).toBeUndefined();
+    expect(lookupSessionMeta(data, "same", "muse")?.title).toBe("Shared");
+    expect(lookupSessionMeta(data, "same", "mcode")).toBeUndefined();
   });
 
   it("leaves the other field alone when only one is patched", () => {

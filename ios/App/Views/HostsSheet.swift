@@ -325,7 +325,7 @@ private struct HostRow: View {
     .month(.abbreviated).day().year().hour(.defaultDigits(amPM: .abbreviated)).minute()
 
     private var lastOnlineText: Text? {
-        guard host.status == .offline || host.status == .notClutch else { return nil }
+        guard host.status == .offline || host.status == .notClutch || host.status == .needsPairing else { return nil }
         if let date = host.lastConfirmedOnlineAt {
             return Text("Last Confirmed Online \(date, format: Self.lastOnlineFormat)")
         }
@@ -333,9 +333,10 @@ private struct HostRow: View {
     }
 
     var accessibilitySummary: Text {
+        let address = host.nativeServiceURL?.absoluteString ?? host.address
         let hostDescription = host.isMiniMaxCodeOnly
-            ? Text("\(host.name), \(host.kindLabel), \(host.address)")
-            : Text("\(host.name), \(host.address)")
+            ? Text("\(host.name), \(host.kindLabel), \(address)")
+            : Text("\(host.name), \(address)")
         if let lastOnlineText { return Text("\(hostDescription), \(lastOnlineText)") }
         return hostDescription
     }
@@ -358,7 +359,7 @@ private struct HostRow: View {
                             .background(Color.clutchSecondaryBackground, in: Capsule())
                     }
                 }
-                Text(host.address)
+                Text(host.nativeServiceURL?.absoluteString ?? host.address)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

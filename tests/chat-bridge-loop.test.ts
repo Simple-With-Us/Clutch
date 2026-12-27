@@ -1303,6 +1303,7 @@ describe("project and archive routes", () => {
       project: z.record(z.string(), z.unknown()).optional(),
       created: z.boolean().optional(),
       entry: z.record(z.string(), z.unknown()).optional(),
+      members: z.array(z.unknown()).optional(),
       ok: z.boolean().optional(),
       error: z.string().optional(),
     })
@@ -1370,6 +1371,24 @@ describe("project and archive routes", () => {
     const cleared = await meta("PUT", metaUrl(), { sessionId: "session-a", projectId: null });
     const sessions = cleared.json.sessions as Record<string, { projectId?: string }>;
     expect(sessions["session-a"]?.projectId).toBeUndefined();
+  });
+
+  it("lists members from more than one coding tool", async () => {
+    const created = await meta("POST", projectsUrl(), { name: "Mixed tools" });
+    const project = created.json.project as { id: string };
+    expect((await meta("PUT", metaUrl(), { sessionId: "mixed-muse", projectId: project.id, engine: "muse", title: "Muse pass" })).status).toBe(200);
+    expect((await meta("PUT", metaUrl(), { sessionId: "mixed-z", projectId: project.id, engine: "zcode" })).status).toBe(200);
+    expect((await meta("PUT", metaUrl(), { sessionId: "mixed-muse", projectId: project.id, engine: "not-a-tool" })).status).toBe(400);
+
+    const listed = await meta("GET", `${projectsUrl()}/${project.id}/members`);
+    expect(listed.status).toBe(200);
+    const members = listed.json.members as { engine: string | null; sessionId: string; title?: string }[];
+    expect(members.map((member) => [member.engine, member.sessionId])).toEqual([
+      ["muse", "mixed-muse"],
+      ["zcode", "mixed-z"],
+    ]);
+    expect(members[0]?.title).toBe("Muse pass");
+    expect((await meta("GET", `${projectsUrl()}/prj_missing/members`)).status).toBe(404);
   });
 
   it("rejects a dangling project, a bad body and an empty update", async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { deleteInternalGroups, externalInstallability } from "../scripts/ios-fleet/asc-api.mjs";
+import { deleteInternalGroups, externalBuildReadiness, readExactBuildBetaDetail } from "../scripts/ios-fleet/asc-api.mjs";
 
 const ROOT = join(__dirname, "..");
 const read = (rel: string): string => readFileSync(join(ROOT, rel), "utf8");
@@ -60,8 +60,8 @@ describe("standing testers sync is external-only", () => {
 });
 
 // Installability no longer comes from an internal tester count: there is no
-// internal group.  ensure-tf-ready must decide rc=0/5/6 from the external
-// group assignment and public-link state of the shipped build.
+// internal group. Readiness is based on exact external approval, assignment,
+// and reachability in the same group.
 describe("ensure-tf-ready readiness is external-only", () => {
   it("never calls countInternalTesters from ensure-tf-ready", () => {
     const mjs = read("scripts/ios-fleet/asc-api.mjs");
@@ -69,7 +69,7 @@ describe("ensure-tf-ready readiness is external-only", () => {
     expect(start).toBeGreaterThan(-1);
     const branch = mjs.slice(start);
     expect(branch).not.toMatch(/countInternalTesters\(/);
-    expect(branch).toMatch(/externalInstallability\(/);
+    expect(branch).toMatch(/externalBuildReadiness\(/);
   });
 
 
@@ -79,10 +79,8 @@ describe("ensure-tf-ready readiness is external-only", () => {
     const rc = read("scripts/ios-fleet/tf-ready-rc.sh");
     expect(sh).toMatch(/source "\$\{FLEET_DIR\}\/tf-ready-rc\.sh"/);
     expect(sh).not.toMatch(/TestFlight internal testers can install this build/);
-    // The readiness step runs before the sync assigns the build, so the rc=0
-    // line states exactly what was verified: the app's external install path.
-    expect(rc).toMatch(/TestFlight external install path is live for /);
-    expect(rc).not.toMatch(/TestFlight external testers can install this build/);
+    expect(rc).toMatch(/approved and assigned to a reachable external group/);
+    expect(rc).not.toMatch(/external install path is live/);
     expect(rc).not.toMatch(/has no internal TestFlight tester/);
   });
 });
@@ -103,7 +101,7 @@ describe("deleteInternalGroups behavior", () => {
 
   it("deletes every internal group and leaves external groups alone", async () => {
     const deleted = [];
-    const api = vi.fn(async (method, path) => {
+    const api = vi.fn(async (method: string, path: string) => {
       if (method === "GET") return listRes([
         group("g-int", "Internal Testers", true),
         group("g-ext", "Public Beta", false)
@@ -138,75 +136,67 @@ describe("deleteInternalGroups behavior", () => {
   });
 });
 
-describe("externalInstallability behavior", () => {
-  it("is installable when an external group has a public link, even with zero testers", async () => {
-    const api = vi.fn(async () => listRes([group("g1", "Public Beta", false, true)]));
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out).toMatchObject({ ok: true, installable: true });
-    expect(api).toHaveBeenCalledTimes(1); // public link short-circuits the tester read
-    // App-level URL: Apple forbids GET /v1/builds/{id}/betaGroups (403).
-    expect(api.mock.calls[0][1]).toContain("/v1/apps/app-1/betaGroups");
-    expect(api.mock.calls[0][1]).not.toMatch(/\/v1\/builds\//);
+it("binds exact external approval to the requested build and its beta-detail relationship", () => {
+  const included = { type: "buildBetaDetails", id: "detail-target", attributes: { externalBuildState: "IN_BETA_TESTING" } };
+  const old = { ...included, id: "detail-old", attributes: { externalBuildState: "WAITING_FOR_BETA_REVIEW" } };
+  const primary = { type: "builds", id: "target", attributes: {}, relationships: { buildBetaDetail: { data: { type: included.type, id: included.id } } } };
+  const response = (data: typeof primary | Omit<typeof primary, "relationships"> & { relationships: object }, rows: Array<typeof included>, ok = true) => ({ ok, parsed: { data, included: rows } });
+  expect(readExactBuildBetaDetail(response(primary, [old, included]), "target")).toEqual(included.attributes);
+  expect(readExactBuildBetaDetail(response({ ...primary, id: "older" }, [included]), "target")).toBeNull();
+  expect(readExactBuildBetaDetail(response({ ...primary, relationships: {} }, [included]), "target")).toBeNull();
+  expect(readExactBuildBetaDetail(response(primary, [old]), "target")).toBeNull();
+  expect(readExactBuildBetaDetail(response(primary, [included, included]), "target")).toBeNull();
+  expect(readExactBuildBetaDetail(response(primary, [included], false), "target")).toBeNull();
+});
+
+describe("exact external build readiness", () => {
+  const current = { appId: "app-1", buildId: "target", externalBuildState: "IN_BETA_TESTING" };
+  const build = (id, expired = false, processingState = "VALID") => ({ id, attributes: { expired, processingState } });
+  const publicGroup = group("public", "Public Beta", false, true);
+  const mock = (groups: Array<{ id: string; attributes: { isInternalGroup?: boolean; publicLinkEnabled: boolean } }>, builds: Record<string, ReturnType<typeof build>[]>, testers: Array<{ id: string; attributes: { email: string } }> = []) => vi.fn(async (method: string, path: string) => {
+    expect(method).toBe("GET");
+    if (path.includes("/apps/")) return listRes(groups);
+    if (path.includes("/builds")) return listRes(builds[path.split("/")[3]] || []);
+    if (path.includes("/betaTesters")) return listRes(testers);
+    throw new Error("Unexpected fixture route");
   });
 
-  it("is installable when an external group has testers but no public link", async () => {
-    const api = vi.fn(async (method, path) =>
-      path.includes("/betaTesters")
-        ? listRes([{ id: "t1", attributes: { email: "a@b.c" } }])
-        : listRes([group("g1", "Public Beta", false, false)]));
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out).toMatchObject({ ok: true, installable: true });
+  it("ignores the old build's public link when the target is pending review", async () => {
+    const api = mock([publicGroup], { public: [build("older")] });
+    expect(await externalBuildReadiness({ ...current, api, externalBuildState: "WAITING_FOR_BETA_REVIEW" })).toMatchObject({ rc: 7 });
+    expect(api).not.toHaveBeenCalled();
   });
 
-  it("is not installable when external groups have neither testers nor a public link", async () => {
-    const api = vi.fn(async (method, path) =>
-      path.includes("/betaTesters") ? listRes([]) : listRes([group("g1", "Public Beta", false, false)]));
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out).toMatchObject({ ok: true, installable: false });
+  it("ignores the old build's link when the target is approved but not assigned", async () => {
+    const api = mock([publicGroup], { public: [build("older")] });
+    expect(await externalBuildReadiness({ ...current, api })).toMatchObject({ rc: 8 });
+    expect(api).toHaveBeenCalledWith("GET", expect.stringContaining("/v1/betaGroups/public/builds?"));
   });
 
-  it("is not installable when the build is in no external group (internal groups do not count)", async () => {
-    const api = vi.fn(async () => listRes([group("g-int", "Internal Testers", true)]));
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out).toMatchObject({ ok: true, installable: false });
+  it("accepts the exact approved, valid, unexpired build in the public group", async () => {
+    const api = mock([publicGroup], { public: [build("older"), build("target")] });
+    expect(await externalBuildReadiness({ ...current, api })).toMatchObject({ rc: 0, groupId: "public" });
   });
 
-  it("sees a later group's public link even when another group's tester read fails", async () => {
-    const api = vi.fn(async (method, path) => {
-      if (path.includes("/betaTesters")) return { ok: false, status: 500, parsed: { errors: [{ detail: "boom" }] } };
-      return listRes([group("g-bad", "Public Beta", false, false), group("g-link", "Beta Link", false, true)]);
-    });
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out).toMatchObject({ ok: true, installable: true });
-    expect(out.detail).toContain("Beta Link");
+  it("cannot combine membership in one group with a different group's public link", async () => {
+    const api = mock([publicGroup, group("empty", "Empty", false)], { public: [build("older")], empty: [build("target")] });
+    expect(await externalBuildReadiness({ ...current, api })).toMatchObject({ rc: 5 });
   });
 
-  it("counts a group with a missing isInternalGroup flag as external", async () => {
-    const api = vi.fn(async () => listRes([{ id: "g1", attributes: { name: "Public Beta", publicLinkEnabled: true } }]));
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out).toMatchObject({ ok: true, installable: true });
+  it("accepts testers in the assigned external group without a public link", async () => {
+    const api = mock([group("named", "Named Beta", false)], { named: [build("target")] }, [{ id: "tester", attributes: { email: "tester@example.invalid" } }]);
+    expect(await externalBuildReadiness({ ...current, api })).toMatchObject({ rc: 0, groupId: "named" });
   });
 
-  it("reports ok:false instead of throwing when the transport itself throws", async () => {
-    const api = vi.fn(async () => { throw new Error("socket hangup"); });
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out).toMatchObject({ ok: false, installable: false });
-    expect(out.error).toContain("socket hangup");
+  it.each([build("target", true), build("target", false, "PROCESSING")])("rejects an expired or invalid exact build", async (target) => {
+    const api = mock([publicGroup], { public: [target] });
+    expect(await externalBuildReadiness({ ...current, api })).toMatchObject({ rc: 8 });
   });
 
-  it("reports ok:false when every tester read fails and no public link exists", async () => {
-    const api = vi.fn(async (method, path) =>
-      path.includes("/betaTesters")
-        ? { ok: false, status: 500, parsed: { errors: [{ detail: "boom" }] } }
-        : listRes([group("g1", "Public Beta", false, false)]));
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out).toMatchObject({ ok: false, installable: false });
-  });
-
-  it("reports ok:false when the read fails, which is not the same as uninstallable", async () => {
-    const api = vi.fn(async () => ({ ok: false, status: 401, parsed: { errors: [{ detail: "denied" }] } }));
-    const out = await externalInstallability({ api, appId: "app-1" });
-    expect(out.ok).toBe(false);
-    expect(out.installable).toBe(false);
+  it("never assumes groups with missing internal flags are external or an unreadable assignment means ready", async () => {
+    const noFlag = mock([{ id: "unknown", attributes: { publicLinkEnabled: true } }], { unknown: [build("target")] });
+    expect(await externalBuildReadiness({ ...current, api: noFlag })).toMatchObject({ rc: 6 });
+    const error = vi.fn(async (method: string, path: string) => path.includes("/apps/") ? listRes([publicGroup]) : { ok: false, status: 500, parsed: {} });
+    expect(await externalBuildReadiness({ ...current, api: error })).toMatchObject({ rc: 6 });
   });
 });

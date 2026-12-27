@@ -97,10 +97,11 @@ public struct HostSwitcher: View {
                     .accessibilityHidden(true)
                 Text(host.name)
                     .font(compact ? ClutchFont.captionStrong : .subheadline.weight(.semibold))
+                    .foregroundStyle(ClutchColor.textPrimary)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(ClutchFont.microStrong)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ClutchColor.textPrimary)
             }
         }
         #if os(macOS)
@@ -150,7 +151,7 @@ extension HostStatus {
     public var statusColor: Color {
         switch self {
         case .online: return ClutchColor.success
-        case .notClutch: return ClutchColor.warning
+        case .notClutch, .needsPairing: return ClutchColor.warning
         case .offline: return ClutchColor.danger
         case .unknown: return ClutchColor.textSecondary
         }

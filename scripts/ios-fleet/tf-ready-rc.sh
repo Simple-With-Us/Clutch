@@ -1,7 +1,7 @@
 # Shared ensure-tf-ready exit-code handling for ship-testflight.sh and the
 # post-sync workflow recheck (OPS-1052).  Source this file; do not execute it.
 #
-# Clutch is external-only: rc=0/5/6 reflect external install paths, not internal
+# Clutch is external-only: rc=0/5/6/7/8 reflect exact-build external readiness, not internal
 # tester counts.  Expects callers to set BUNDLE_ID and BUILD_NUM.  When sourced
 # from ship-testflight.sh, log() is already defined.
 
@@ -13,9 +13,11 @@ fi
 tf_ready_rc_summary_label() {
   local rc="${1:?}"
   case "$rc" in
-    0) echo "external install path is live" ;;
+    0) echo "exact build is approved and assigned to a reachable external group" ;;
     5) echo "processed but no external tester can install yet" ;;
     6) echo "processed but external installability is unverified" ;;
+    7) echo "upload ok; external Beta App Review pending" ;;
+    8) echo "upload ok; exact external build assignment or state needs attention" ;;
     3) echo "upload ok; ASC not IN_BETA_TESTING yet" ;;
     4) echo "build not surfaced; export compliance not declared" ;;
     2) echo "ensure-tf-ready API/usage error; export compliance not declared" ;;
@@ -29,11 +31,11 @@ handle_ensure_tf_ready_rc() {
   local rc="${1:?}"
   case "$rc" in
     0)
-      log "TestFlight external install path is live for ${BUNDLE_ID} (an external group has testers or an enabled public link); the standing-testers sync assigns and verifies this build next"
+      log "TestFlight verified ${BUNDLE_ID} build ${BUILD_NUM}: approved and assigned to a reachable external group"
       return 0
       ;;
     5)
-      log "warning: build ${BUILD_NUM} is processed but ${BUNDLE_ID} has no external TestFlight group with testers or a public link; nobody can install it yet"
+      log "warning: build ${BUILD_NUM} is processed but ${BUNDLE_ID} has no external TestFlight group with testers or a public link assigned to this build; nobody can install it yet"
       log "warning: the Sync standing TestFlight testers step assigns the external group; otherwise enable the public link under TestFlight > External Testing"
       if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
         echo "::warning title=TestFlight has no reachable external tester::${BUNDLE_ID} build ${BUILD_NUM} is processed but no external tester can install it.  Check the Sync standing TestFlight testers step."
@@ -45,6 +47,14 @@ handle_ensure_tf_ready_rc() {
       if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
         echo "::warning title=TestFlight installability unverified::${BUNDLE_ID} build ${BUILD_NUM} is processed but the external installability could not be read.  Check TestFlight."
       fi
+      return 0
+      ;;
+    7)
+      log "warning: upload succeeded; ${BUNDLE_ID} build ${BUILD_NUM} is pending external Beta App Review"
+      return 0
+      ;;
+    8)
+      log "warning: upload succeeded; ${BUNDLE_ID} build ${BUILD_NUM} has no verified external assignment or its external state needs attention"
       return 0
       ;;
     3)
