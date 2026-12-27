@@ -175,22 +175,27 @@ describe("clutchSettings", () => {
     }
   });
 
-  it("loads from Infisical and backfills process.env without clobbering explicit env", async () => {
+  it("projects valid Infisical settings over inherited values, blanks, and missing keys", async () => {
     const scenario = makeScenario();
     vi.stubGlobal("fetch", scenario.fetchMock);
     process.env.INFISICAL_TOKEN = READ_TOKEN;
     process.env.INFISICAL_WRITE_TOKEN = WRITE_TOKEN;
-    process.env.CLUTCH_WEB_HOST = "0.0.0.0"; // explicit env wins over Infisical
+    process.env.CLUTCH_WEB_PORT = "9876";
+    process.env.CLUTCH_WEB_HOST = "0.0.0.0";
+    process.env.DEEPSEEK_API_KEY = "old-sentinel";
+    scenario.serverSecrets.push({ secretKey: "CLUTCH_WEB_HOST", secretValue: "" });
 
     const settings: ClutchSettings = await initClutchSettings();
     try {
       expect(settings.source).toBe("infisical");
-      // Infisical value backfilled (was unset in env).
+      // A valid snapshot owns the managed values, including explicit blanks.
       expect(settings.get("CLUTCH_WEB_PORT")).toBe("3199");
       expect(process.env.CLUTCH_WEB_PORT).toBe("3199");
-      // Explicit env wins over the backfill.
-      expect(process.env.CLUTCH_WEB_HOST).toBe("0.0.0.0");
-      expect(settings.get("CLUTCH_WEB_HOST")).toBe("0.0.0.0");
+      expect(process.env.CLUTCH_WEB_HOST).toBe("");
+      expect(settings.get("CLUTCH_WEB_HOST")).toBe("");
+      expect(process.env.DEEPSEEK_API_KEY).toBeUndefined();
+      expect(process.env.INFISICAL_TOKEN).toBe(READ_TOKEN);
+      expect(process.env.INFISICAL_WRITE_TOKEN).toBe(WRITE_TOKEN);
       // Secret from Infisical is readable via get() but backfilled into env.
       expect(settings.get("MINIMAX_API_KEY")).toBe("test-key-value");
       // Schema default for a key present nowhere.
@@ -301,8 +306,16 @@ describe("clutchSettings", () => {
     try {
       // Change the server-side value, then refresh.
       scenario.serverSecrets = [{ secretKey: "CLUTCH_WEB_PORT", secretValue: "3210" }];
-      delete process.env.CLUTCH_WEB_PORT; // simulate: let the refresh re-backfill
+      expect(process.env.CLUTCH_WEB_PORT).toBe("3199");
       await settings.refresh();
+      expect(settings.get("CLUTCH_WEB_PORT")).toBe("3210");
+      expect(process.env.CLUTCH_WEB_PORT).toBe("3210");
+      expect(process.env.MINIMAX_API_KEY).toBeUndefined();
+      scenario.serverSecrets.push({ secretKey: "CLUTCH_WEB_PORT", secretValue: "duplicate" });
+      await expect(settings.refresh()).rejects.toThrow(/duplicate keys/);
+      expect(process.env.CLUTCH_WEB_PORT).toBe("3210");
+      scenario.failList = true;
+      await expect(settings.refresh()).rejects.toThrow();
       expect(settings.get("CLUTCH_WEB_PORT")).toBe("3210");
       expect(process.env.CLUTCH_WEB_PORT).toBe("3210");
     } finally {
@@ -310,11 +323,32 @@ describe("clutchSettings", () => {
     }
 
     // Env-seed mode: refresh() resolves without network.
+    delete process.env.INFISICAL_TOKEN;
     const seeded = await initClutchSettings();
     try {
       await expect(seeded.refresh()).resolves.toBeUndefined();
     } finally {
       seeded.stop();
+    }
+  });
+
+  it("projects automatic interval updates from the authoritative timer setting", async () => {
+    const scenario = makeScenario();
+    vi.stubGlobal("fetch", scenario.fetchMock);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    process.env.INFISICAL_TOKEN = READ_TOKEN;
+    process.env.CLUTCH_SETTINGS_REFRESH_MS = "0";
+    scenario.serverSecrets.push({ secretKey: "CLUTCH_SETTINGS_REFRESH_MS", secretValue: "50" });
+    const settings = await initClutchSettings();
+    try {
+      scenario.serverSecrets = [{ secretKey: "CLUTCH_WEB_PORT", secretValue: "3300" }];
+      await vi.advanceTimersByTimeAsync(50);
+      expect(settings.get("CLUTCH_WEB_PORT")).toBe("3300");
+      expect(process.env.CLUTCH_WEB_PORT).toBe("3300");
+      expect(process.env.MINIMAX_API_KEY).toBeUndefined();
+    } finally {
+      settings.stop();
+      vi.useRealTimers();
     }
   });
 
@@ -508,7 +542,7 @@ describe("clutchSettings", () => {
     }
   });
 
-  it("refresh() never overrides an operator-set CLUTCH_AGENT_PROXY_ADDRESS", async () => {
+  it("refresh() applies the Infisical-managed proxy address over an inherited one", async () => {
     const scenario = makeScenario();
     scenario.serverSecrets.push(
       { secretKey: "CLUTCH_AGENT_PROXY_ENABLED", secretValue: "true" },
@@ -521,12 +555,12 @@ describe("clutchSettings", () => {
 
     const settings = await initClutchSettings();
     try {
-      expect(process.env.HTTP_PROXY).toBe("http://127.0.0.1:19100");
+      expect(process.env.HTTP_PROXY).toBe("http://127.0.0.1:19101");
       const address = scenario.serverSecrets.find((s) => s.secretKey === "CLUTCH_AGENT_PROXY_ADDRESS");
       if (address) address.secretValue = "127.0.0.1:19102";
       await settings.refresh();
-      expect(process.env.CLUTCH_AGENT_PROXY_ADDRESS).toBe("127.0.0.1:19100");
-      expect(process.env.HTTP_PROXY).toBe("http://127.0.0.1:19100");
+      expect(process.env.CLUTCH_AGENT_PROXY_ADDRESS).toBe("127.0.0.1:19102");
+      expect(process.env.HTTP_PROXY).toBe("http://127.0.0.1:19102");
     } finally {
       settings.stop();
     }
