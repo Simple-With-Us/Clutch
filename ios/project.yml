@@ -23,10 +23,10 @@ settings:
 packages:
   Sentry:
     url: https://github.com/getsentry/sentry-cocoa.git
-    from: "9.37.0"
+    from: "9.38.0"
   CometChatUIKitSwift:
     url: https://github.com/cometchat/cometchat-uikit-ios.git
-    from: 5.4.0
+    from: 5.4.1
 targets:
   Clutch:
     type: application
